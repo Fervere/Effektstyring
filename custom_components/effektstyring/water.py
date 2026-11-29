@@ -43,6 +43,7 @@ from .const import (
     OPT_WATER_YIELD,
 )
 from .controller import _number
+from .learn import PowerLearner
 
 if TYPE_CHECKING:
     from .load import LoadController
@@ -52,7 +53,6 @@ _LOGGER = logging.getLogger(__name__)
 MIN_SWITCH = 300  # s mellom av og på (skåner releet), unntatt ved overlast
 RUNNING_W = 100  # over dette trekker berederen strøm
 MARGIN_W = 300
-LEARN_JUMP = 1.5
 DAY_START_HOUR = 12
 
 REASONS = [
@@ -84,6 +84,7 @@ class WaterHeater:
         self.power_source: str | None = data.get(CONF_WATER_POWER)
         self.temp_source: str | None = data.get(CONF_WATER_TEMP)
         self.learned_power: float | None = None
+        self._learner = PowerLearner()
         self.runtime = 0.0  # sekunder i inneværende døgn
         self.day: str | None = None
         self.reason = "off"
@@ -198,15 +199,8 @@ class WaterHeater:
                 self.runtime += seconds
         self._last_sample = now
         self._was_running = self.running
-        power = self.power
-        learned = self.learned_power
-        # Enkeltstående topper (feilmåling, W/kW) skal ikke låse en for høy verdi
-        if (
-            power is not None
-            and power > (learned or 0)
-            and (learned is None or power <= learned * LEARN_JUMP)
-        ):
-            self.learned_power = round(power)
+        # Høyeste målte effekt. Mye høyere må holde seg et minutt (se learn.py).
+        self.learned_power = self._learner.update(self.learned_power, self.power, now)
 
     # ------------------------------------------------------------------ behov
 

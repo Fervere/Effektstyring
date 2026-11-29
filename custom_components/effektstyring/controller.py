@@ -60,6 +60,7 @@ from .const import (
     VERIFY_DELAY,
 )
 from .heaterlist import HeaterList
+from .learn import PowerLearner
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -249,6 +250,7 @@ class RotationController:
         self.demand: Any = None
         # Listestyring: ovnene i én liste etter avvik
         self.heater_list = HeaterList(self)
+        self._learners: dict[str, PowerLearner] = {}
 
         self._day = dt_util.now().date().isoformat()
         self._last_sample: datetime | None = None
@@ -596,15 +598,10 @@ class RotationController:
             heater.power = self._power_of(heater.power_source)
             # Merkeeffekten læres: høyeste effekt ovnen har trukket
             # Enkeltstående topper (feilmåling, W/kW) skal ikke låse en for høy verdi
-            if (
-                heater.power is not None
-                and heater.power > (heater.learned_power or 0)
-                and (
-                    heater.learned_power is None
-                    or heater.power <= heater.learned_power * 1.5
-                )
-            ):
-                heater.learned_power = round(heater.power)
+            # Høyeste målte effekt. Mye høyere må holde seg et minutt (se learn.py).
+            heater.learned_power = self._learners.setdefault(
+                heater.entity_id, PowerLearner()
+            ).update(heater.learned_power, heater.power, now)
 
         cold = float(self.option(OPT_COLD_LIMIT))
         warm = float(self.option(OPT_WARM_LIMIT))
