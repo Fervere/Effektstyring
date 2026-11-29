@@ -1,4 +1,4 @@
-"""Effektstyring: roterer to grupper varmeovner for å jevne ut effekttopper."""
+"""Effektstyring: ovner, billading og bereder styrt mot sikring og kapasitetsledd."""
 
 from __future__ import annotations
 
@@ -11,9 +11,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import DOMAIN, OPT_AUTO_HOUR, OPT_HOUR_LIMIT, OPT_HOUR_MODE
+from .const import CONF_HEATERS, DOMAIN, LEGACY_DATA, LEGACY_OPTIONS
 from .controller import RotationController
-from .demand import DemandController
 from .load import LoadController
 from .panel import (
     async_remove_panel_if_unused,
@@ -21,7 +20,6 @@ from .panel import (
     async_setup_websocket,
 )
 from .repairs import async_check_heater_power, async_remove_issues
-from .services import async_setup_services
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -39,18 +37,15 @@ type RotationConfigEntry = ConfigEntry[RotationController]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Registrer tjenester."""
-    async_setup_services(hass)
+    """Registrer websocket-kommandoene for siden."""
     async_setup_websocket(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> bool:
-    """Start en rotasjon."""
-    _migrate_options(hass, entry)
+    """Start styringen."""
     controller = RotationController(hass, entry)
     controller.load = LoadController(hass, entry, controller)
-    controller.demand = DemandController(controller)
     await controller.async_start()
     await controller.load.async_start()
     entry.runtime_data = controller
@@ -70,18 +65,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
     return True
 
 
-def _migrate_options(hass: HomeAssistant, entry: RotationConfigEntry) -> None:
-    """Bryteren «Timesgrense etter kapasitetstrinn» er blitt valget «Timesgrense»."""
-    options = dict(entry.options)
-    if OPT_HOUR_MODE in options:
-        return
-    if options.pop(OPT_AUTO_HOUR, False):
-        options[OPT_HOUR_MODE] = "tier"
-    elif float(options.get(OPT_HOUR_LIMIT) or 0) > 0:
-        options[OPT_HOUR_MODE] = "fixed"
-    else:
-        options[OPT_HOUR_MODE] = "off"
-    hass.config_entries.async_update_entry(entry, options=options)
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Versjon 1 (to grupper) til 2 (én liste med ovner)."""
+    if entry.version > 2:
+        return False
+    if entry.version == 1:
+        data = dict(entry.data)
+        heaters = [*data.get("group_a", []), *data.get("group_b", [])]
+        data[CONF_HEATERS] = list(dict.fromkeys(heaters))
+        for key in LEGACY_DATA:
+            data.pop(key, None)
+        options = dict(entry.options)
+        # Eldre timesgrense-bryter og enkeltmottaker for varsler
+        if "hour_mode" not in options:
+            if options.get("auto_hour_limit"):
+                options["hour_mode"] = "tier"
+            elif float(options.get("hour_limit") or 0) > 0:
+                options["hour_mode"] = "fixed"
+            else:
+                options["hour_mode"] = "off"
+        legacy = str(options.get("notify_service") or "").strip()
+        if legacy:
+            receivers = list(options.get("notify_all") or [])
+            name = legacy.removeprefix("notify.")
+            if name not in receivers:
+                options["notify_all"] = [*receivers, name]
+        for key in LEGACY_OPTIONS:
+            options.pop(key, None)
+        hass.config_entries.async_update_entry(
+            entry, data=data, options=options, version=2
+        )
+    return True
 
 
 def _remove_stale_entities(hass: HomeAssistant, entry: RotationConfigEntry) -> None:
@@ -107,14 +121,12 @@ async def _async_updated(hass: HomeAssistant, entry: RotationConfigEntry) -> Non
     else:
         controller.async_options_updated()
         controller.load.async_options_updated()
-        controller.demand.request()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> bool:
-    """Stopp en rotasjon."""
+    """Stopp styringen."""
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         await entry.runtime_data.load.comfort.async_cancel()
-        await entry.runtime_data.demand.async_stop()
         await entry.runtime_data.heater_list.async_stop()
         await entry.runtime_data.load.async_stop()
         await entry.runtime_data.async_stop()

@@ -2,34 +2,29 @@
   "config": {
     "step": {
       "user": {
-        "title": "Choose heaters: group A",
+        "title": "Choose heaters",
         "data": {
           "name": "Name",
-          "group_a": "Group A"
+          "heaters": "Heaters"
         },
         "data_description": {
-          "group_a": "Heaters in the first group."
+          "heaters": "The heaters to control. Those furthest below their setpoint are turned on first, up to the power limit."
         }
       },
       "sensors": {
-        "title": "Sensors and blocking (optional)",
+        "title": "Sensors (optional)",
         "data": {
-          "house_power": "Whole-house power",
-          "blockers": "Blocking entities"
+          "house_power": "Whole-house power"
         },
         "data_description": {
-          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
-          "blockers": "No switching while any of these is on."
+          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning."
         }
       },
       "reconfigure": {
         "title": "Change heaters and sensors",
         "data": {
-          "group_a": "Group A",
-          "power_a": "Own power sensor group A (optional)",
-          "power_b": "Own power sensor group B (optional)",
+          "heaters": "Heaters",
           "house_power": "Whole-house power",
-          "blockers": "Blocking entities",
           "current_sensor": "Current (A)",
           "voltage_sensor": "Voltage (optional)",
           "fuse_amps": "Main fuse",
@@ -49,15 +44,12 @@
           "price_sensor": "Electricity price (optional)"
         },
         "data_description": {
-          "group_a": "Heaters in the first group.",
-          "power_a": "Overrides the sum of the heaters' own sensors. Empty = sum of the heaters.",
-          "power_b": "Empty = sum of the heaters in the group.",
+          "heaters": "The heaters to control. Those furthest below their setpoint are turned on first, up to the power limit.",
           "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
-          "blockers": "No switching while any of these is on.",
           "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
           "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
           "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
-          "label_low": "Shed first. Applies to everything with the label, in both groups.",
+          "label_low": "Shed first. Applies to everything with the label.",
           "label_medium": "Shed after low.",
           "charger_device": "The device from the Easee integration. Controlled via set_circuit_dynamic_limit (phase 1).",
           "charger_status": "E.g. the charger status sensor.",
@@ -85,7 +77,7 @@
           "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
           "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
           "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
-          "label_low": "Shed first. Applies to everything with the label, in both groups.",
+          "label_low": "Shed first. Applies to everything with the label.",
           "label_medium": "Shed after low."
         },
         "title": "Main fuse and prioritised loads"
@@ -132,22 +124,11 @@
           "comfort_entity": "Gets three temperatures per day.",
           "setback_entities": "Preferably only the heat pump."
         }
-      },
-      "group_b": {
-        "title": "Choose heaters: group B",
-        "description": "Heaters in group A are not listed. Leave group B empty to control all heaters as one list by deviation.",
-        "data": {
-          "group_b": "Group B"
-        },
-        "data_description": {
-          "group_b": "Heaters that are on while group A is off."
-        }
       }
     },
     "error": {
-      "empty_group": "The group needs at least one heater.",
-      "overlap": "A heater cannot be in both groups.",
-      "heater_in_use": "A heater is already used by another rotation.",
+      "empty_group": "Choose at least one heater.",
+      "heater_in_use": "One of the heaters is already used by another entry.",
       "charger_needs_meter": "Charger control needs a current or power meter.",
       "charger_incomplete": "Also choose charger status and charger power."
     },
@@ -161,30 +142,24 @@
         "title": "Settings",
         "sections": {
           "rotation": {
-            "name": "Heaters and rotation",
+            "name": "Heaters",
             "data": {
-              "heater_mode": "Heater control",
               "list_budget_w": "Power limit for the heaters",
               "list_swap": "Swapping in the list",
               "list_swap_diff": "Swap when deviation is larger by",
-              "interval": "Interval",
-              "pause": "Pause between off and on",
               "need_heat": "Needs heat below",
               "cold_limit": "Too-cold limit",
               "warm_limit": "Too-warm limit",
               "alarm_delay": "Delay before alarm"
             },
             "data_description": {
-              "heater_mode": "Two groups: groups swap on a schedule. One list: the heaters furthest below setpoint are turned on first, up to the power limit below.",
-              "list_budget_w": "One list: heaters are turned on until their rated power adds up to this.",
+              "list_budget_w": "Heaters are turned on until the sum of their rated power reaches this. Rated power is learned from the power sensor.",
               "list_swap": "Until setpoint, or also swap when another heater is much colder.",
               "list_swap_diff": "Degrees colder than the warmest heater that is on.",
-              "interval": "Switching is aligned to the clock, e.g. :00, :15, :30 and :45.",
-              "pause": "Seconds.",
-              "need_heat": "Degrees below setpoint before a heater counts as cold.",
+              "need_heat": "Degrees below setpoint before a heater is turned on.",
               "cold_limit": "Degrees below setpoint. 0 disables.",
               "warm_limit": "Degrees above setpoint. 0 disables.",
-              "alarm_delay": "The deviation must last this long. Keep it longer than the interval."
+              "alarm_delay": "The deviation must last this long."
             }
           },
           "limits": {
@@ -263,8 +238,7 @@
               "water_finish_w": "Finished heating below",
               "water_hours": "Minimum water heater hours",
               "water_min_temp": "Minimum water temperature",
-              "water_max_temp": "Maximum water temperature",
-              "water_power_w": "Water heater power"
+              "water_max_temp": "Maximum water temperature"
             },
             "data_description": {
               "water_mode": "Automatic: by need and cheap hours. Schedule: off in the periods below on workdays, otherwise on.",
@@ -274,8 +248,7 @@
               "water_finish_w": "Waits until power is below this (max 1 hour) before switching off.",
               "water_hours": "Hours per day without a temperature sensor.",
               "water_min_temp": "Below this the heater must run.",
-              "water_max_temp": "Above this the heater is switched off.",
-              "water_power_w": "Used until it has been measured."
+              "water_max_temp": "Above this the heater is switched off."
             }
           },
           "comfort": {
@@ -320,7 +293,7 @@
           }
         },
         "data": {
-          "rotation": "Heaters and rotation",
+          "rotation": "Heaters",
           "limits": "Limits and load control",
           "tariff": "Capacity tariff",
           "car": "EV charging",
@@ -332,22 +305,6 @@
     }
   },
   "selector": {
-    "interval": {
-      "options": {
-        "5": "5 min",
-        "10": "10 min",
-        "15": "15 min",
-        "20": "20 min",
-        "30": "30 min",
-        "60": "60 min"
-      }
-    },
-    "group": {
-      "options": {
-        "a": "Group A",
-        "b": "Group B"
-      }
-    },
     "water_order": {
       "options": {
         "last": "After the heaters",
@@ -365,12 +322,6 @@
         "info": "All (info)",
         "advarsel": "Warning and alarm",
         "alarm": "Alarm only"
-      }
-    },
-    "heater_mode": {
-      "options": {
-        "groups": "Two groups (rotation)",
-        "list": "One list by deviation"
       }
     },
     "list_swap": {
@@ -398,27 +349,8 @@
         "name": "Status",
         "state": {
           "running": "Running",
-          "switching": "Switching",
-          "blocked": "Blocked",
           "disabled": "Disabled"
         }
-      },
-      "active_group": {
-        "name": "Active group",
-        "state": {
-          "a": "Group A",
-          "b": "Group B",
-          "list": "List"
-        }
-      },
-      "next_rotation": {
-        "name": "Next switch"
-      },
-      "last_rotation": {
-        "name": "Last switch"
-      },
-      "rotations_today": {
-        "name": "Switches today"
       },
       "deviation_count": {
         "name": "Heaters with deviation"
@@ -446,36 +378,6 @@
       },
       "heater_deviation": {
         "name": "{heater} deviation"
-      },
-      "temperature_a": {
-        "name": "Group A temperature"
-      },
-      "deviation_a": {
-        "name": "Group A deviation"
-      },
-      "runtime_a": {
-        "name": "Group A runtime today"
-      },
-      "power_a": {
-        "name": "Group A power"
-      },
-      "energy_a": {
-        "name": "Group A energy today"
-      },
-      "temperature_b": {
-        "name": "Group B temperature"
-      },
-      "deviation_b": {
-        "name": "Group B deviation"
-      },
-      "runtime_b": {
-        "name": "Group B runtime today"
-      },
-      "power_b": {
-        "name": "Group B power"
-      },
-      "energy_b": {
-        "name": "Group B energy today"
       },
       "allowed_power": {
         "name": "Allowed power"
@@ -508,12 +410,6 @@
           "full": "Charged",
           "planned": "Charging to plan"
         }
-      },
-      "heater_budget": {
-        "name": "Heater budget"
-      },
-      "extra_heaters": {
-        "name": "Extra heaters on"
       },
       "capacity_tier": {
         "name": "Capacity tier"
@@ -573,6 +469,18 @@
       },
       "charge_adjustments": {
         "name": "Charging adjustments"
+      },
+      "heaters_on": {
+        "name": "Heaters on"
+      },
+      "temperature_avg": {
+        "name": "Average temperature"
+      },
+      "deviation_avg": {
+        "name": "Average deviation"
+      },
+      "heater_energy": {
+        "name": "Heater energy today"
       }
     },
     "binary_sensor": {
@@ -600,10 +508,7 @@
     },
     "switch": {
       "enabled": {
-        "name": "Automatic rotation"
-      },
-      "demand": {
-        "name": "Demand control"
+        "name": "Automatic control"
       },
       "water_yield": {
         "name": "Car before water heater"
@@ -619,17 +524,6 @@
       }
     },
     "select": {
-      "interval": {
-        "name": "Interval",
-        "state": {
-          "5": "5 min",
-          "10": "10 min",
-          "15": "15 min",
-          "20": "20 min",
-          "30": "30 min",
-          "60": "60 min"
-        }
-      },
       "charge_mode": {
         "name": "Charging mode",
         "state": {
@@ -654,9 +548,6 @@
       }
     },
     "button": {
-      "rotate": {
-        "name": "Switch now"
-      },
       "all_on": {
         "name": "Turn on all heaters"
       },
@@ -697,57 +588,6 @@
       "departure": {
         "name": "Departure"
       }
-    }
-  },
-  "services": {
-    "rotate_now": {
-      "name": "Switch now",
-      "description": "Switches to the other group.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Rotation",
-          "description": "May be omitted if you only have one."
-        }
-      }
-    },
-    "set_active_group": {
-      "name": "Set active group",
-      "description": "Turns the chosen group on and the other off.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Rotation",
-          "description": "May be omitted if you only have one."
-        },
-        "group": {
-          "name": "Group",
-          "description": "Group to turn on."
-        }
-      }
-    },
-    "generate_dashboard": {
-      "name": "Generate dashboard",
-      "description": "Returns dashboard YAML using your entities.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Rotation",
-          "description": "May be omitted if you only have one."
-        },
-        "apexcharts": {
-          "name": "ApexCharts",
-          "description": "Use apexcharts-card. Off uses built-in graphs."
-        }
-      }
-    }
-  },
-  "exceptions": {
-    "blocked": {
-      "message": "Switching is blocked by {entities}."
-    },
-    "entry_required": {
-      "message": "You have several rotations. Choose one."
-    },
-    "entry_not_found": {
-      "message": "No active rotation found."
     }
   },
   "issues": {

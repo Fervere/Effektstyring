@@ -169,9 +169,9 @@ async def full_entry(hass, calls, easee, freezer):
     config = MockConfigEntry(
         domain=DOMAIN,
         title="Effektstyring",
+        version=2,
         data={
-            "group_a": A,
-            "group_b": B,
+            "heaters": [*A, *B],
             "house_power": "sensor.hus",
             "current_sensor": "sensor.l1",
             "fuse_amps": 50,
@@ -187,11 +187,10 @@ async def full_entry(hass, calls, easee, freezer):
         },
         options={
             **DEFAULTS,
-            "pause": 0,
             "charge_mode": "on",
             "hour_limit": 0,
             "setback_enabled": True,
-            "notify_service": "notify.test",
+            "notify_all": ["test"],
         },
     )
     messages = []
@@ -376,39 +375,6 @@ async def test_hour_allows_sensor_and_auto_limit(hass, full_entry, freezer):
     assert full_entry.options["max_tier"] == "3"
     assert state(hass, select) == "10–15 kWh"
     assert float(state(hass, f"sensor.{P}_timen_taler")) == pytest.approx(15, abs=0.01)
-
-
-async def test_dashboard_with_everything(hass, full_entry):
-    import yaml
-
-    response = await hass.services.async_call(
-        DOMAIN, "generate_dashboard", {}, blocking=True, return_response=True
-    )
-    found: list[str] = []
-
-    def walk(node, key=None):
-        if isinstance(node, dict):
-            for k, v in node.items():
-                walk(v, k)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item, key)
-        elif key in ("entity", "entities") and isinstance(node, str):
-            found.append(node)
-
-    config = yaml.safe_load(response["yaml"])
-    walk(config)
-    titles = [
-        c["heading"]
-        for s in config["views"][0]["sections"]
-        for c in s["cards"]
-        if c.get("type") == "heading"
-    ]
-    assert {"Kapasitetsledd", "Varmtvannsbereder", "Komfort", "Billading"} <= set(
-        titles
-    )
-    assert f"time.{P}_avreise" in found
-    assert not [e for e in found if hass.states.get(e) is None]
 
 
 def test_tariff_early_month_divides_by_three():
@@ -660,21 +626,6 @@ async def test_water_waits_for_room_near_limit(hass, full_entry, freezer):
     assert state(hass, "input_boolean.bereder") == "on"
 
 
-async def test_rotation_waits_after_water_turn_on(hass, full_entry, calls, freezer):
-    rotation = full_entry.runtime_data
-    rotation.load.note_switch_on(water=True)
-    waited = []
-    original = rotation._pause
-
-    async def pause(seconds=None):
-        waited.append(seconds)
-        await original(0)
-
-    rotation._pause = pause
-    await rotation.async_switch_to("b")
-    assert waited[0] is None and waited[1] > 50
-
-
 # ------------------------------------------------------------------ sensoralarm
 
 
@@ -802,7 +753,6 @@ async def test_notification_receivers_by_priority(hass, full_entry):
         full_entry,
         options={
             **full_entry.options,
-            "notify_service": "",
             "notify_all": ["a"],
             "notify_warning": ["notify.b"],
             "notify_alarm": ["mobile_app_c", "mangler"],

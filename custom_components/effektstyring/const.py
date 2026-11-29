@@ -2,26 +2,27 @@
 
 DOMAIN = "effektstyring"
 
-CONF_GROUP_A = "group_a"
-CONF_GROUP_B = "group_b"
-CONF_POWER_A = "power_a"
-CONF_POWER_B = "power_b"
+CONF_HEATERS = "heaters"
 CONF_HOUSE_POWER = "house_power"
-CONF_BLOCKERS = "blockers"
 CONF_HEATER_POWER = "heater_power"
+# Fra versjon 2 (grupper): brukes bare når gamle oppføringer flyttes over
+LEGACY_DATA = ("group_a", "group_b", "power_a", "power_b", "blockers")
+LEGACY_OPTIONS = (
+    "interval",
+    "pause",
+    "heater_mode",
+    "demand",
+    "notify_service",
+    "auto_hour_limit",
+    "water_power_w",
+)
 
-OPT_INTERVAL = "interval"
-OPT_PAUSE = "pause"
 OPT_COLD_LIMIT = "cold_limit"
 OPT_WARM_LIMIT = "warm_limit"
 OPT_ALARM_DELAY = "alarm_delay"
 OPT_HOUR_LIMIT = "hour_limit"
 
-INTERVALS = ["5", "10", "15", "20", "30", "60"]
-
 DEFAULTS = {
-    OPT_INTERVAL: "15",
-    OPT_PAUSE: 10,
     OPT_COLD_LIMIT: 2.0,
     OPT_WARM_LIMIT: 3.0,
     OPT_ALARM_DELAY: 45,
@@ -53,7 +54,6 @@ OPT_CHEAP_START = "cheap_start"
 OPT_CHEAP_END = "cheap_end"
 OPT_MIN_SOC = "min_soc"
 OPT_CHARGE_MODE = "charge_mode"
-OPT_NOTIFY = "notify_service"
 OPT_NOTIFY_SCRIPT = "notify_script"
 OPT_NOTIFY_TTS = "notify_tts_alarm"
 OPT_NOTIFY_ALL = "notify_all"
@@ -81,7 +81,6 @@ DEFAULTS.update(
         OPT_CHEAP_END: 6.0,
         OPT_MIN_SOC: 20.0,
         OPT_CHARGE_MODE: "smart",
-        OPT_NOTIFY: "",
         OPT_NOTIFY_SCRIPT: "",
         OPT_NOTIFY_TTS: True,
         OPT_NOTIFY_ALL: [],
@@ -94,20 +93,11 @@ DEFAULTS.update(
 
 EVENT_LOAD = f"{DOMAIN}_load"
 
-OPT_DEMAND = "demand"
 OPT_NEED = "need_heat"
 OPT_TARGET_SOC = "target_soc"
 OPT_HOUR_BUFFER = "hour_buffer"
-DEFAULTS.update(
-    {OPT_DEMAND: True, OPT_NEED: 0.3, OPT_TARGET_SOC: 100.0, OPT_HOUR_BUFFER: 0.5}
-)
+DEFAULTS.update({OPT_NEED: 0.3, OPT_TARGET_SOC: 100.0, OPT_HOUR_BUFFER: 0.5})
 
-GROUPS = ("a", "b")
-
-# Sekunder fra bytte er ferdig til vi kontrollerer at ovnene fulgte kommandoen
-VERIFY_DELAY = 60
-
-EVENT_ROTATED = f"{DOMAIN}_rotated"
 EVENT_DEVIATION = f"{DOMAIN}_deviation"
 
 # ------------------------------------------------------------- bereder
@@ -117,7 +107,6 @@ CONF_WATER_TEMP = "water_temp"
 OPT_WATER_HOURS = "water_hours"
 OPT_WATER_MIN_TEMP = "water_min_temp"
 OPT_WATER_MAX_TEMP = "water_max_temp"
-OPT_WATER_POWER = "water_power_w"
 OPT_WATER_MODE = "water_mode"
 OPT_WATER_OFF_WINDOWS = "water_off_windows"
 OPT_WATER_FINISH_W = "water_finish_w"
@@ -128,15 +117,12 @@ WATER_ORDERS = ["last", "first"]
 # ------------------------------------------------------------- kapasitetsledd
 OPT_TIERS = "tiers"
 OPT_TIER_PRICES = "tier_prices"
-OPT_HEATER_MODE = "heater_mode"  # "groups" eller "list"
-HEATER_MODES = ["groups", "list"]
 OPT_LIST_BUDGET = "list_budget_w"
 OPT_HEATER_RATED = "heater_rated"  # {ovn: W}, 0 = lær
 OPT_LIST_SWAP = "list_swap"  # "setpoint" eller "deviation"
 LIST_SWAPS = ["setpoint", "deviation"]
 OPT_LIST_SWAP_DIFF = "list_swap_diff"
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
-OPT_AUTO_HOUR = "auto_hour_limit"  # gammel bryter, flyttet til OPT_HOUR_MODE
 OPT_CHARGE_STABLE = "charge_stable_kwh"  # stabiliseringsbuffer for timen
 OPT_BASE_AVG = "base_avg_min"
 OPT_STABLE_AUTO = "charge_stable_auto"
@@ -168,7 +154,6 @@ DEFAULTS.update(
         OPT_WATER_HOURS: 4.0,
         OPT_WATER_MIN_TEMP: 55.0,
         OPT_WATER_MAX_TEMP: 70.0,
-        OPT_WATER_POWER: 2000.0,
         OPT_WATER_MODE: "auto",
         OPT_WATER_OFF_WINDOWS: "03:00-05:00,17:00-22:00",
         OPT_WATER_FINISH_W: 40.0,
@@ -176,7 +161,6 @@ DEFAULTS.update(
         OPT_WATER_YIELD: True,
         OPT_TIERS: "2,5,10,15,20",
         OPT_TIER_PRICES: "170,290,465,715,965,1215",
-        OPT_AUTO_HOUR: False,
         OPT_HOUR_MODE: "off",
         OPT_CHARGE_STABLE: 1.0,
         OPT_BASE_AVG: 2.0,
@@ -185,7 +169,6 @@ DEFAULTS.update(
         OPT_STEP_AUTO: True,
         OPT_ADJUST_TARGET: 6.0,
         OPT_MAX_TIER: "auto",
-        OPT_HEATER_MODE: "groups",
         OPT_LIST_BUDGET: 2000.0,
         OPT_HEATER_RATED: {},
         OPT_LIST_SWAP: "setpoint",

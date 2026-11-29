@@ -1,4 +1,4 @@
-"""Valg av intervall."""
+"""Valg."""
 
 from __future__ import annotations
 
@@ -10,16 +10,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import RotationConfigEntry
 from .const import (
     CHARGE_MODES,
-    INTERVALS,
     OPT_CHARGE_MODE,
-    OPT_INTERVAL,
     OPT_MAX_TIER,
     OPT_TIERS,
     OPT_WATER_ORDER,
     WATER_ORDERS,
 )
 from .controller import RotationController
-from .entity import LoadEntity, RotationEntity
+from .entity import LoadEntity
 from .tariff import parse_numbers, tier_label
 
 
@@ -30,7 +28,7 @@ async def async_setup_entry(
 ) -> None:
     """Opprett valg."""
     controller = entry.runtime_data
-    entities: list[SelectEntity] = [IntervalSelect(controller)]
+    entities: list[SelectEntity] = []
     if controller.load.charger:
         entities.append(ChargeModeSelect(controller))
     if controller.load.water.configured:
@@ -123,29 +121,4 @@ class ChargeModeSelect(LoadEntity, SelectEntity):
         entry = self.controller.entry
         self.hass.config_entries.async_update_entry(
             entry, options={**entry.options, OPT_CHARGE_MODE: option}
-        )
-
-
-class IntervalSelect(RotationEntity, SelectEntity):
-    """Minutter mellom hvert bytte."""
-
-    _attr_translation_key = "interval"
-    _attr_icon = "mdi:timer-cog-outline"
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_options = INTERVALS
-
-    def __init__(self, controller: RotationController) -> None:
-        """Opprett."""
-        super().__init__(controller, "select", "interval", "intervall")
-
-    @property
-    def current_option(self) -> str:
-        """Gjeldende intervall."""
-        return str(self.controller.option(OPT_INTERVAL))
-
-    async def async_select_option(self, option: str) -> None:
-        """Lagre nytt intervall."""
-        entry = self.controller.entry
-        self.hass.config_entries.async_update_entry(
-            entry, options={**entry.options, OPT_INTERVAL: option}
         )

@@ -4,7 +4,7 @@
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
 
 Home Assistant-integrasjon for norske hjem som holder strømforbruket under grenser du selv setter.
-Den roterer to grupper varmeovner 50/50, styrer Easee-laderen etter ledig kapasitet og beskytter
+Den slår på de kaldeste varmeovnene først innenfor en effektgrense, styrer Easee-laderen etter ledig kapasitet og beskytter
 hovedsikringen ved å koble ut laster etter prioritet.
 
 ## Siden i menyen
@@ -16,16 +16,16 @@ eller kort fra HACS:
   kapasitetstrinn og hvorfor timen tåler det den tåler
 - **Billading:** lademodus, batterinivå mot mål, **ferdig ca. kl.**, kWh igjen, kostnad, ladestrøm, økten,
   og om planen rekker avreise. Avreise, «Lad til» og maks ladestrøm kan endres direkte.
-- **Ovner:** begge grupper med temperatur, settpunkt, avvik og effekt per ovn, merket ekstra, utkoblet eller avvik
+- **Ovner:** listen sortert etter avvik, med temperatur, settpunkt, avvik og effekt per ovn, merket utkoblet eller avvik
 - **Komfort og bereder:** status, driftstid og komfortplanen på en tidslinje
-- **Grafer:** forbruk mot grense, billader og bereder de siste 6 eller 24 timene, ovner per gruppe,
+- **Grafer:** forbruk mot grense, billader og bereder de siste 6 eller 24 timene, ovner totalt,
   og månedens høyeste time per døgn med trinngrenser og snitt
 - **Ukestatistikk** med ovner som ikke klarer settpunktet
 
 **Innstillinger** (tannhjulet øverst til høyre, eller `/effektstyring/innstillinger`) er en egen side med alle
-innstillingene fra integrasjonen, i de samme seksjonene og med de samme forklaringene: ovner og rotasjon, grenser,
+innstillingene fra integrasjonen, i de samme seksjonene og med de samme forklaringene: ovner, grenser,
 kapasitetsledd, billading, bereder, komfortplan og nattsenk, og varsler (mottakere velges med avkrysning).
-Bryterne for rotasjon, behovsstyring, komfortplan og nattsenk ligger i
+Bryterne for ovnsstyring, komfortplan og nattsenk ligger i
 seksjonen de hører til. Endringer kontrolleres med de samme grensene som i innstillingsdialogen og lagres når du
 forlater feltet. Valg av ovner, sensorer, lader og bereder gjøres under **Konfigurer på nytt**.
 
@@ -42,28 +42,25 @@ og fungerer på mobil. Grafene bruker historikken i Home Assistant (recorder).
 5. **Gjeninnkobling** ett trinn om gangen, når det har vært plass til lasten pluss en margin i ventetiden.
    Bilen holder av plass til lastene som venter, så den ikke spiser opp plassen deres.
 
-Utkoblingen gjelder **alle** laster med etiketten, i begge ovnsgrupper. Er gruppe B aktiv når «lav» kobles
-ut, slås de lave ovnene i B av. Ved neste bytte til A blir de lave ovnene i A stående av.
-Slår noe annet på en last med utkoblet etikett (tidsplan, manuelt eller rotasjonen samtidig), slås den av igjen.
-Du trenger derfor ikke fordele etikettene likt mellom gruppene.
+Utkoblingen gjelder **alle** laster med etiketten. Ovner med utkoblet etikett hoppes over i listen.
+Slår noe annet på en last med utkoblet etikett (tidsplan eller manuelt), slås den av igjen.
+Ved innkobling slår listen selv på ovnene som trenger varme; ovner uten temperatur kobles inn som før.
 
-### Behovsstyring av ovnene
+### Ovnene: én liste etter avvik
 
-Ovner med egen termostat trekker nesten ingenting når de har nådd temperaturen. Behovsstyringen utnytter det,
-uten at effekttoppen blir høyere enn når én full gruppe varmer (**ovnsbudsjettet**):
+Ovnene med størst avvik under settpunktet slås på først, én om gangen (minst 60 s imellom), til summen av
+merkeeffekten deres når **Effektgrense for ovnene** (W). En ovn slås på når den er minst «Trenger varme under»
+(standard 0,3°) under settpunktet.
 
-- **Ekstra ovner:** Når aktiv gruppe bruker lite, slås den ovnen i hvilende gruppe med størst avvik under
-  settpunkt på, én om gangen med minst 2 minutter imellom. Det skjer bare når målt ovnseffekt pluss ovnens
-  merkeeffekt holder seg innenfor budsjettet.
-- **Tidlig bytte:** Har alle i aktiv gruppe nådd temperaturen, og noen i hvilende gruppe trenger varme,
-  byttes gruppen straks. Byttene skjer med minst 5 minutters mellomrom.
-- **Ut igjen:** En ekstra ovn slås av når ovnene samlet går over budsjettet (den varmeste først), eller når
-  den er 0,5° over settpunkt.
-- **Trenger varme:** regnes fra 0,3° under settpunkt (kan endres).
+| Bytte i listen | Virkning |
+|---|---|
+| Til settpunktet er nådd | En ovn står på til den er 0,2° over settpunktet, så får den med størst avvik plassen |
+| Bytt til den med størst avvik | Som over, men en ovn byttes også ut når en annen har minst «Bytt ved avvik større enn» grader mer avvik |
 
-Merkeeffekten læres fra hver ovns effektsensor (høyeste målte verdi) og huskes ved omstart.
-Effektsensoren hentes fra samme enhet som ovnen, eller velges i oppsettet. Fast rotasjon på intervallet
-gjelder fortsatt, og laststyringen kan koble ut alt.
+Hver ovn står minst 5 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Går ovnene over
+grensen, slås de varmeste av først. Merkeeffekten læres fra hver ovns effektsensor og huskes ved omstart, eller
+settes per ovn under Innstillinger → Ovner. Effektsensoren hentes fra samme enhet som ovnen, eller velges i
+oppsettet. Laststyringen og sikringsvernet ligger over listen og kan koble ut alt.
 
 ### Varmtvannsbereder
 
@@ -81,8 +78,8 @@ slås den likevel på i av-periodene hvis vannet blir under minimum.
 nok strøm, til bilen er ferdig eller slutter å lade. Trenger vannet varme (under minimum, eller for få timer i
 automatisk modus), går berederen likevel foran.
 
-**Myk innkobling:** Berederen slås ikke på innen 60 sekunder etter at en ovnsgruppe, en ekstra ovn eller et
-trinn er slått på. Rotasjonen forlenger pausen hvis berederen nettopp startet. Berederen slås bare på når det er
+**Myk innkobling:** Berederen slås ikke på innen 60 sekunder etter at en ovn eller et
+trinn er slått på, og listen venter på samme måte etter berederen. Berederen slås bare på når det er
 plass til den pluss marginen (1500 W), med mindre vannet trenger varme.
 
 **Releet skånes:** Berederen slås aldri av mens den trekker strøm, unntatt ved overlast. Den venter til
@@ -90,24 +87,10 @@ termostaten har brutt (under 40 W), i høyst én time. Releet skiftes høyst hve
 ut i samme runde. Uten måling slås berederen av. Effekten læres fra effektsensoren (ellers 2000 W).
 Berederens egen termostat og legionellaprogram virker som før: integrasjonen kobler bare strømmen inn og ut.
 
-### Én liste etter avvik
-
-I stedet for to grupper kan ovnene styres som **én liste** (Innstillinger → Ovner og rotasjon → Styring av ovner,
-eller la gruppe B stå tom i oppsettet). Ovnene med størst avvik under settpunktet slås på først, én om gangen, til
-summen av merkeeffekten deres når **Effektgrense for ovnene** (W). Merkeeffekten læres fra effektsensoren.
-
-| Bytte i listen | Virkning |
-|---|---|
-| Til settpunktet er nådd | En ovn står på til den er 0,2° over settpunktet, så får den med størst avvik plassen |
-| Bytt til den med størst avvik | Som over, men en ovn byttes også ut når en annen har minst «Bytt ved avvik større enn» grader mer avvik |
-
-Hver ovn står minst 5 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Laststyringen og
-sikringsvernet gjelder som før.
-
 ### Tidslinje og av/på-statistikk
 
 Kortet **Siste døgn** viser hva styringen har gjort, med tid og grunn: utkoblinger og innkoblinger, nødstopp,
-ladestart og -stopp, bereder av/på, gruppebytter og ovner som slås på og av av listen eller behovsstyringen. De
+ladestart og -stopp, bereder av/på og ovner som slås på og av av listen. De
 siste 200 hendelsene lagres, og kortet kan filtreres.
 
 Hver ovn viser hvor mange ganger den er slått på i dag (↻). Ukesoppsummeringen tar med hvor ofte styringen har
@@ -179,6 +162,14 @@ i nettleien nede.
 Mot sikringen brukes den høyeste av strømmålingen (A) og effekt ÷ spenning (W/V). Den som oppdateres
 raskest, slår derfor gjennom først.
 
+## Oppgradere fra 2.x
+
+Versjon 3.0 har bare én liste med ovner. Ved oppgradering slås gruppe A og B sammen til «Ovner», og disse
+forsvinner: intervall, pause, «Bytt nå», behovsstyring, sperrer, egne effektsensorer per gruppe, «Merkeeffekt
+bereder» (læres nå alltid), handlingene `effektstyring.rotate_now` / `set_active_group` / `generate_dashboard`
+og sensorene for aktiv gruppe, neste/forrige bytte, bytter i dag, ovnsbudsjett, ekstra ovner og per gruppe.
+Automasjoner og dashbord som bruker dem må oppdateres. Siden i menyen erstatter det genererte dashbordet.
+
 ## Installasjon
 
 Krever Home Assistant 2026.3 eller nyere.
@@ -207,14 +198,13 @@ Ikke slett dem før integrasjonen har gått noen dager.
 
 ## Oppsett
 
-**Steg 1 – ovner:** navn og gruppe A, deretter gruppe B (`climate`). Ovnene i gruppe A vises ikke i listen for gruppe B.
+**Steg 1 – ovner:** navn og ovnene som skal styres (`climate`).
 
-**Steg 2 – sensorer:** husets totale effekt (`sensor.aidon_active_power_import`) og eventuelle sperrer.
+**Steg 2 – sensorer:** husets totale effekt (`sensor.aidon_active_power_import`).
 Sperren `input_boolean.sikkerhet_effekttopp_aktiv` trengs ikke lenger.
 
 **Steg 3 – effektsensor per ovn:** hentes automatisk fra ovnens enhet. Steget vises bare hvis noen ovner mangler
-sensor, og da bare for dem. Effekten for gruppe A og B er summen av ovnenes sensorer. Har du en egen måler for en hel
-gruppe, kan den velges som overstyring under **Konfigurer på nytt**.
+sensor, og da bare for dem. `sensor.effektstyring_ovner_effekt` er summen av ovnenes sensorer.
 
 Mangler noen ovner sensor etter oppsettet, står det på siden under Ovner, og det kommer et varsel under
 **Innstillinger → Reparasjoner** der du kan legge dem til. Varselet forsvinner når alle har sensor. Har ovnene ingen
@@ -320,9 +310,9 @@ varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 | `number.effektstyring_maks_ladestrom` | Øvre ladestrøm |
 | `number.effektstyring_lade_til` | Stopper ved dette batterinivået, starter igjen 2 % under |
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
-| `switch.effektstyring_behovsstyring` | Behovsstyring av ovnene av/på |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
-| `switch.effektstyring_automatikk` | Ovnsrotasjon av/på |
+| `switch.effektstyring_automatikk` | Automatisk styring av ovnene av/på |
+| `button.effektstyring_alle_pa` | Slå på alle ovnene |
 
 Smart-modus lader på fridager og mellom 22 og 06 (endres i innstillingene). Uten kjent batterinivå venter den.
 Ukjent arbeidsdag regnes som arbeidsdag.
@@ -349,17 +339,17 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `binary_sensor.effektstyring_nattsenk` | Temperaturen er senket mens bilen lader |
 | `sensor.effektstyring_ukestatistikk` | Utkoblinger, nødstopp, billading, bereder, høyeste time og ovner som sliter |
 | `sensor.effektstyring_timesforbruk` / `_estimat` | kWh denne timen |
-| `sensor.effektstyring_aktiv_gruppe` / `_neste_bytte` | Ovnsrotasjonen |
-| `sensor.effektstyring_ovnsbudsjett` / `_ekstra_ovner` | Behovsstyringen: budsjett og ekstra ovner på |
+| `sensor.effektstyring_status` / `_ovner_pa` | Styringen går / er avslått, og antall ovner på |
+| `sensor.effektstyring_snittemperatur` / `_snittavvik` | Snitt for alle ovnene |
 | `sensor.effektstyring_<ovn>_temperatur` / `_settpunkt` / `_avvik` | Per ovn |
 | `binary_sensor.effektstyring_<ovn>_avviksvarsel` | Temperaturavvik over grensen lenge nok |
-| `sensor.effektstyring_gruppe_a_effekt` / `_energi` / `_driftstid` | Per gruppe |
+| `sensor.effektstyring_ovner_effekt` / `_ovner_energi` | Alle ovnene (krever effektsensorer) |
 
 ## Innstillinger (Konfigurer)
 
 | Innstilling | Standard |
 |---|---|
-| Intervall / pause i rotasjonen | 15 min / 10 s |
+| Effektgrense for ovnene | 2000 W |
 | Kaldt / varmt avvik, forsinkelse | 2,0° / 3,0° / 45 min |
 | Ventetid før utkobling | 10 s |
 | Ventetid før innkobling | 10 min |
@@ -368,9 +358,9 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | Minste endring ladestrøm | 1 A |
 | Billige timer | 22–06 |
 | Buffer timesgrense | 0,5 kWh |
-| Trenger varme under (behovsstyring) | 0,3° under settpunkt |
+| Trenger varme under | 0,3° under settpunkt |
 | Batterikapasitet | 78 kWh |
-| Bereder: minste driftstid / min / maks temperatur / effekt | 4 t / 55 °C / 70 °C / 2000 W |
+| Bereder: minste driftstid / min / maks temperatur | 4 t / 55 °C / 70 °C (effekten læres, ellers 2000 W) |
 | Trinngrenser / priser | 2,5,10,15,20 / 170,290,465,715,965,1215 |
 | Komfortplan | 05:00 22°, 08:00 20°, 15:00 22° |
 | Nattsenk / til bilen har fått / senest til | 2° / 10 kWh / 04:30 |
@@ -438,8 +428,8 @@ mangler og hva det betyr, og et nytt varsel når den er tilbake. Siden viser det
 | Bereder (bryter) | Kan ikke styres |
 | Berederens effekt | Venter opptil 1 time før av (releet skånes) og bruker lært effekt |
 | Vanntemperatur | Styres etter driftstimer |
-| Ovn | Hoppes over i rotasjonen, vises som problem |
-| Ovnens effekt | Behovsstyringen bruker lært effekt |
+| Ovn | Hoppes over i listen, vises som problem |
+| Ovnens effekt | Listen bruker lært effekt |
 | Varmepumpe | Komfortplan og nattsenk venter, og senkingen settes tilbake når den er tilbake |
 
 ## Varsler og hendelser
@@ -452,18 +442,7 @@ kWh til bilen, timer på berederen, og ovner som har varmet for fullt i over 3 t
 (minst 1° under). Det siste tyder på en for liten ovn, trekk eller et åpent vindu.
 
 For egne automasjoner finnes hendelsene `effektstyring_load` (`type`: `shed`, `restore`, `emergency`,
-`sensor_fault`, `sensor_ok`, `sensor_missing`, `sensor_back`, `notification`, `tier`, `setback`, `comfort`, `summary`, `week_closed`), `effektstyring_rotated`
-og `effektstyring_deviation`.
-
-## Dashboard med grafer
-
-1. Installer **apexcharts-card** fra HACS (eller sett `apexcharts: false`).
-2. **Utviklerverktøy → Handlinger → `effektstyring.generate_dashboard`** → utfør.
-3. Kopier teksten under `yaml:` i svaret.
-4. Dashboard → rediger → ⋮ → **Raw configuration editor**, og lim inn under `views:`.
-
-Du får seksjoner for styring, laststyring (forbruk mot grense), kapasitetsledd med begrunnelse, bereder,
-komfort, billading med ladeplan, effekt og energi, timesforbruk, temperaturavvik og temperatur mot settpunkt per ovn.
+`sensor_fault`, `sensor_ok`, `sensor_missing`, `sensor_back`, `notification`, `tier`, `setback`, `comfort`, `summary`, `week_closed`) og `effektstyring_deviation`.
 
 ## Begrensninger
 
@@ -481,7 +460,7 @@ komfort, billading med ladeplan, effekt og energi, timesforbruk, temperaturavvik
 
 ```bash
 pip install -r requirements_test.txt ruff
-ruff check . && pytest tests/test_load.py tests/test_rotation.py tests/test_config_flow.py
+ruff check . && pytest tests
 ```
 
 Lisens: MIT

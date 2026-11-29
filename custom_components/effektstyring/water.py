@@ -39,7 +39,6 @@ from .const import (
     OPT_WATER_MIN_TEMP,
     OPT_WATER_MODE,
     OPT_WATER_OFF_WINDOWS,
-    OPT_WATER_POWER,
     OPT_WATER_YIELD,
 )
 from .controller import _number
@@ -71,6 +70,9 @@ REASONS = [
 ]
 MODES = ["auto", "schedule"]
 FINISH_MAX = 3600  # s: venter høyst så lenge på at termostaten blir ferdig
+
+
+DEFAULT_RATED_W = 2000.0  # uten effektsensor: antatt merkeeffekt
 
 
 class WaterHeater:
@@ -148,7 +150,7 @@ class WaterHeater:
     @property
     def rated(self) -> float:
         """Effekt når den varmer: lært, ellers innstillingen."""
-        return self.learned_power or float(self.option(OPT_WATER_POWER))
+        return self.learned_power or DEFAULT_RATED_W
 
     @property
     def temperature(self) -> float | None:

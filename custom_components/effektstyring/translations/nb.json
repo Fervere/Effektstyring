@@ -2,34 +2,29 @@
   "config": {
     "step": {
       "user": {
-        "title": "Velg ovner: gruppe A",
+        "title": "Velg ovner",
         "data": {
           "name": "Navn",
-          "group_a": "Gruppe A"
+          "heaters": "Ovner"
         },
         "data_description": {
-          "group_a": "Ovnene i første gruppe."
+          "heaters": "Ovnene som styres. De med størst avvik under settpunktet slås på først, opp til effektgrensen."
         }
       },
       "sensors": {
-        "title": "Sensorer og sperrer (valgfritt)",
+        "title": "Sensorer (valgfritt)",
         "data": {
-          "house_power": "Husets totale effekt",
-          "blockers": "Sperrer"
+          "house_power": "Husets totale effekt"
         },
         "data_description": {
-          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
-          "blockers": "Ingen bytter mens en av disse er på."
+          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp."
         }
       },
       "reconfigure": {
         "title": "Endre ovner og sensorer",
         "data": {
-          "group_a": "Gruppe A",
-          "power_a": "Egen effektsensor gruppe A (valgfritt)",
-          "power_b": "Egen effektsensor gruppe B (valgfritt)",
+          "heaters": "Ovner",
           "house_power": "Husets totale effekt",
-          "blockers": "Sperrer",
           "current_sensor": "Strøm (A)",
           "voltage_sensor": "Spenning (valgfritt)",
           "fuse_amps": "Hovedsikring",
@@ -49,15 +44,12 @@
           "price_sensor": "Strømpris (valgfri)"
         },
         "data_description": {
-          "group_a": "Ovnene i første gruppe.",
-          "power_a": "Overstyrer summen av ovnenes egne sensorer, f.eks. en måler på hele kursen. Tomt = summen av ovnene.",
-          "power_b": "Tomt = summen av ovnene i gruppen.",
+          "heaters": "Ovnene som styres. De med størst avvik under settpunktet slås på først, opp til effektgrensen.",
           "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
-          "blockers": "Ingen bytter mens en av disse er på.",
           "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
           "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
           "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
-          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten, i begge grupper.",
+          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten.",
           "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium.",
           "charger_device": "Enheten fra Easee-integrasjonen. Styres med set_circuit_dynamic_limit (fase 1).",
           "charger_status": "F.eks. sensor.garasje_status. Lading stoppes ved «disconnected».",
@@ -85,7 +77,7 @@
           "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
           "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
           "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
-          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten, i begge grupper.",
+          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten.",
           "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium."
         },
         "title": "Sikring og prioriterte laster"
@@ -113,7 +105,7 @@
       },
       "heater_power": {
         "title": "Effektsensor per ovn",
-        "description": "Funnet automatisk: {found}.\n\nVelg effektsensor for ovnene under hvis de har en. Uten sensor brukes merkeeffekten, og behovsstyringen blir mindre nøyaktig. Du kan legge dem til senere.",
+        "description": "Funnet automatisk: {found}.\n\nVelg effektsensor for ovnene under hvis de har en. Uten sensor brukes merkeeffekten, og listen blir mindre nøyaktig. Du kan legge dem til senere.",
         "data": {}
       },
       "extras": {
@@ -132,22 +124,11 @@
           "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
           "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres."
         }
-      },
-      "group_b": {
-        "title": "Velg ovner: gruppe B",
-        "description": "Ovnene i gruppe A vises ikke her. La gruppe B stå tom for å styre alle ovnene som én liste etter avvik.",
-        "data": {
-          "group_b": "Gruppe B"
-        },
-        "data_description": {
-          "group_b": "Ovnene som er på når gruppe A er av."
-        }
       }
     },
     "error": {
-      "empty_group": "Gruppen må ha minst én ovn.",
-      "overlap": "En ovn kan ikke være i begge grupper.",
-      "heater_in_use": "En av ovnene brukes allerede av en annen rotasjon.",
+      "empty_group": "Velg minst én ovn.",
+      "heater_in_use": "En av ovnene brukes allerede av en annen oppføring.",
       "charger_needs_meter": "Ladestyring krever strøm- eller effektmåling for huset.",
       "charger_incomplete": "Velg også laderstatus og laderens effekt."
     },
@@ -161,30 +142,24 @@
         "title": "Innstillinger",
         "sections": {
           "rotation": {
-            "name": "Ovner og rotasjon",
+            "name": "Ovner",
             "data": {
-              "heater_mode": "Styring av ovner",
               "list_budget_w": "Effektgrense for ovnene",
               "list_swap": "Bytte i listen",
               "list_swap_diff": "Bytt ved avvik større enn",
-              "interval": "Intervall",
-              "pause": "Pause mellom av og på",
               "need_heat": "Trenger varme under",
               "cold_limit": "Grense for kaldt avvik",
               "warm_limit": "Grense for varmt avvik",
               "alarm_delay": "Forsinkelse før varsel"
             },
             "data_description": {
-              "heater_mode": "To grupper: gruppene byttes på faste tider. Én liste: ovnene med størst avvik under settpunktet slås på først, opp til effektgrensen under. Er gruppe B tom, brukes alltid én liste.",
-              "list_budget_w": "Én liste: ovnene slås på til summen av merkeeffekten deres når denne. Merkeeffekten læres fra effektsensoren.",
+              "list_budget_w": "Ovnene slås på til summen av merkeeffekten deres når denne. Merkeeffekten læres fra effektsensoren.",
               "list_swap": "Til settpunktet: en ovn står på til den når settpunktet. Etter avvik: byttes også ut hvis en annen har mye større avvik.",
               "list_swap_diff": "Grader mer avvik enn den varmeste som er på før den byttes ut. Minst 5 minutter på og av.",
-              "interval": "Bytter skjer på faste klokkeslett, f.eks. :00, :15, :30 og :45.",
-              "pause": "Sekunder.",
-              "need_heat": "Grader under settpunkt før en ovn regnes som kald i behovsstyringen.",
+              "need_heat": "Grader under settpunkt før en ovn slås på.",
               "cold_limit": "Grader under settpunkt. 0 slår av varselet.",
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
-              "alarm_delay": "Avviket må vare så lenge. Bør være lengre enn intervallet."
+              "alarm_delay": "Avviket må vare så lenge."
             }
           },
           "limits": {
@@ -263,8 +238,7 @@
               "water_finish_w": "Ferdig å varme under",
               "water_hours": "Minste driftstid bereder",
               "water_min_temp": "Minste vanntemperatur",
-              "water_max_temp": "Høyeste vanntemperatur",
-              "water_power_w": "Berederens effekt"
+              "water_max_temp": "Høyeste vanntemperatur"
             },
             "data_description": {
               "water_mode": "Automatisk: etter behov og billige timer. Tidsplan: av i periodene under på arbeidsdager, ellers på.",
@@ -274,8 +248,7 @@
               "water_finish_w": "Venter til effekten er under dette (maks 1 time) før den slås av, så tanken er full.",
               "water_hours": "Timer per døgn (fra kl. 12) når berederen ikke har temperatursensor.",
               "water_min_temp": "Under dette må berederen varme. Med temperatursensor.",
-              "water_max_temp": "Over dette slås berederen av.",
-              "water_power_w": "Brukes til den har målt selv."
+              "water_max_temp": "Over dette slås berederen av."
             }
           },
           "comfort": {
@@ -320,7 +293,7 @@
           }
         },
         "data": {
-          "rotation": "Ovner og rotasjon",
+          "rotation": "Ovner",
           "limits": "Grenser og laststyring",
           "tariff": "Kapasitetsledd",
           "car": "Billading",
@@ -332,22 +305,6 @@
     }
   },
   "selector": {
-    "interval": {
-      "options": {
-        "5": "5 min",
-        "10": "10 min",
-        "15": "15 min",
-        "20": "20 min",
-        "30": "30 min",
-        "60": "60 min"
-      }
-    },
-    "group": {
-      "options": {
-        "a": "Gruppe A",
-        "b": "Gruppe B"
-      }
-    },
     "water_order": {
       "options": {
         "last": "Etter ovnene",
@@ -365,12 +322,6 @@
         "info": "Alle (info)",
         "advarsel": "Advarsel og alarm",
         "alarm": "Bare alarm"
-      }
-    },
-    "heater_mode": {
-      "options": {
-        "groups": "To grupper (rotasjon)",
-        "list": "Én liste etter avvik"
       }
     },
     "list_swap": {
@@ -398,27 +349,8 @@
         "name": "Status",
         "state": {
           "running": "Går",
-          "switching": "Bytter",
-          "blocked": "Sperret",
           "disabled": "Avslått"
         }
-      },
-      "active_group": {
-        "name": "Aktiv gruppe",
-        "state": {
-          "a": "Gruppe A",
-          "b": "Gruppe B",
-          "list": "Liste"
-        }
-      },
-      "next_rotation": {
-        "name": "Neste bytte"
-      },
-      "last_rotation": {
-        "name": "Forrige bytte"
-      },
-      "rotations_today": {
-        "name": "Bytter i dag"
       },
       "deviation_count": {
         "name": "Ovner med avvik"
@@ -446,36 +378,6 @@
       },
       "heater_deviation": {
         "name": "{heater} avvik"
-      },
-      "temperature_a": {
-        "name": "Gruppe A temperatur"
-      },
-      "deviation_a": {
-        "name": "Gruppe A avvik"
-      },
-      "runtime_a": {
-        "name": "Gruppe A driftstid i dag"
-      },
-      "power_a": {
-        "name": "Gruppe A effekt"
-      },
-      "energy_a": {
-        "name": "Gruppe A energi i dag"
-      },
-      "temperature_b": {
-        "name": "Gruppe B temperatur"
-      },
-      "deviation_b": {
-        "name": "Gruppe B avvik"
-      },
-      "runtime_b": {
-        "name": "Gruppe B driftstid i dag"
-      },
-      "power_b": {
-        "name": "Gruppe B effekt"
-      },
-      "energy_b": {
-        "name": "Gruppe B energi i dag"
       },
       "allowed_power": {
         "name": "Tillatt effekt"
@@ -508,12 +410,6 @@
           "full": "Ferdig ladet",
           "planned": "Lader etter plan"
         }
-      },
-      "heater_budget": {
-        "name": "Ovnsbudsjett"
-      },
-      "extra_heaters": {
-        "name": "Ekstra ovner på"
       },
       "capacity_tier": {
         "name": "Kapasitetstrinn"
@@ -573,6 +469,18 @@
       },
       "charge_adjustments": {
         "name": "Ladejusteringer"
+      },
+      "heaters_on": {
+        "name": "Ovner på"
+      },
+      "temperature_avg": {
+        "name": "Snittemperatur"
+      },
+      "deviation_avg": {
+        "name": "Snittavvik"
+      },
+      "heater_energy": {
+        "name": "Ovner energi i dag"
       }
     },
     "binary_sensor": {
@@ -600,10 +508,7 @@
     },
     "switch": {
       "enabled": {
-        "name": "Automatisk rotasjon"
-      },
-      "demand": {
-        "name": "Behovsstyring"
+        "name": "Automatisk styring"
       },
       "water_yield": {
         "name": "Bil foran bereder"
@@ -619,17 +524,6 @@
       }
     },
     "select": {
-      "interval": {
-        "name": "Intervall",
-        "state": {
-          "5": "5 min",
-          "10": "10 min",
-          "15": "15 min",
-          "20": "20 min",
-          "30": "30 min",
-          "60": "60 min"
-        }
-      },
       "charge_mode": {
         "name": "Lademodus",
         "state": {
@@ -654,9 +548,6 @@
       }
     },
     "button": {
-      "rotate": {
-        "name": "Bytt nå"
-      },
       "all_on": {
         "name": "Slå på alle ovner"
       },
@@ -699,57 +590,6 @@
       }
     }
   },
-  "services": {
-    "rotate_now": {
-      "name": "Bytt nå",
-      "description": "Bytter til den andre gruppen.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Rotasjon",
-          "description": "Kan utelates når du bare har én."
-        }
-      }
-    },
-    "set_active_group": {
-      "name": "Velg aktiv gruppe",
-      "description": "Slår på valgt gruppe og av den andre.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Rotasjon",
-          "description": "Kan utelates når du bare har én."
-        },
-        "group": {
-          "name": "Gruppe",
-          "description": "Gruppen som skal være på."
-        }
-      }
-    },
-    "generate_dashboard": {
-      "name": "Lag dashboard",
-      "description": "Returnerer ferdig dashboard-YAML med dine entiteter.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Rotasjon",
-          "description": "Kan utelates når du bare har én."
-        },
-        "apexcharts": {
-          "name": "ApexCharts",
-          "description": "Bruk apexcharts-card. Av gir innebygde grafer."
-        }
-      }
-    }
-  },
-  "exceptions": {
-    "blocked": {
-      "message": "Bytte er sperret av {entities}."
-    },
-    "entry_required": {
-      "message": "Du har flere rotasjoner. Velg hvilken."
-    },
-    "entry_not_found": {
-      "message": "Fant ingen aktiv rotasjon."
-    }
-  },
   "issues": {
     "missing_heater_power": {
       "title": "Ovner uten effektsensor ({title})",
@@ -757,7 +597,7 @@
         "step": {
           "confirm": {
             "title": "Effektsensor for ovnene",
-            "description": "Disse ovnene har ingen effektsensor: {heaters}.\n\nVelg sensor for de som har en. Uten sensor brukes merkeeffekten, og behovsstyringen blir mindre nøyaktig. Har ovnene ingen sensor, kan du ignorere dette varselet."
+            "description": "Disse ovnene har ingen effektsensor: {heaters}.\n\nVelg sensor for de som har en. Uten sensor brukes merkeeffekten, og listen blir mindre nøyaktig. Har ovnene ingen sensor, kan du ignorere dette varselet."
           }
         },
         "abort": {

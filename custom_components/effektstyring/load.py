@@ -98,6 +98,7 @@ from .const import (
 )
 from .controller import _number
 from .health import SensorHealth
+from .heaterlist import WARM_ABOVE
 from .notify import Notifier
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import TariffStatus, evaluate, parse_numbers, peaks_from_statistics
@@ -982,16 +983,14 @@ class LoadController:
         rotation = self.rotation
         for entity_id in self.label_entities(level):
             heater = rotation.heaters.get(entity_id)
-            if heater is not None and rotation.list_mode and rotation.enabled:
-                # Listen bestemmer selv hvilke ovner som slås på igjen
+            if (
+                heater is not None
+                and rotation.enabled
+                and heater.deviation is not None
+                and heater.deviation >= WARM_ABOVE
+            ):
+                # Varm nok: listen slår den på igjen når den trenger varme
                 entities.discard(entity_id)
-            elif heater is not None and (rotation.enabled or rotation.rotating):
-                # Rotasjonen bestemmer: bare ovner i gruppen som skal være på.
-                # Under et bytte er det gruppen som er på vei inn.
-                if rotation.should_be_on(entity_id):
-                    entities.add(entity_id)
-                else:
-                    entities.discard(entity_id)
         self.level = level - 1
         # Berederen bestemmer selv når den skal på (tidsplan, releet)
         entities.discard(self.water.entity_id)

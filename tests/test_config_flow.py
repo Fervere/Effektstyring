@@ -13,20 +13,16 @@ async def start(hass):
     return await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
 
 
-async def groups(hass, name, group_a, group_b):
-    """Steg 1 (navn og gruppe A) og steg 2 (gruppe B)."""
+async def heaters(hass, name, *groups):
+    """Steg 1: navn og ovner."""
     result = await start(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"name": name, "group_a": group_a}
-    )
-    assert result["step_id"] == "group_b"
     return await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"group_b": group_b}
+        result["flow_id"], {"name": name, "heaters": [h for g in groups for h in g]}
     )
 
 
 async def test_full_flow(hass, calls):
-    result = await groups(hass, "Hytta", A, B)
+    result = await heaters(hass, "Hytta", A, B)
     assert result["step_id"] == "sensors"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "heater_power"
@@ -47,32 +43,60 @@ async def test_full_flow(hass, calls):
 
 
 async def test_validation(hass, entry):
-    # Gruppe A: tom, eller ovner fra en annen oppføring (finnes ikke i listen)
+    # Tom liste, eller ovner fra en annen oppføring (finnes ikke i listen)
     result = await start(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"name": "To", "group_a": []}
+        result["flow_id"], {"name": "To", "heaters": []}
     )
     assert result["errors"] == {"base": "empty_group"}
+    selector = result["data_schema"].schema["heaters"]
+    assert set(selector.config["exclude_entities"]) == {*A, *B}
     with pytest.raises(InvalidData):
         await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"name": "To", "group_a": [A[0]]}
+            result["flow_id"], {"name": "To", "heaters": [A[0]]}
         )
-    # Gruppe B: ovnene i A og i andre oppføringer er tatt ut av listen
-    result = await start(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"name": "To", "group_a": ["climate.x"]}
-    )
-    selector = result["data_schema"].schema["group_b"]
-    assert set(selector.config["exclude_entities"]) == {"climate.x", *A, *B}
-    with pytest.raises(InvalidData):
-        await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"group_b": ["climate.x"]}
-        )
-    # Tom gruppe B er lov: alle ovnene styres som én liste
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"group_b": []}
+        result["flow_id"], {"name": "To", "heaters": ["climate.x"]}
     )
     assert result["step_id"] == "sensors"
+
+
+async def test_migrate_groups_to_heaters(hass, calls):
+    """Versjon 1 med to grupper blir én liste med ovner."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    old = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "group_a": A,
+            "group_b": [*B, A[0]],
+            "power_a": ["sensor.a"],
+            "power_b": ["sensor.b"],
+            "blockers": ["input_boolean.sperre"],
+            "house_power": "sensor.hus",
+        },
+        options={
+            **DEFAULTS,
+            "interval": "60",
+            "pause": 30,
+            "heater_mode": "groups",
+            "demand": True,
+            "water_power_w": 2000,
+            "notify_service": "notify.mobile_app_gammel",
+        },
+    )
+    old.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(old.entry_id)
+    await hass.async_block_till_done()
+    assert old.version == 2
+    assert old.data["heaters"] == [*A, *B]
+    for key in ("group_a", "group_b", "power_a", "power_b", "blockers"):
+        assert key not in old.data
+    for key in ("interval", "pause", "heater_mode", "demand", "water_power_w"):
+        assert key not in old.options
+    assert "notify_service" not in old.options
+    assert "mobile_app_gammel" in old.options["notify_all"]
+    assert old.data["house_power"] == "sensor.hus"
 
 
 async def test_options(hass, entry):
@@ -81,16 +105,9 @@ async def test_options(hass, entry):
         options={
             **entry.options,
             "charge_mode": "on",
-            "notify_service": "notify.mobile_app_gammel",
         },
     )
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    # Gammel enkeltmottaker foreslås i «Alle varsler»
-    notify = next(
-        v for k, v in result["data_schema"].schema.items() if str(k) == "notify"
-    ).schema.schema
-    suggested = {str(k): (k.description or {}).get("suggested_value") for k in notify}
-    assert suggested["notify_all"] == ["mobile_app_gammel"]
     values = {
         name: {
             str(k): DEFAULTS[str(k)]
@@ -99,7 +116,7 @@ async def test_options(hass, entry):
         }
         for name, fields in OPTION_SECTIONS.items()
     }
-    values["rotation"]["interval"] = "20"
+    values["rotation"]["list_budget_w"] = 2500
     values["limits"]["max_power"] = 8000
     values["comfort"]["setback_until"] = "04:15:00"
     result = await hass.config_entries.options.async_configure(
@@ -107,17 +124,16 @@ async def test_options(hass, entry):
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.runtime_data.option("interval") == "20"
+    assert entry.runtime_data.option("list_budget_w") == 2500
     assert entry.runtime_data.load.option("max_power") == 8000
     assert entry.options["setback_until"] == "04:15"
-    assert entry.options["notify_service"] == ""
     assert entry.options["notify_all"] == []
     # Verdier som styres fra entiteter blir ikke nullstilt
     assert entry.options["charge_mode"] == "on"
 
 
 async def test_charger_validation(hass, calls):
-    result = await groups(hass, "Bil", A, B)
+    result = await heaters(hass, "Bil", A, B)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await hass.config_entries.flow.async_configure(
@@ -157,7 +173,7 @@ async def test_heater_power_found_automatically(hass, calls):
         )
     for heater in (*ga, *gb):
         hass.states.async_set(heater, "heat", {"temperature": 21})
-    result = await groups(hass, "Auto", ga, gb)
+    result = await heaters(hass, "Auto", ga, gb)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "load"
     flow = hass.config_entries.flow._progress[result["flow_id"]]

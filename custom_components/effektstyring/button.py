@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import RotationConfigEntry
-from .controller import RotationController, other_group
+from .controller import RotationController
 from .entity import LoadEntity, RotationEntity
 
 
@@ -18,7 +18,7 @@ async def async_setup_entry(
 ) -> None:
     """Opprett knapper."""
     controller = entry.runtime_data
-    entities: list[ButtonEntity] = [RotateButton(controller), AllOnButton(controller)]
+    entities: list[ButtonEntity] = [AllOnButton(controller)]
     if controller.load.active:
         entities += [RestoreLoadsButton(controller), SummaryButton(controller)]
     async_add_entities(entities)
@@ -52,21 +52,6 @@ class RestoreLoadsButton(LoadEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Gjenopprett."""
         await self.load.async_restore_all()
-
-
-class RotateButton(RotationEntity, ButtonEntity):
-    """Bytt gruppe nå."""
-
-    _attr_translation_key = "rotate"
-    _attr_icon = "mdi:swap-horizontal"
-
-    def __init__(self, controller: RotationController) -> None:
-        """Opprett."""
-        super().__init__(controller, "button", "rotate", "bytt_na")
-
-    async def async_press(self) -> None:
-        """Bytt."""
-        await self.controller.async_switch_to(other_group(self.controller.active_group))
 
 
 class AllOnButton(RotationEntity, ButtonEntity):

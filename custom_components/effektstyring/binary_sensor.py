@@ -203,7 +203,6 @@ class HeaterAlarm(RotationEntity, BinarySensorEntity):
         h = self._heater
         return {
             "heater": h.entity_id,
-            "group": h.group,
             "temperature": h.temperature,
             "setpoint": h.setpoint,
             "deviation": h.deviation,

@@ -15,7 +15,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
-    OPT_NOTIFY,
     OPT_NOTIFY_ALARM,
     OPT_NOTIFY_ALL,
     OPT_NOTIFY_SCRIPT,
@@ -124,10 +123,6 @@ class Notifier:
         ):
             for name in _service_list(option(key)):
                 result[name] = minimum  # lavere grense vinner (alle står sist)
-        # Overgang fra eldre versjon: én tekstverdi
-        if not result:
-            for name in _service_list(option(OPT_NOTIFY)):
-                result[name] = "info"
         return result
 
     # ------------------------------------------------------------------ sending

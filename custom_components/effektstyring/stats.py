@@ -135,6 +135,6 @@ def summary_text(
         text = ", ".join(f"{names.get(h, h)} ({most[h]} på ett døgn)" for h in often)
         lines.append(
             f"Slås av og på ofte: {text}. Vurder høyere «Trenger varme under» "
-            "eller færre bytter."
+            "eller lengre tid mellom bytter i listen."
         )
     return "\n".join(lines)

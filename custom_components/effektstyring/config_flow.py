@@ -17,7 +17,6 @@ from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .const import (
-    CONF_BLOCKERS,
     CONF_CHARGER,
     CONF_CHARGER_CAP,
     CONF_CHARGER_POWER,
@@ -25,14 +24,11 @@ from .const import (
     CONF_COMFORT,
     CONF_CURRENT,
     CONF_FUSE,
-    CONF_GROUP_A,
-    CONF_GROUP_B,
     CONF_HEATER_POWER,
+    CONF_HEATERS,
     CONF_HOUSE_POWER,
     CONF_LABEL_LOW,
     CONF_LABEL_MEDIUM,
-    CONF_POWER_A,
-    CONF_POWER_B,
     CONF_PRICE,
     CONF_SETBACK_ENTITIES,
     CONF_SOC,
@@ -44,9 +40,7 @@ from .const import (
     DEFAULT_FUSE,
     DEFAULTS,
     DOMAIN,
-    HEATER_MODES,
     HOUR_MODES,
-    INTERVALS,
     LIST_SWAPS,
     NOTIFY_PRIORITIES,
     OPT_ADJUST_TARGET,
@@ -63,11 +57,9 @@ from .const import (
     OPT_COLD_LIMIT,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
-    OPT_HEATER_MODE,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
-    OPT_INTERVAL,
     OPT_LIST_BUDGET,
     OPT_LIST_SWAP,
     OPT_LIST_SWAP_DIFF,
@@ -76,13 +68,11 @@ from .const import (
     OPT_MAX_POWER,
     OPT_MAX_TIER,
     OPT_NEED,
-    OPT_NOTIFY,
     OPT_NOTIFY_ALARM,
     OPT_NOTIFY_ALL,
     OPT_NOTIFY_SCRIPT,
     OPT_NOTIFY_TTS,
     OPT_NOTIFY_WARNING,
-    OPT_PAUSE,
     OPT_RESTORE_DELAY,
     OPT_SCRIPT_ENABLED,
     OPT_SCRIPT_MIN,
@@ -102,7 +92,6 @@ from .const import (
     OPT_WATER_MODE,
     OPT_WATER_OFF_WINDOWS,
     OPT_WATER_ORDER,
-    OPT_WATER_POWER,
     OPT_WATER_YIELD,
 )
 from .controller import find_power_sensor
@@ -120,22 +109,9 @@ def _heaters(exclude: list[str]) -> selector.EntitySelector:
     return _entities("climate", multiple=True, exclude_entities=sorted(exclude))
 
 
-# Overstyring av gruppeeffekten. Uten den brukes summen av ovnenes sensorer.
-GROUP_POWER_SCHEMA = {
-    vol.Optional(CONF_POWER_A): _entities(
-        "sensor", device_class="power", multiple=True
-    ),
-    vol.Optional(CONF_POWER_B): _entities(
-        "sensor", device_class="power", multiple=True
-    ),
-}
-
 SENSOR_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_HOUSE_POWER): _entities("sensor", device_class="power"),
-        vol.Optional(CONF_BLOCKERS): _entities(
-            ["input_boolean", "binary_sensor", "switch"], multiple=True
-        ),
     }
 )
 
@@ -210,9 +186,9 @@ def _number(minimum: float, maximum: float, step: float, unit: str) -> Any:
 
 
 class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Veiviser: velg ovner, deretter sensorer og sperrer."""
+    """Veiviser: velg ovner, deretter sensorer, sikring, lader og ekstra."""
 
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self) -> None:
         """Samle data mellom stegene."""
@@ -235,66 +211,33 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         used: set[str] = set()
         for entry in self._async_current_entries():
             if entry.entry_id != self._own_entry_id():
-                used |= {*entry.data[CONF_GROUP_A], *entry.data[CONF_GROUP_B]}
+                used |= set(entry.data.get(CONF_HEATERS) or [])
         return used
 
-    def _validate_group(
-        self, heaters: list[str], other: list[str] | None = None
-    ) -> dict[str, str]:
-        group = set(heaters or [])
-        if not group:
+    def _validate_heaters(self, heaters: list[str] | None) -> dict[str, str]:
+        chosen = set(heaters or [])
+        if not chosen:
             return {"base": "empty_group"}
-        if other and group & set(other):
-            return {"base": "overlap"}
-        if group & self._used_elsewhere():
+        if chosen & self._used_elsewhere():
             return {"base": "heater_in_use"}
         return {}
-
-    async def async_step_group_b(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Gruppe B: ovnene i gruppe A vises ikke."""
-        group_a = list(self._data[CONF_GROUP_A])
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            group_b = list(user_input.get(CONF_GROUP_B) or [])
-            # Tom gruppe B: alle ovnene styres som én liste
-            errors = self._validate_group(group_b, group_a) if group_b else {}
-            if not errors:
-                self._data[CONF_GROUP_B] = group_b
-                if self.source == "reconfigure":
-                    return await self.async_step_heater_power()
-                return await self.async_step_sensors()
-        current = user_input or {
-            CONF_GROUP_B: [
-                h for h in self._data.get(CONF_GROUP_B) or [] if h not in group_a
-            ]
-        }
-        schema = vol.Schema(
-            {vol.Optional(CONF_GROUP_B): _heaters([*group_a, *self._used_elsewhere()])}
-        )
-        return self.async_show_form(
-            step_id="group_b",
-            data_schema=self.add_suggested_values_to_schema(schema, current),
-            errors=errors,
-        )
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Steg 1: navn og gruppe A."""
+        """Steg 1: navn og ovner."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = self._validate_group(user_input.get(CONF_GROUP_A))
+            errors = self._validate_heaters(user_input.get(CONF_HEATERS))
             if not errors:
                 self._title = user_input.pop(CONF_NAME).strip() or self._title
                 self._data = {**self._data, **user_input}
-                return await self.async_step_group_b()
+                return await self.async_step_sensors()
 
         schema = vol.Schema(
             {
                 vol.Required(CONF_NAME, default=self._title): str,
-                vol.Required(CONF_GROUP_A): _heaters(list(self._used_elsewhere())),
+                vol.Required(CONF_HEATERS): _heaters(list(self._used_elsewhere())),
             }
         )
         return self.async_show_form(
@@ -306,7 +249,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_sensors(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Steg 2: effektsensorer og sperrer (valgfritt)."""
+        """Steg 2: husets effekt (valgfritt)."""
         if user_input is not None:
             self._data.update(user_input)
             return await self.async_step_heater_power()
@@ -333,7 +276,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Effektsensor per ovn (forslag fra samme enhet)."""
-        heaters = [*self._data[CONF_GROUP_A], *self._data[CONF_GROUP_B]]
+        heaters = list(self._data[CONF_HEATERS])
         current = self._data.get(CONF_HEATER_POWER) or {}
         found = self._power_suggestions(heaters, current)
         reconfigure = self.source == "reconfigure"
@@ -406,13 +349,12 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Endre ovner, sensorer og sperrer."""
+        """Endre ovner, sensorer, lader og ekstra."""
         entry = self._get_reconfigure_entry()
         schema = vol.Schema(
             {
-                vol.Required(CONF_GROUP_A): _heaters(list(self._used_elsewhere())),
+                vol.Required(CONF_HEATERS): _heaters(list(self._used_elsewhere())),
                 **SENSOR_SCHEMA.schema,
-                **GROUP_POWER_SCHEMA,
                 **LOAD_SCHEMA.schema,
                 **CHARGER_SCHEMA.schema,
                 **EXTRAS_SCHEMA.schema,
@@ -420,17 +362,16 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = self._validate_group(
-                user_input.get(CONF_GROUP_A)
+            errors = self._validate_heaters(
+                user_input.get(CONF_HEATERS)
             ) or _validate_load(user_input)
             if not errors:
-                # Videre til gruppe B og effektsensorer per ovn; lagres der
+                # Videre til effektsensorer per ovn; lagres der
                 self._data = {
                     **user_input,
-                    CONF_GROUP_B: entry.data.get(CONF_GROUP_B) or [],
                     CONF_HEATER_POWER: entry.data.get(CONF_HEATER_POWER) or {},
                 }
-                return await self.async_step_group_b()
+                return await self.async_step_heater_power()
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
@@ -450,11 +391,6 @@ def _text() -> Any:
 
 OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "rotation": {
-        OPT_HEATER_MODE: selector.SelectSelector(
-            selector.SelectSelectorConfig(
-                options=HEATER_MODES, translation_key="heater_mode"
-            )
-        ),
         OPT_LIST_BUDGET: _number(0, 30000, 100, "W"),
         OPT_LIST_SWAP: selector.SelectSelector(
             selector.SelectSelectorConfig(
@@ -462,10 +398,6 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
             )
         ),
         OPT_LIST_SWAP_DIFF: _number(0.2, 5, 0.1, "°"),
-        OPT_INTERVAL: selector.SelectSelector(
-            selector.SelectSelectorConfig(options=INTERVALS, translation_key="interval")
-        ),
-        OPT_PAUSE: _number(0, 300, 1, "s"),
         OPT_NEED: _number(0, 3, 0.1, "°"),
         OPT_COLD_LIMIT: _number(0, 15, 0.1, "°"),
         OPT_WARM_LIMIT: _number(0, 15, 0.1, "°"),
@@ -522,7 +454,6 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_WATER_HOURS: _number(0, 24, 0.5, "h"),
         OPT_WATER_MIN_TEMP: _number(30, 80, 1, "°C"),
         OPT_WATER_MAX_TEMP: _number(40, 90, 1, "°C"),
-        OPT_WATER_POWER: _number(500, 6000, 100, "W"),
     },
     "comfort": {
         **{
@@ -619,18 +550,12 @@ class EffektstyringOptionsFlow(OptionsFlow):
                 flat[key] = _notify_list(flat.get(key))
             if flat.get(OPT_MAX_TIER) in (None, ""):
                 flat[OPT_MAX_TIER] = "auto"
-            flat[OPT_NOTIFY] = ""  # gammel enkeltmottaker er flyttet til listene
             for key in (OPT_SETBACK_UNTIL, *OPT_COMFORT_TIMES):
                 if isinstance(flat.get(key), str):
                     flat[key] = flat[key][:5]
             # Behold verdier som styres fra entiteter (lademodus o.l.)
             return self.async_create_entry(data={**self.config_entry.options, **flat})
         current = {**DEFAULTS, **self.config_entry.options}
-        # Overgang: én gammel notify-tjeneste blir mottaker av alle varsler
-        if legacy := _notify_list(current.get(OPT_NOTIFY)):
-            current[OPT_NOTIFY_ALL] = list(
-                dict.fromkeys([*_notify_list(current.get(OPT_NOTIFY_ALL)), *legacy])
-            )
         chosen = [n for k in NOTIFY_LISTS for n in _notify_list(current.get(k))]
         choices = sorted({*notify_services(self.hass), *chosen})
         schema: dict[Any, Any] = {}

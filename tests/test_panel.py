@@ -119,7 +119,7 @@ async def test_set_option_from_page(hass, entry, hass_ws_client):
     with pytest.raises(vol.Invalid):
         _validate_option("comfort_1_temp", 40)
     with pytest.raises(vol.Invalid):
-        _validate_option("interval", "7")
+        _validate_option("list_swap", "7")
     with pytest.raises(vol.Invalid):
         _validate_option("finnes_ikke", 1)
     assert _validate_option("comfort_1_time", "6:30") == "06:30"

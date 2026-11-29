@@ -113,22 +113,13 @@ class SensorHealth:
             add(
                 heater.entity_id,
                 "Ovn",
-                "Ovnen kan ikke styres og hoppes over i rotasjonen.",
+                "Ovnen kan ikke styres og hoppes over i listen.",
             )
             add(
                 heater.power_source,
                 "Ovnens effekt",
-                "Behovsstyringen regner med lært effekt for ovnen.",
+                "Listen regner med merkeeffekten for ovnen.",
             )
-        for group, sources in rot.power_sources.items():
-            if any(s == h.power_source for h in rot.heaters.values() for s in sources):
-                continue
-            for entity_id in sources:
-                add(
-                    entity_id,
-                    f"Effekt gruppe {group.upper()}",
-                    "Gruppens effekt og energi mangler.",
-                )
         return items
 
     def _missing(self, entity_id: str) -> bool:

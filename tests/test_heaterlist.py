@@ -28,12 +28,12 @@ async def setup_list(hass, calls, **options):
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Effektstyring",
+        version=2,
         data={
-            "group_a": H,
-            "group_b": [],
+            "heaters": H,
             "heater_power": {h: f"sensor.{h.split('.')[1]}_w" for h in H},
         },
-        options={**DEFAULTS, "pause": 0, "list_budget_w": 2000, **options},
+        options={**DEFAULTS, "list_budget_w": 2000, **options},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -57,7 +57,7 @@ async def step(hass, freezer, entry, seconds=61):
 async def test_coldest_first_up_to_budget(hass, calls, freezer):
     entry = await setup_list(hass, calls)
     c = entry.runtime_data
-    assert c.list_mode and c.next_rotation is None
+    assert c.status == "running"
     await step(hass, freezer, entry)
     assert on(hass) == ["climate.gang"]  # -3°, én om gangen
     await step(hass, freezer, entry)
@@ -109,28 +109,9 @@ async def test_setpoint_mode_does_not_swap(hass, calls, freezer):
     assert on(hass) == ["climate.gang", "climate.stue"]
 
 
-async def test_mode_option_switches_between_groups_and_list(
-    hass, entry, calls, freezer
-):
-    c = entry.runtime_data
-    assert not c.list_mode and c.next_rotation is not None
-    hass.config_entries.async_update_entry(
-        entry, options={**entry.options, "heater_mode": "list"}
-    )
-    await hass.async_block_till_done()
-    assert c.list_mode and c.next_rotation is None
-    # «Bytt nå» bytter ingen grupper i listemodus
-    assert await c.async_switch_to("b") is False
-    hass.config_entries.async_update_entry(
-        entry, options={**entry.options, "heater_mode": "groups"}
-    )
-    await hass.async_block_till_done()
-    assert not c.list_mode and c.next_rotation is not None
-
-
-async def test_active_group_shows_list_and_timeline(hass, calls, freezer):
+async def test_list_timeline_and_stats(hass, calls, freezer):
     entry = await setup_list(hass, calls)
-    assert hass.states.get("sensor.effektstyring_aktiv_gruppe").state == "list"
+    assert hass.states.get("sensor.effektstyring_status").state == "running"
     await step(hass, freezer, entry)
     load = entry.runtime_data.load
     item = load.timeline.as_list()[0]

@@ -112,7 +112,7 @@ class HeaterList:
     def request(self) -> None:
         """Vurder på nytt (kalles hvert minutt og når noe endres)."""
         r = self.rotation
-        if not r.list_mode or not r.enabled:
+        if not r.enabled:
             return
         if self._task is not None and not self._task.done():
             return
@@ -132,13 +132,7 @@ class HeaterList:
     async def step(self) -> None:
         """Ett steg: ta ut ferdige, hold grensen, bytt, legg til én."""
         r = self.rotation
-        if (
-            not r.list_mode
-            or not r.enabled
-            or r.active_blockers
-            or r._lock.locked()
-            or r._stopping.is_set()
-        ):
+        if not r.enabled or r._lock.locked() or r._stopping.is_set():
             return
         now = dt_util.utcnow()
         blocked = r.load.blocked_entities if r.load is not None else set()

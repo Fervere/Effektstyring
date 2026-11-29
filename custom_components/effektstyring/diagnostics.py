@@ -19,9 +19,7 @@ async def async_get_config_entry_diagnostics(
         "data": dict(entry.data),
         "options": dict(entry.options),
         "status": c.status,
-        "active_group": c.active_group,
-        "last_rotation": c.last_rotation,
-        "next_rotation": c.next_rotation,
+        "heaters_on": c.heaters_on,
         "command_failures": c.command_failures,
         "heaters": [asdict(h) for h in c.heaters.values()],
         "load": {

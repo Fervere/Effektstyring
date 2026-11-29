@@ -23,8 +23,6 @@ from .const import (
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
     OPT_MAX_TIER,
-    OPT_NOTIFY,
-    OPT_NOTIFY_ALL,
     OPT_TIER_PRICES,
     OPT_TIERS,
     OPT_WATER_OFF_WINDOWS,
@@ -204,11 +202,6 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         sections.append({"name": name, "fields": items})
     current = {**DEFAULTS, **entry.options}
     values = {f["key"]: current.get(f["key"]) for s in sections for f in s["fields"]}
-    # Overgang: gammel enkeltmottaker vises i «Alle varsler»
-    if legacy := _notify_list(current.get(OPT_NOTIFY)):
-        values[OPT_NOTIFY_ALL] = list(
-            dict.fromkeys([*_notify_list(values.get(OPT_NOTIFY_ALL)), *legacy])
-        )
     chosen = [n for k in NOTIFY_LISTS for n in _notify_list(values.get(k))]
     return {
         "sections": sections,
@@ -265,10 +258,8 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             {
                 "entity_id": heater.entity_id,
                 "name": state.name if state else heater.entity_id,
-                "group": heater.group,
                 "power_source": heater.power_source,
                 "max_power": heater.max_power,
-                "extra": heater.entity_id in c.extras,
                 "blocked": heater.entity_id in blocked,
                 "alarm": heater.alarm,
                 "deviation": heater.deviation,
@@ -294,16 +285,11 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "title": entry.title,
         "entities": entities,
         "heaters": heaters,
-        "active_group": c.active_group,
         "list": {
             "budget": c.heater_list.budget,
             "used": round(c.heater_list.used),
             "last_action": c.heater_list.last_action,
-        }
-        if c.list_mode
-        else None,
-        "groups": c.groups,
-        "group_power_sources": c.power_sources,
+        },
         "sources": {
             "house": c.house_source,
             "current": load.current_source,
@@ -405,13 +391,6 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         }
         if load.comfort.configured
         else None,
-        "demand": {
-            "budget": c.demand.budget,
-            "power": round(c.demand.power),
-            "last_action": c.demand.last_action,
-        }
-        if c.demand.possible
-        else None,
         "stats": {
             "week": load.stats.week,
             "current": load.stats.current,
@@ -502,12 +481,5 @@ def ws_set_option(
         connection.send_error(msg["id"], "invalid_format", str(err))
         return
     options = {**entry.options, msg["key"]: value}
-    # Den gamle enkeltmottakeren er med i listen siden viste
-    if msg["key"] in NOTIFY_LISTS and (legacy := _notify_list(options.get(OPT_NOTIFY))):
-        options[OPT_NOTIFY] = ""
-        if msg["key"] != OPT_NOTIFY_ALL:
-            options[OPT_NOTIFY_ALL] = list(
-                dict.fromkeys([*_notify_list(options.get(OPT_NOTIFY_ALL)), *legacy])
-            )
     hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], {"value": value})

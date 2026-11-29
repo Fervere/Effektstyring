@@ -4,19 +4,8 @@
       "status": {
         "default": "mdi:autorenew",
         "state": {
-          "blocked": "mdi:hand-back-left",
-          "disabled": "mdi:pause-circle",
-          "switching": "mdi:swap-horizontal"
+          "disabled": "mdi:pause-circle"
         }
-      },
-      "active_group": {
-        "default": "mdi:alpha-a-circle",
-        "state": {
-          "b": "mdi:alpha-b-circle"
-        }
-      },
-      "rotations_today": {
-        "default": "mdi:counter"
       },
       "deviation_count": {
         "default": "mdi:thermometer-alert"
@@ -56,12 +45,6 @@
           "emergency": "mdi:alert-octagon",
           "sensor_fault": "mdi:alert"
         }
-      },
-      "heater_budget": {
-        "default": "mdi:radiator"
-      },
-      "extra_heaters": {
-        "default": "mdi:radiator-disabled"
       },
       "capacity_tier": {
         "default": "mdi:stairs"
@@ -111,6 +94,15 @@
       },
       "charge_adjustments": {
         "default": "mdi:chart-timeline-variant"
+      },
+      "heaters_on": {
+        "default": "mdi:radiator"
+      },
+      "temperature_avg": {
+        "default": "mdi:thermometer"
+      },
+      "deviation_avg": {
+        "default": "mdi:thermometer-alert"
       }
     },
     "number": {
@@ -165,17 +157,6 @@
       "max_tier": {
         "default": "mdi:stairs-up"
       }
-    }
-  },
-  "services": {
-    "rotate_now": {
-      "service": "mdi:swap-horizontal"
-    },
-    "set_active_group": {
-      "service": "mdi:radiator"
-    },
-    "generate_dashboard": {
-      "service": "mdi:view-dashboard"
     }
   }
 }

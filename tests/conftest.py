@@ -70,15 +70,9 @@ async def entry(hass: HomeAssistant, calls):
     config = MockConfigEntry(
         domain=DOMAIN,
         title="Effektstyring",
-        data={
-            "group_a": A,
-            "group_b": B,
-            "power_a": ["sensor.a"],
-            "power_b": ["sensor.b"],
-            "house_power": "sensor.hus",
-            "blockers": ["input_boolean.sperre"],
-        },
-        options={**DEFAULTS, "pause": 0},
+        version=2,
+        data={"heaters": [*A, *B], "house_power": "sensor.hus"},
+        options={**DEFAULTS},
     )
     config.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config.entry_id)

@@ -1,6 +1,5 @@
 """Tester for laststyring, sikringsvern og billading."""
 
-import asyncio
 from datetime import timedelta
 
 from homeassistant.exceptions import HomeAssistantError
@@ -13,7 +12,6 @@ from pytest_homeassistant_custom_component.common import (
     async_capture_events,
     async_fire_time_changed,
 )
-import yaml
 
 from custom_components.effektstyring.const import DEFAULTS, DOMAIN
 
@@ -51,9 +49,9 @@ async def load_entry(hass, calls, easee, freezer):
     config = MockConfigEntry(
         domain=DOMAIN,
         title="Effektstyring",
+        version=2,
         data={
-            "group_a": A,
-            "group_b": B,
+            "heaters": [*A, *B],
             "house_power": "sensor.hus",
             "current_sensor": "sensor.l1",
             "fuse_amps": 50,
@@ -65,7 +63,7 @@ async def load_entry(hass, calls, easee, freezer):
             "soc_sensor": "sensor.soc",
             "workday_sensor": "binary_sensor.arbeidsdag",
         },
-        options={**DEFAULTS, "pause": 0, "charge_mode": "on", "hour_limit": 0},
+        options={**DEFAULTS, "charge_mode": "on", "hour_limit": 0},
     )
     config.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config.entry_id)
@@ -165,31 +163,6 @@ async def test_car_first_then_heaters_in_order(hass, load_entry, easee, freezer,
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
     assert calls[-1] == ("turn_off", "climate.kjokken")
     assert load_entry.runtime_data.load.drop[1] == 500
-
-
-async def test_rotation_respects_shedding_in_both_groups(
-    hass, load_entry, easee, freezer, calls
-):
-    hass.states.async_set("sensor.lader_status", "disconnected")
-    await wait(hass, freezer, 20, 11000)
-    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
-    await wait(hass, freezer, 20, 9000)  # stue frigjorde 2000 W
-    calls.clear()
-    # Bytte til gruppe B: gang har også lav prioritet og skal ikke på
-    await hass.services.async_call(
-        "button", "press", {"entity_id": f"button.{P}_bytt_na"}, blocking=True
-    )
-    await hass.async_block_till_done()
-    assert ("turn_on", "climate.gang") not in calls
-    assert state(hass, "climate.gang") == "off"
-    assert not load_entry.runtime_data.command_failures
-    # Rom igjen i 10 min: trinn 1 inn, men bare ovner i aktiv gruppe (B)
-    calls.clear()
-    await wait(hass, freezer, 620, 2000)
-    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
-    assert ("turn_on", "climate.gang") in calls
-    assert ("turn_on", "climate.stue") not in calls
-    assert state(hass, "climate.stue") == "off"
 
 
 async def test_restore_needs_room_for_the_load(hass, load_entry, easee, freezer):
@@ -421,28 +394,6 @@ async def test_state_survives_reload(hass, load_entry, easee):
     assert state(hass, "climate.stue") == "off"
 
 
-async def test_dashboard_with_load(hass, load_entry):
-    response = await hass.services.async_call(
-        DOMAIN, "generate_dashboard", {}, blocking=True, return_response=True
-    )
-    found: list[str] = []
-
-    def walk(node, key=None):
-        if isinstance(node, dict):
-            for k, v in node.items():
-                walk(v, k)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item, key)
-        elif key in ("entity", "entities") and isinstance(node, str):
-            found.append(node)
-
-    walk(yaml.safe_load(response["yaml"]))
-    assert f"select.{P}_lademodus" in found
-    assert f"number.{P}_effektgrense" in found
-    assert not [e for e in found if hass.states.get(e) is None]
-
-
 async def test_whole_label_is_kept_off(hass, load_entry, easee, freezer, calls):
     hass.states.async_set("sensor.lader_status", "disconnected")
     await wait(hass, freezer, 20, 11000)
@@ -478,29 +429,6 @@ async def test_heaters_shed_when_total_stays_over_limit(
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
     await wait(hass, freezer, 30, 4000, 31)
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
-
-
-async def test_restore_during_rotation_pause_uses_incoming_group(
-    hass, load_entry, easee, freezer
-):
-    hass.states.async_set("sensor.lader_status", "disconnected")
-    await wait(hass, freezer, 20, 11000)
-    assert state(hass, "climate.stue") == "off"
-    hass.config_entries.async_update_entry(
-        load_entry, options={**load_entry.options, "pause": 300}
-    )
-    await hass.async_block_till_done()
-    rotation = load_entry.runtime_data
-    task = hass.async_create_task(rotation.async_switch_to("b"))
-    for _ in range(5):
-        await asyncio.sleep(0)
-    assert rotation.rotating
-    await load_entry.runtime_data.load.async_restore_all()
-    assert state(hass, "climate.stue") == "off"  # gruppe A er på vei ut
-    assert state(hass, "climate.gang") == "heat"
-    rotation._stopping.set()
-    assert await task is True
-    assert state(hass, "climate.stue") == "off"
 
 
 async def test_heat_returns_after_long_meter_fault(hass, load_entry, easee, freezer):

@@ -1,4 +1,4 @@
-"""Bryter for automatisk rotasjon."""
+"""Brytere."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import RotationConfigEntry
 from .const import (
     OPT_COMFORT,
-    OPT_DEMAND,
     OPT_SCRIPT_ENABLED,
     OPT_SETBACK,
     OPT_WATER_YIELD,
@@ -33,8 +32,6 @@ async def async_setup_entry(
             controller, "notify_script", "bruk_varslingsskript", OPT_SCRIPT_ENABLED
         ),
     ]
-    if controller.demand.possible:
-        entities.append(DemandSwitch(controller))
     load = controller.load
     if load.comfort.entity:
         entities.append(OptionSwitch(controller, "comfort", "komfortplan", OPT_COMFORT))
@@ -85,42 +82,8 @@ class OptionSwitch(RotationEntity, SwitchEntity):
         await self._set(False)
 
 
-class DemandSwitch(RotationEntity, SwitchEntity):
-    """Behovsstyring av ovnene av/på."""
-
-    _attr_translation_key = "demand"
-    _attr_icon = "mdi:thermometer-auto"
-
-    def __init__(self, controller: RotationController) -> None:
-        """Opprett."""
-        super().__init__(controller, "switch", "demand", "behovsstyring")
-
-    @property
-    def is_on(self) -> bool:
-        """Aktivert."""
-        return self.controller.demand.enabled
-
-    async def _set(self, value: bool) -> None:
-        entry = self.controller.entry
-        self.hass.config_entries.async_update_entry(
-            entry, options={**entry.options, OPT_DEMAND: value}
-        )
-        if not value:
-            # Ekstra ovner tas ut når behovsstyringen slås av
-            for entity_id in list(self.controller.extras):
-                await self.controller.async_set_extra(entity_id, False)
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Aktiver."""
-        await self._set(True)
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Deaktiver."""
-        await self._set(False)
-
-
 class RotationSwitch(RotationEntity, SwitchEntity):
-    """Automatisk rotasjon av/på."""
+    """Automatisk styring av ovnene av/på."""
 
     _attr_translation_key = "enabled"
     _attr_icon = "mdi:autorenew"

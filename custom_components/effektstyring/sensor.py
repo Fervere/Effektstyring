@@ -25,7 +25,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
-from .const import GROUPS
 from .controller import RotationController
 from .entity import LoadEntity, RotationEntity, heater_name
 from .load import REASONS, LoadController
@@ -75,45 +74,25 @@ def _descriptions(
             object_id="status",
             translation_key="status",
             device_class=SensorDeviceClass.ENUM,
-            options=["running", "switching", "blocked", "disabled"],
+            options=["running", "disabled"],
             value=lambda c: c.status,
             attributes=lambda c: {
-                "blocked_by": c.active_blockers,
                 "command_failures": c.command_failures,
                 "unavailable": c.unavailable_heaters,
             },
         ),
         RotationSensorDescription(
-            key="active_group",
-            object_id="aktiv_gruppe",
-            translation_key="active_group",
-            device_class=SensorDeviceClass.ENUM,
-            options=[*GROUPS, "list"],
-            value=lambda c: "list" if c.list_mode else c.active_group,
+            key="heaters_on",
+            object_id="ovner_pa",
+            translation_key="heaters_on",
+            state_class=SensorStateClass.MEASUREMENT,
+            value=lambda c: len(c.heaters_on),
             attributes=lambda c: {
-                "heaters": c.heater_list.on if c.list_mode else c.groups[c.active_group]
+                "heaters": c.heaters_on,
+                "budget_w": c.heater_list.budget,
+                "used_w": round(c.heater_list.used),
+                "last_action": c.heater_list.last_action,
             },
-        ),
-        RotationSensorDescription(
-            key="next_rotation",
-            object_id="neste_bytte",
-            translation_key="next_rotation",
-            device_class=SensorDeviceClass.TIMESTAMP,
-            value=lambda c: c.next_rotation,
-        ),
-        RotationSensorDescription(
-            key="last_rotation",
-            object_id="forrige_bytte",
-            translation_key="last_rotation",
-            device_class=SensorDeviceClass.TIMESTAMP,
-            value=lambda c: c.last_rotation,
-        ),
-        RotationSensorDescription(
-            key="rotations_today",
-            object_id="bytter_i_dag",
-            translation_key="rotations_today",
-            state_class=SensorStateClass.TOTAL_INCREASING,
-            value=lambda c: c.rotations_today,
         ),
         RotationSensorDescription(
             key="deviation_count",
@@ -133,69 +112,29 @@ def _descriptions(
             suggested_display_precision=1,
             value=_max_deviation,
         ),
+        RotationSensorDescription(
+            key="temperature_avg",
+            object_id="snittemperatur",
+            translation_key="temperature_avg",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=temperature_unit,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=1,
+            value=lambda c: c.average("temperature"),
+        ),
+        RotationSensorDescription(
+            key="deviation_avg",
+            object_id="snittavvik",
+            translation_key="deviation_avg",
+            device_class=SensorDeviceClass.TEMPERATURE_DELTA,
+            native_unit_of_measurement=temperature_unit,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=1,
+            value=lambda c: c.average("deviation"),
+        ),
     ]
-    for group in GROUPS:
+    if c.power_sources:
         items += [
-            RotationSensorDescription(
-                key=f"temperature_{group}",
-                object_id=f"gruppe_{group}_temperatur",
-                translation_key=f"temperature_{group}",
-                device_class=SensorDeviceClass.TEMPERATURE,
-                native_unit_of_measurement=temperature_unit,
-                state_class=SensorStateClass.MEASUREMENT,
-                suggested_display_precision=1,
-                value=lambda c, g=group: c.group_average(g, "temperature"),
-            ),
-            RotationSensorDescription(
-                key=f"deviation_{group}",
-                object_id=f"gruppe_{group}_avvik",
-                translation_key=f"deviation_{group}",
-                device_class=SensorDeviceClass.TEMPERATURE_DELTA,
-                native_unit_of_measurement=temperature_unit,
-                state_class=SensorStateClass.MEASUREMENT,
-                suggested_display_precision=1,
-                value=lambda c, g=group: c.group_average(g, "deviation"),
-            ),
-            RotationSensorDescription(
-                key=f"runtime_{group}",
-                object_id=f"gruppe_{group}_driftstid",
-                translation_key=f"runtime_{group}",
-                device_class=SensorDeviceClass.DURATION,
-                native_unit_of_measurement=UnitOfTime.HOURS,
-                state_class=SensorStateClass.TOTAL_INCREASING,
-                suggested_display_precision=1,
-                value=lambda c, g=group: round(c.runtime_today[g] / 3600, 3),
-            ),
-        ]
-        if c.power_sources[group]:
-            items += [
-                RotationSensorDescription(
-                    key=f"power_{group}",
-                    object_id=f"gruppe_{group}_effekt",
-                    translation_key=f"power_{group}",
-                    device_class=SensorDeviceClass.POWER,
-                    native_unit_of_measurement=UnitOfPower.WATT,
-                    state_class=SensorStateClass.MEASUREMENT,
-                    suggested_display_precision=0,
-                    value=lambda c, g=group: c.group_power(g),
-                    attributes=lambda c, g=group: {
-                        "sources": c.power_sources[g],
-                        "missing": c.missing_power_sources(g),
-                    },
-                ),
-                RotationSensorDescription(
-                    key=f"energy_{group}",
-                    object_id=f"gruppe_{group}_energi",
-                    translation_key=f"energy_{group}",
-                    device_class=SensorDeviceClass.ENERGY,
-                    native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-                    state_class=SensorStateClass.TOTAL_INCREASING,
-                    suggested_display_precision=2,
-                    value=lambda c, g=group: round(c.energy_today[g], 4),
-                ),
-            ]
-    if any(c.power_sources.values()):
-        items.append(
             RotationSensorDescription(
                 key="heater_power",
                 object_id="ovner_effekt",
@@ -205,10 +144,24 @@ def _descriptions(
                 state_class=SensorStateClass.MEASUREMENT,
                 suggested_display_precision=0,
                 value=lambda c: c.heater_power,
-            )
-        )
+                attributes=lambda c: {
+                    "sources": c.power_sources,
+                    "missing": c.missing_power_sources(),
+                },
+            ),
+            RotationSensorDescription(
+                key="heater_energy",
+                object_id="ovner_energi",
+                translation_key="heater_energy",
+                device_class=SensorDeviceClass.ENERGY,
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                state_class=SensorStateClass.TOTAL_INCREASING,
+                suggested_display_precision=2,
+                value=lambda c: round(c.energy_today, 4),
+            ),
+        ]
     if c.house_source:
-        if any(c.power_sources.values()):
+        if c.power_sources:
             items.append(
                 RotationSensorDescription(
                     key="heater_share",
@@ -265,43 +218,11 @@ async def async_setup_entry(
             HeaterSensor(hass, controller, entity_id, field, unit)
             for field in ("temperature", "setpoint", "deviation")
         ]
-    if controller.demand.possible:
-        entities += [RotationSensor(controller, d) for d in _demand_descriptions()]
     load = controller.load
     entities.append(LoadSensor(controller, NOTIFICATION_SENSOR))
     if load.active:
         entities += [LoadSensor(controller, d) for d in _load_descriptions(load)]
     async_add_entities(entities)
-
-
-def _demand_descriptions() -> list[RotationSensorDescription]:
-    return [
-        RotationSensorDescription(
-            key="heater_budget",
-            object_id="ovnsbudsjett",
-            translation_key="heater_budget",
-            device_class=SensorDeviceClass.POWER,
-            native_unit_of_measurement=UnitOfPower.WATT,
-            state_class=SensorStateClass.MEASUREMENT,
-            suggested_display_precision=0,
-            value=lambda c: c.demand.budget,
-            attributes=lambda c: {
-                "heater_power_w": round(c.demand.power),
-                "rated_w": {h.entity_id: h.max_power for h in c.heaters.values()},
-            },
-        ),
-        RotationSensorDescription(
-            key="extra_heaters",
-            object_id="ekstra_ovner",
-            translation_key="extra_heaters",
-            state_class=SensorStateClass.MEASUREMENT,
-            value=lambda c: len(c.extras),
-            attributes=lambda c: {
-                "heaters": sorted(c.extras),
-                "last_action": c.demand.last_action,
-            },
-        ),
-    ]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -672,11 +593,9 @@ class HeaterSensor(RotationEntity, SensorEntity):
         h = self._heater
         return {
             "heater": h.entity_id,
-            "group": h.group,
             "power_w": h.power,
             "rated_w": h.max_power,
             "learned_w": h.learned_power,
-            "extra": h.entity_id in self.controller.extras,
             "on_today": h.on_today,
             "controlled_on_today": h.extra_today,
         }
