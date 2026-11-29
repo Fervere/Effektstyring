@@ -587,6 +587,12 @@
           "last": "Etter ovnene",
           "first": "Før ovnene"
         }
+      },
+      "max_tier": {
+        "name": "Maks kapasitetstrinn",
+        "state": {
+          "auto": "Automatisk (bli i dagens trinn)"
+        }
       }
     },
     "button": {
@@ -611,7 +617,7 @@
         "name": "Effektgrense"
       },
       "hour_limit": {
-        "name": "Timesgrense"
+        "name": "Fast timesgrense"
       },
       "car_max_amps": {
         "name": "Maks ladestrøm"
@@ -621,6 +627,9 @@
       },
       "target_soc": {
         "name": "Lad til"
+      },
+      "hour_buffer": {
+        "name": "Buffer timesgrense"
       }
     },
     "time": {

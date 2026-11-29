@@ -605,7 +605,7 @@ class EffektstyringPanel extends HTMLElement {
           <div class="value">${fmt(hourUsed, 2, "kWh")}</div>
           <div class="muted">estimat ${fmt(hourEst, 2, "kWh")}${t ? ` · tåler ${fmt(t.hour_allows, 2, "kWh")}` : ""}</div>
           ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok") : ""}
-          <div class="row-split"><span>Kapasitetstrinn</span><b>${t ? `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}` : "–"}</b></div>
+          <div class="row-split"><span>Kapasitetstrinn${t ? ` <span class="muted">(${t.days} døgn)</span>` : ""}</span><b>${t ? `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}` : "–"}</b></div>
         </div>
       </div>
       ${t ? `<p class="reason"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(t.reason)}</p>` : ""}
@@ -620,6 +620,8 @@ class EffektstyringPanel extends HTMLElement {
     const byCurrent = o.max_current * v;
     if (Math.abs(allowed - byCurrent) < 2) return `begrenset av maks strøm ${fmt(o.max_current, 0, "A")}`;
     if (o.max_power > 0 && Math.abs(allowed - o.max_power) < 2) return `begrenset av effektgrensen`;
+    const t = e.tariff;
+    if (t?.hour_source === "tier") return `begrenset av kapasitetstrinn ${t.target_label}`;
     return "begrenset av timesgrensen";
   }
 
@@ -818,8 +820,13 @@ class EffektstyringPanel extends HTMLElement {
         ${group("Grenser", "mdi:tune-vertical", [
           this._numberInput(e.entities.max_current, "Maks strøm", "A"),
           this._numberInput(e.entities.max_power, "Effektgrense (0 = av)", "W"),
-          this._numberInput(e.entities.hour_limit, "Timesgrense (0 = av)", "kWh"),
+          this._numberInput(e.entities.hour_limit, "Fast timesgrense (0 = av)", "kWh"),
+        ])}
+        ${group("Kapasitetsledd", "mdi:stairs-up", [
           this._toggle(e.entities.auto_hour, "Timesgrense etter kapasitetstrinn"),
+          this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk (bli i dagens trinn)" }),
+          this._numberInput(e.entities.hour_buffer, "Buffer under grensen", "kWh"),
+          e.tariff ? `<p class="muted small set-note">Timen får bruke opptil trinngrensen minus bufferen, aldri mer. Nå: trinn ${esc(e.tariff.label)}, snitt ${fmt(e.tariff.average, 2, "kWh")} av ${e.tariff.days} døgn${e.tariff.hour_source === "tier" ? `, timen tåler ${fmt(e.tariff.hour_allows, 2, "kWh")}` : ""}.</p>` : "",
         ])}
         ${group("Billading", "mdi:ev-station", [
           this._numberInput(e.entities.car_max_amps, "Maks ladestrøm", "A"),
@@ -1393,6 +1400,7 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .notif-title time { color: var(--es-muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .notif-msg { color: var(--es-muted); font-size: 13px; margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
 .empty { font-size: 14px; padding: 16px 0; }
+.set-note { margin: 0; line-height: 1.4; }
 .settings-page { max-width: 1100px; margin: 0 auto; }
 .set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
 .set-card .controls { margin-top: 12px; gap: 14px; }

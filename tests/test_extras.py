@@ -38,7 +38,7 @@ def test_tariff_free_up_to_third_highest():
     assert status.label == "2–5 kWh"
     assert status.cost == 290
     assert status.hour_allows == pytest.approx(4, abs=0.01)
-    assert "tredje høyeste" in status.reason
+    assert "løfter snittet over 5 kWh" in status.reason
 
 
 def test_tariff_room_inside_higher_tier():
@@ -50,8 +50,64 @@ def test_tariff_room_inside_higher_tier():
         PRICES,
     )
     assert status.label == "5–10 kWh"
-    assert status.hour_allows == pytest.approx(19, abs=0.01)  # (6+5+x)/3 <= 10
+    # Snittet tåler 19 kWh, men én time får aldri gå over trinngrensen
+    assert status.hour_allows == pytest.approx(10, abs=0.01)
     assert status.next_cost == 715
+
+
+def test_tariff_chosen_max_tier():
+    peaks = {"2026-12-01": 3, "2026-12-02": 2.5, "2026-12-03": 2}
+    # I trinn 2–5. Valgt maks 5–10: timen får bruke opptil 10
+    status = evaluate(peaks, 0, "2026-12-04", TIERS, PRICES, max_tier=2)
+    assert status.label == "2–5 kWh"
+    assert status.target_label == "5–10 kWh"
+    assert status.hour_allows == pytest.approx(10, abs=0.01)
+    assert "valgt" in status.reason
+    # Valgt et lavere trinn enn måneden allerede er i: blir i dagens trinn
+    status = evaluate(peaks, 0, "2026-12-04", TIERS, PRICES, max_tier=0)
+    assert status.target_label == "2–5 kWh"
+    assert status.hour_allows == pytest.approx(5, abs=0.01)
+    # Høyere topper i måneden gjør at timen må holde seg lavere enn grensen
+    status = evaluate(
+        {"2026-12-01": 12, "2026-12-02": 11, "2026-12-03": 2},
+        0,
+        "2026-12-04",
+        TIERS,
+        PRICES,
+        max_tier=3,
+    )
+    assert status.hour_allows == pytest.approx(15, abs=0.01)  # snitt ok, grensen tar
+    status = evaluate(
+        {"2026-12-01": 19, "2026-12-02": 18, "2026-12-03": 2},
+        0,
+        "2026-12-04",
+        TIERS,
+        PRICES,
+        max_tier=3,
+    )
+    assert status.tier == 3 and status.hour_allows == pytest.approx(8, abs=0.01)
+
+
+def test_peaks_from_statistics():
+    from custom_components.effektstyring.tariff import peaks_from_statistics
+
+    old = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/Oslo"))
+
+    rows = [
+        # 22:00 UTC 30. nov = 23:00 lokal 30. nov; 23:00 UTC = 00:00 1. des
+        {
+            "start": dt_util.parse_datetime("2026-11-30T22:00:00+00:00").timestamp(),
+            "mean": 9000,
+        },
+        {"start": dt_util.parse_datetime("2026-11-30T23:00:00+00:00"), "mean": 4200},
+        {"start": dt_util.parse_datetime("2026-12-01T05:00:00+00:00"), "mean": 7300},
+        {"start": dt_util.parse_datetime("2026-12-02T05:00:00+00:00"), "mean": None},
+    ]
+    try:
+        assert peaks_from_statistics(rows, "2026-12") == {"2026-12-01": 7.3}
+    finally:
+        dt_util.set_default_time_zone(old)
 
 
 def test_tariff_top_tier_is_unlimited():
@@ -288,7 +344,7 @@ async def test_hour_allows_sensor_and_auto_limit(hass, full_entry, freezer):
     freezer.move_to("2026-12-04 12:00:05+01:00")
     await tick(hass, freezer)
     assert state(hass, f"sensor.{P}_kapasitetstrinn") == "5–10 kWh"
-    assert float(state(hass, f"sensor.{P}_timen_taler")) == pytest.approx(19, abs=0.01)
+    assert float(state(hass, f"sensor.{P}_timen_taler")) == pytest.approx(10, abs=0.01)
     assert "tåler" in hass.states.get(f"sensor.{P}_timen_taler").attributes["reason"]
     await hass.services.async_call(
         "switch",
@@ -297,10 +353,31 @@ async def test_hour_allows_sensor_and_auto_limit(hass, full_entry, freezer):
         blocking=True,
     )
     await tick(hass, freezer)
-    # 19 kWh - 0,5 buffer over resten av timen gir mer enn 45 A: strømmen styrer
-    assert float(state(hass, f"sensor.{P}_tillatt_effekt")) == pytest.approx(
-        45 * V, rel=0.01
+    # 10 kWh - 0,5 buffer over resten av timen: under 45 A, trinnet styrer
+    allowed = float(state(hass, f"sensor.{P}_tillatt_effekt"))
+    assert 9000 < allowed < 45 * V
+    assert load.hour_source == "tier"
+    # Bufferen og valgt maks trinn kan endres fra entitetene
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": f"number.{P}_buffer_timesgrense", "value": 1.5},
+        blocking=True,
     )
+    await tick(hass, freezer)
+    assert float(state(hass, f"sensor.{P}_tillatt_effekt")) < allowed - 900
+    select = f"select.{P}_maks_kapasitetstrinn"
+    assert "10–15 kWh" in hass.states.get(select).attributes["options"]
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": select, "option": "10–15 kWh"},
+        blocking=True,
+    )
+    await tick(hass, freezer)
+    assert full_entry.options["max_tier"] == "3"
+    assert state(hass, select) == "10–15 kWh"
+    assert float(state(hass, f"sensor.{P}_timen_taler")) == pytest.approx(15, abs=0.01)
 
 
 async def test_dashboard_with_everything(hass, full_entry):
@@ -339,7 +416,7 @@ async def test_dashboard_with_everything(hass, full_entry):
 def test_tariff_early_month_divides_by_three():
     status = evaluate({}, 0, "2026-12-01", TIERS, PRICES)
     assert status.days == 0
-    assert status.hour_allows == pytest.approx(6, abs=0.01)  # (x + 0 + 0) / 3 <= 2
+    assert status.hour_allows == pytest.approx(2, abs=0.01)  # aldri over grensen
     assert "venter" in status.reason
 
 
@@ -772,3 +849,42 @@ async def test_notification_log_on_page(hass, full_entry):
     assert load.notifier.as_list()[0]["message"] == "nr 54"
     load._send("ℹ️ Ny", "x")
     assert load.notifier.latest["id"] > max(i["id"] for i in stored)
+
+
+async def test_history_fills_month(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    freezer.move_to("2026-12-04 12:00:00+01:00")
+    rows = [
+        {"start": dt_util.parse_datetime(f"2026-12-0{d}T17:00:00+00:00"), "mean": w}
+        for d, w in ((1, 8100), (2, 7400), (3, 9200))
+    ]
+    load.daily_peaks = {"2026-12-03": 9.5}
+    assert load.merge_history(rows, dt_util.utcnow()) == 2
+    assert load.daily_peaks["2026-12-03"] == 9.5  # egen måling høyere: beholdes
+    assert load.daily_peaks["2026-12-01"] == 8.1
+    status = load.tariff_status()
+    assert status.days == 3 and status.label == "5–10 kWh"
+
+
+async def test_history_import_reads_recorder(hass, full_entry, freezer):
+    from unittest.mock import MagicMock, patch
+
+    load = full_entry.runtime_data.load
+    freezer.move_to("2026-12-04 12:00:00+01:00")
+    source = load.rotation.house_source
+    rows = [
+        {"start": dt_util.parse_datetime("2026-12-02T17:00:00+00:00"), "mean": 6600}
+    ]
+    recorder = MagicMock()
+    recorder.async_db_ready = hass.loop.create_future()
+    recorder.async_db_ready.set_result(True)
+
+    async def run(func, *args):
+        assert args[3] == {source} and args[4] == "hour" and args[5] == {"power": "W"}
+        return {source: rows}
+
+    recorder.async_add_executor_job = run
+    hass.config.components.add("recorder")
+    with patch("homeassistant.components.recorder.get_instance", return_value=recorder):
+        await load._async_import_history()
+    assert load.daily_peaks["2026-12-02"] == 6.6

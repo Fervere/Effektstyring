@@ -587,6 +587,12 @@
           "last": "After the heaters",
           "first": "Before the heaters"
         }
+      },
+      "max_tier": {
+        "name": "Maximum capacity tier",
+        "state": {
+          "auto": "Automatic (stay in current tier)"
+        }
       }
     },
     "button": {
@@ -611,7 +617,7 @@
         "name": "Power limit"
       },
       "hour_limit": {
-        "name": "Hourly limit"
+        "name": "Fixed hourly limit"
       },
       "car_max_amps": {
         "name": "Maximum charging current"
@@ -621,6 +627,9 @@
       },
       "target_soc": {
         "name": "Charge to"
+      },
+      "hour_buffer": {
+        "name": "Hourly limit buffer"
       }
     },
     "time": {

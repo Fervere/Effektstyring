@@ -128,6 +128,7 @@ WATER_ORDERS = ["last", "first"]
 # ------------------------------------------------------------- kapasitetsledd
 OPT_TIERS = "tiers"
 OPT_TIER_PRICES = "tier_prices"
+OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
 OPT_AUTO_HOUR = "auto_hour_limit"
 
 # ------------------------------------------------------------- avreiseplan
@@ -159,6 +160,7 @@ DEFAULTS.update(
         OPT_TIERS: "2,5,10,15,20",
         OPT_TIER_PRICES: "170,290,465,715,965,1215",
         OPT_AUTO_HOUR: False,
+        OPT_MAX_TIER: "auto",
         OPT_DEPARTURE: "07:00",
         OPT_BATTERY_KWH: 78.0,
         OPT_COMFORT: True,

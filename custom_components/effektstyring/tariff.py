@@ -1,8 +1,8 @@
 """Kapasitetsledd: trinn, kostnad og hvor mye timen tåler før neste trinn.
 
 Kapasitetsleddet er snittet av månedens tre høyeste timer, fra tre ulike døgn.
-En ny topp koster bare noe hvis den løfter snittet over trinngrensen. Derfor
-kan timen ofte bruke mer enn grensen, og noen ganger mindre.
+Timen får aldri bruke mer enn trinngrensen (huset har topper som ikke styres),
+og mindre hvis månedens topper gjør at snittet ellers ville gått over.
 """
 
 from __future__ import annotations
@@ -41,6 +41,8 @@ class TariffStatus:
     next_cost: float | None
     reason: str
     days: int  # døgn med data i måneden
+    target_tier: int = 0  # trinnet timen holdes innenfor
+    target_label: str = ""
 
 
 def _top3_average(peaks: list[float]) -> float:
@@ -74,8 +76,13 @@ def evaluate(
     today: str,
     tiers: list[float],
     prices: list[float],
+    max_tier: int | None = None,
 ) -> TariffStatus:
-    """Beregn trinn og hvor mye inneværende time tåler."""
+    """Beregn trinn og hvor mye inneværende time tåler.
+
+    max_tier: høyeste trinn brukeren vil være i (None = bli i dagens trinn).
+    Er måneden allerede over det, holdes dagens trinn.
+    """
     others = [v for d, v in daily_peaks.items() if d != today]
     current = max(today_peak, daily_peaks.get(today, 0.0))
     average = _top3_average([*others, current] if current > 0 else others)
@@ -83,43 +90,39 @@ def evaluate(
     cost = prices[tier] if tier < len(prices) else None
     next_cost = prices[tier + 1] if tier + 1 < len(prices) else None
 
-    if tier >= len(tiers):
+    target = tier if max_tier is None else max(tier, min(max_tier, len(tiers)))
+    to_next = round(tiers[tier] - average, 3) if tier < len(tiers) else None
+    if target >= len(tiers):
         # Høyeste trinn: ingenting å tape på denne timen
         allows = SEARCH_MAX
-        to_next = None
     else:
-        limit = tiers[tier]
-        to_next = round(limit - average, 3)
+        limit = tiers[target]
 
         def fits(hour: float) -> bool:
             return _top3_average([*others, max(current, hour)]) <= limit
 
-        low, high = 0.0, SEARCH_MAX
+        low, high = 0.0, limit
         if not fits(high):
             for _ in range(40):
                 mid = (low + high) / 2
                 low, high = (mid, high) if fits(mid) else (low, mid)
             allows = low
         else:
-            allows = high
+            allows = high  # aldri over grensen for én time
     allows = round(allows, 2)
     days = len(others) + (1 if current > 0 else 0)
 
     label = tier_label(tier, tiers)
-    if tier >= len(tiers):
-        reason = f"Høyeste trinn ({label}). Timen kan bruke det sikringen tåler."
+    target_label = tier_label(target, tiers)
+    if target >= len(tiers):
+        reason = f"Trinn {label}. Ingen grense per time fra kapasitetsleddet."
     else:
-        free = sorted(others, reverse=True)[:3]
-        reason = (
-            f"Trinn {label}, snitt {average:.2f} kWh. "
-            f"Denne timen tåler {allows:.2f} kWh før trinn "
-            f"{tier_label(tier + 1, tiers)}"
-        )
-        if len(free) >= 3 and allows >= free[-1]:
-            reason += (
-                f" (månedens tredje høyeste døgn er {free[-1]:.2f} kWh, "
-                "så alt under det er gratis)"
-            )
+        reason = f"Trinn {label}, snitt {average:.2f} kWh (topp 3 av {days} døgn). "
+        if target > tier:
+            reason += f"Du har valgt å holde deg innenfor {target_label}. "
+        reason += f"Denne timen tåler {allows:.2f} kWh"
+        if allows < tiers[target] - 0.005:
+            reason += f", fordi månedens topper ellers løfter snittet over {tiers[target]:g} kWh"
         reason += "."
     return TariffStatus(
         average=round(average, 3),
@@ -136,9 +139,35 @@ def evaluate(
             else ""
         ),
         days=days,
+        target_tier=target,
+        target_label=target_label,
     )
 
 
 def month_key(now: datetime) -> str:
     """«2026-12» i lokal tid."""
     return dt_util.as_local(now).strftime("%Y-%m")
+
+
+def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:
+    """Høyeste time per døgn fra timesstatistikk for effekt (snitt i W).
+
+    Snittet av effekten i en time er det samme som kWh den timen (W / 1000).
+    """
+    peaks: dict[str, float] = {}
+    for row in rows:
+        mean = row.get("mean")
+        start = row.get("start")
+        if mean is None or start is None:
+            continue
+        when = (
+            dt_util.utc_from_timestamp(start)
+            if isinstance(start, (int, float))
+            else start
+        )
+        day = dt_util.as_local(when).date().isoformat()
+        if not day.startswith(month):
+            continue
+        kwh = max(float(mean), 0.0) / 1000
+        peaks[day] = round(max(peaks.get(day, 0.0), kwh), 3)
+    return peaks

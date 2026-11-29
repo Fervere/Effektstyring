@@ -22,6 +22,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import RotationConfigEntry
 from .const import (
     OPT_CAR_MAX,
+    OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_MAX_CURRENT,
     OPT_MAX_POWER,
@@ -86,6 +87,19 @@ async def async_setup_entry(
                 native_min_value=0,
                 native_max_value=50,
                 native_step=0.5,
+            )
+        )
+        items.append(
+            LimitDescription(
+                key="hour_buffer",
+                object_id="buffer_timesgrense",
+                option=OPT_HOUR_BUFFER,
+                translation_key="hour_buffer",
+                device_class=NumberDeviceClass.ENERGY,
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                native_min_value=0,
+                native_max_value=5,
+                native_step=0.1,
             )
         )
     if load.charger:

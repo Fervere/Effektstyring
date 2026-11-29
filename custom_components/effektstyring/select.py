@@ -13,11 +13,14 @@ from .const import (
     INTERVALS,
     OPT_CHARGE_MODE,
     OPT_INTERVAL,
+    OPT_MAX_TIER,
+    OPT_TIERS,
     OPT_WATER_ORDER,
     WATER_ORDERS,
 )
 from .controller import RotationController
 from .entity import LoadEntity, RotationEntity
+from .tariff import parse_numbers, tier_label
 
 
 async def async_setup_entry(
@@ -32,7 +35,46 @@ async def async_setup_entry(
         entities.append(ChargeModeSelect(controller))
     if controller.load.water.configured:
         entities.append(WaterOrderSelect(controller))
+    if controller.load.active and controller.house_source:
+        entities.append(MaxTierSelect(controller))
     async_add_entities(entities)
+
+
+class MaxTierSelect(LoadEntity, SelectEntity):
+    """Høyeste kapasitetstrinn timesgrensen skal holde seg innenfor."""
+
+    _attr_translation_key = "max_tier"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, controller: RotationController) -> None:
+        """Opprett."""
+        super().__init__(controller, "select", "max_tier", "maks_kapasitetstrinn")
+
+    def _labels(self) -> list[str]:
+        tiers = parse_numbers(self.load.option(OPT_TIERS))
+        return [tier_label(i, tiers) for i in range(len(tiers) + 1)]
+
+    @property
+    def options(self) -> list[str]:
+        """Automatisk og trinnene."""
+        return ["auto", *self._labels()]
+
+    @property
+    def current_option(self) -> str:
+        """Gjeldende."""
+        index = self.load.max_tier
+        labels = self._labels()
+        return labels[index] if index is not None and index < len(labels) else "auto"
+
+    async def async_select_option(self, option: str) -> None:
+        """Lagre som trinnindeks."""
+        labels = self._labels()
+        value = str(labels.index(option)) if option in labels else "auto"
+        entry = self.controller.entry
+        self.hass.config_entries.async_update_entry(
+            entry, options={**entry.options, OPT_MAX_TIER: value}
+        )
+        self.load.request()
 
 
 class WaterOrderSelect(LoadEntity, SelectEntity):

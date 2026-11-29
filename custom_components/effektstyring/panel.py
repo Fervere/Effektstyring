@@ -209,6 +209,10 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "next_cost": status.next_cost,
             "reason": status.reason,
             "days": status.days,
+            "target_label": status.target_label,
+            "hour_source": load.hour_source,
+            "hour_limit": load.hour_limit_used,
+            "buffer": load.option("hour_buffer"),
         },
         "charging": {
             "reason": load.reason,

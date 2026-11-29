@@ -119,6 +119,9 @@
       },
       "target_soc": {
         "default": "mdi:battery-charging-80"
+      },
+      "hour_buffer": {
+        "default": "mdi:arrow-collapse-down"
       }
     },
     "binary_sensor": {
@@ -144,6 +147,11 @@
         "state": {
           "off": "mdi:script-outline"
         }
+      }
+    },
+    "select": {
+      "max_tier": {
+        "default": "mdi:stairs-up"
       }
     }
   },

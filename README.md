@@ -90,16 +90,26 @@ Berederens egen termostat og legionellaprogram virker som før: integrasjonen ko
 
 ### Kapasitetsledd
 
-Integrasjonen regner ut trinnet ditt, månedskostnaden og hvor mye **inneværende time tåler** før du havner i
-neste trinn. Har månedens tredje høyeste døgn 8 kWh, er alt under 8 kWh gratis. Ligger du like under en
-trinngrense, er det lite å gå på. Begrunnelsen står i sensoren og i dashbordet, for eksempel:
+Integrasjonen regner ut trinnet ditt, månedskostnaden og hvor mye **inneværende time tåler**. Trinnet er snittet av
+månedens tre høyeste timer fra tre ulike døgn. Ved oppstart hentes månedens timer fra Home Assistant-statistikken
+for husets effektsensor, så trinnet er riktig også rett etter installasjon. Begrunnelsen står i sensoren og på siden,
+for eksempel:
 
-> Trinn 5–10 kWh, snitt 6,20 kWh. Denne timen tåler 19,00 kWh før trinn 10–15 kWh.
+> Trinn 5–10 kWh, snitt 8,10 kWh (topp 3 av 29 døgn). Denne timen tåler 10,00 kWh.
 
-Med **Automatisk timesgrense** på brukes dette tallet i stedet for den faste timesgrensen. Bryteren står av
-som standard. Snittet regnes alltid over tre døgn (manglende døgn teller som 0), og automatikken venter til
-måneden har tre døgn med data. Til da gjelder den faste timesgrensen. Trinngrenser og priser legges inn under **Konfigurer → Kapasitetsledd**
-(standard 2, 5, 10, 15, 20 kWh og 170–1215 kr).
+Med **Timesgrense etter kapasitetstrinn** på brukes dette som timesgrense. Én time får aldri bruke mer enn
+trinngrensen minus **bufferen** (standard 0,5 kWh), siden huset har forbruk som ikke styres. Den kan få mindre
+hvis månedens topper ellers ville løftet snittet over grensen.
+
+**Maks kapasitetstrinn** velger hvilket trinn timesgrensen holder seg innenfor:
+
+| Valg | Virkning |
+|---|---|
+| Automatisk | Bli i trinnet måneden allerede er i |
+| Et trinn, f.eks. 5–10 kWh | Timen får bruke opptil 10 kWh minus bufferen, også om måneden er lavere nå. Er måneden allerede over, holdes dagens trinn. |
+
+Automatikken venter til måneden har tre døgn med data (normalt med en gang, fra statistikken). Trinngrenser og
+priser legges inn under **Konfigurer → Kapasitetsledd** (standard 2, 5, 10, 15, 20 kWh og 170–1215 kr).
 
 Du får varsel når timen ligger an til å gi nytt trinn (fra 10 minutter ut i timen), og når trinnet endres.
 
@@ -224,6 +234,8 @@ varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 | `select.effektstyring_lademodus` | Av / Smart (billige timer) / Klar til avreise / Lad nå |
 | `time.effektstyring_avreise` | Avreise for ladeplanen |
 | `switch.effektstyring_automatisk_timesgrense` | Timesgrense etter kapasitetstrinn |
+| `select.effektstyring_maks_kapasitetstrinn` | Automatisk eller høyeste trinn timesgrensen holder seg innenfor |
+| `number.effektstyring_buffer_timesgrense` | Hvor langt under grensen timen skal holde seg |
 | `switch.effektstyring_komfortplan` / `_nattsenk_under_lading` | Varmepumpens plan og nattsenk |
 | `button.effektstyring_send_oppsummering` | Send ukesoppsummeringen nå |
 | `number.effektstyring_maks_ladestrom` | Øvre ladestrøm |

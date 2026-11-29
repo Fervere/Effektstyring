@@ -79,6 +79,7 @@ from .const import (
     OPT_MARGIN,
     OPT_MAX_CURRENT,
     OPT_MAX_POWER,
+    OPT_MAX_TIER,
     OPT_MIN_SOC,
     OPT_RESTORE_DELAY,
     OPT_SHED_DELAY,
@@ -91,7 +92,7 @@ from .controller import _number
 from .health import SensorHealth
 from .notify import Notifier
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
-from .tariff import TariffStatus, evaluate, parse_numbers
+from .tariff import TariffStatus, evaluate, parse_numbers, peaks_from_statistics
 from .water import WaterHeater
 
 if TYPE_CHECKING:
@@ -199,6 +200,8 @@ class LoadController:
         self.water = WaterHeater(self)
         self.stats = WeekStats()
         self.notifier = Notifier(self)
+        self.hour_source: str | None = None
+        self.hour_limit_used: float | None = None
         self.session_kwh = 0.0  # energi til bilen siden den ble koblet til
         self.plan: dict[str, Any] = {}
         self._plan_amps: int | None = None
@@ -287,6 +290,58 @@ class LoadController:
             )
         )
         self.request()
+        self.entry.async_create_background_task(
+            self.hass, self._async_import_history(), f"{DOMAIN} historikk"
+        )
+
+    async def _async_import_history(self) -> None:
+        """Fyll månedens døgntopper fra Home Assistant-statistikken.
+
+        Uten dette kjenner integrasjonen bare timene siden den ble satt opp,
+        og trinnet blir for lavt resten av måneden.
+        """
+        source = self.rotation.house_source
+        if not source or "recorder" not in self.hass.config.components:
+            return
+        try:
+            from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+            from homeassistant.components.recorder.statistics import (  # noqa: PLC0415
+                statistics_during_period,
+            )
+
+            local = dt_util.now()
+            start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            recorder = get_instance(self.hass)
+            await recorder.async_db_ready
+            stats = await recorder.async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                dt_util.as_utc(start),
+                None,
+                {source},
+                "hour",
+                {"power": "W"},
+                {"mean"},
+            )
+        except Exception as err:  # noqa: BLE001 - historikk er bare et tillegg
+            _LOGGER.debug("Fant ingen historikk for %s: %s", source, err)
+            return
+        self.merge_history(stats.get(source, []), dt_util.now())
+
+    def merge_history(self, rows: list[dict], now: datetime) -> int:
+        """Slå sammen statistikk med egne målinger. Gir antall døgn lagt til."""
+        month = dt_util.as_local(now).strftime("%Y-%m")
+        found = peaks_from_statistics(rows, month)
+        before = {d for d in self.daily_peaks if d.startswith(month)}
+        for day, value in found.items():
+            self.daily_peaks[day] = round(max(self.daily_peaks.get(day, 0.0), value), 3)
+        added = len(set(found) - before)
+        if found:
+            _LOGGER.debug("Hentet %s døgn fra historikken (%s nye)", len(found), added)
+            self._save()
+            self._notify()
+            self.request()
+        return added
 
     async def async_stop(self) -> None:
         """Stopp og lagre. Lasten blir stående som den er."""
@@ -458,12 +513,15 @@ class LoadController:
         if (max_power := float(self.option(OPT_MAX_POWER))) > 0:
             limits.append(max_power)
         hour_limit = float(self.option(OPT_HOUR_LIMIT))
+        self.hour_source = "fixed" if hour_limit > 0 else None
         if (
             self.option(OPT_AUTO_HOUR)
             and (status := self.tariff_status())
             and status.days >= 3
         ):
             hour_limit = status.hour_allows
+            self.hour_source = "tier"
+        self.hour_limit_used = hour_limit if self.hour_source else None
         hour = self.rotation.hour
         if hour_limit > 0 and hour.hour_start is not None:
             this_hour = now.replace(minute=0, second=0, microsecond=0)
@@ -1152,7 +1210,17 @@ class LoadController:
             today,
             parse_numbers(self.option(OPT_TIERS)),
             parse_numbers(self.option(OPT_TIER_PRICES)),
+            self.max_tier,
         )
+
+    @property
+    def max_tier(self) -> int | None:
+        """Høyeste trinn brukeren vil være i, None = bli i dagens trinn."""
+        value = self.option(OPT_MAX_TIER)
+        try:
+            return None if value in (None, "", "auto") else int(value)
+        except TypeError, ValueError:
+            return None
 
     def _check_tariff(self, now: datetime) -> None:
         """Varsle ved nytt trinn og når timen ligger an til å gi nytt trinn."""
