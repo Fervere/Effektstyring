@@ -65,7 +65,6 @@ from .const import (
     DOMAIN,
     EVENT_LOAD,
     NOMINAL_VOLTAGE,
-    OPT_AUTO_HOUR,
     OPT_BATTERY_KWH,
     OPT_CAR_MAX,
     OPT_CAR_MIN,
@@ -76,6 +75,7 @@ from .const import (
     OPT_DEPARTURE,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
+    OPT_HOUR_MODE,
     OPT_MARGIN,
     OPT_MAX_CURRENT,
     OPT_MAX_POWER,
@@ -569,13 +569,10 @@ class LoadController:
         limits = [float(self.option(OPT_MAX_CURRENT)) * voltage]
         if (max_power := float(self.option(OPT_MAX_POWER))) > 0:
             limits.append(max_power)
-        hour_limit = float(self.option(OPT_HOUR_LIMIT))
+        mode = self.option(OPT_HOUR_MODE)
+        hour_limit = float(self.option(OPT_HOUR_LIMIT)) if mode != "off" else 0.0
         self.hour_source = "fixed" if hour_limit > 0 else None
-        if (
-            self.option(OPT_AUTO_HOUR)
-            and (status := self.tariff_status())
-            and status.days >= 3
-        ):
+        if mode == "tier" and (status := self.tariff_status()) and status.days >= 3:
             hour_limit = status.hour_allows
             self.hour_source = "tier"
         self.hour_limit_used = hour_limit if self.hour_source else None

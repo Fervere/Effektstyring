@@ -8,6 +8,7 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
+import voluptuous as vol
 
 from custom_components.effektstyring.const import DEFAULTS, DOMAIN
 from custom_components.effektstyring.tariff import evaluate, parse_numbers
@@ -346,11 +347,8 @@ async def test_hour_allows_sensor_and_auto_limit(hass, full_entry, freezer):
     assert state(hass, f"sensor.{P}_kapasitetstrinn") == "5–10 kWh"
     assert float(state(hass, f"sensor.{P}_timen_taler")) == pytest.approx(10, abs=0.01)
     assert "tåler" in hass.states.get(f"sensor.{P}_timen_taler").attributes["reason"]
-    await hass.services.async_call(
-        "switch",
-        "turn_on",
-        {"entity_id": f"switch.{P}_automatisk_timesgrense"},
-        blocking=True,
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "hour_mode": "tier"}
     )
     await tick(hass, freezer)
     # 10 kWh - 0,5 buffer over resten av timen: under 45 A, trinnet styrer
@@ -423,7 +421,7 @@ def test_tariff_early_month_divides_by_three():
 async def test_auto_hour_limit_waits_for_three_days(hass, full_entry, freezer):
     load = full_entry.runtime_data.load
     hass.config_entries.async_update_entry(
-        full_entry, options={**full_entry.options, "auto_hour_limit": True}
+        full_entry, options={**full_entry.options, "hour_mode": "tier"}
     )
     load.daily_peaks = {}
     freezer.move_to("2026-12-01 12:00:05+01:00")
@@ -904,3 +902,30 @@ async def test_last_month_and_tier_limit(hass, full_entry, freezer):
     assert float(state(hass, f"sensor.{P}_kapasitetsledd_forrige_maned")) == 8.0
     attrs = hass.states.get(f"sensor.{P}_trinngrense").attributes
     assert attrs["buffer_kwh"] == 0.5 and attrs["tier"] == "5–10 kWh"
+
+
+async def test_hour_mode_migrated_from_old_switch(hass, calls):
+    """Gammel bryter og fast grense blir valget «Timesgrense»."""
+    from custom_components.effektstyring.panel import _validate_option
+
+    for old, expected in (
+        ({"auto_hour_limit": True, "hour_limit": 3.0}, "tier"),
+        ({"auto_hour_limit": False, "hour_limit": 3.0}, "fixed"),
+        ({"hour_limit": 0}, "off"),
+    ):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={"group_a": ["climate.stue"], "group_b": ["climate.gang"]},
+            options={"interval": "60", **old},
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.options["hour_mode"] == expected
+        assert "auto_hour_limit" not in entry.options
+        await hass.config_entries.async_unload(entry.entry_id)
+    assert _validate_option("hour_mode", "tier") == "tier"
+    assert _validate_option("max_tier", "2") == "2"
+    assert _validate_option("max_tier", "") == "auto"
+    with pytest.raises(vol.Invalid):
+        _validate_option("max_tier", "x")

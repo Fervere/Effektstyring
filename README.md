@@ -25,7 +25,7 @@ eller kort fra HACS:
 **Innstillinger** (tannhjulet øverst til høyre, eller `/effektstyring/innstillinger`) er en egen side med alle
 innstillingene fra integrasjonen, i de samme seksjonene og med de samme forklaringene: ovner og rotasjon, grenser,
 kapasitetsledd, billading, bereder, komfortplan og nattsenk, og varsler (mottakere velges med avkrysning).
-Bryterne for rotasjon, behovsstyring, timesgrense etter trinn, maks trinn, komfortplan og nattsenk ligger i
+Bryterne for rotasjon, behovsstyring, komfortplan og nattsenk ligger i
 seksjonen de hører til. Endringer kontrolleres med de samme grensene som i innstillingsdialogen og lagres når du
 forlater feltet. Valg av ovner, sensorer, lader og bereder gjøres under **Konfigurer på nytt**.
 
@@ -122,7 +122,7 @@ for eksempel:
 
 > Trinn 5–10 kWh, snitt 8,10 kWh (topp 3 av 29 døgn). Denne timen tåler 10,00 kWh.
 
-Med **Timesgrense etter kapasitetstrinn** på brukes dette som timesgrense. Én time får aldri bruke mer enn
+**Timesgrense** (under Grenser, og rett under «Denne timen» på siden) har tre valg: **Av**, **Fast** (en fast kWh-grense) og **Etter kapasitetstrinn**. Med Etter kapasitetstrinn brukes dette som timesgrense. Én time får aldri bruke mer enn
 trinngrensen minus **bufferen** (standard 0,5 kWh), siden huset har forbruk som ikke styres. Den kan få mindre
 hvis månedens topper ellers ville løftet snittet over grensen.
 
@@ -258,7 +258,6 @@ varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 | `number.effektstyring_timesgrense` | kWh per klokketime (standard 10, 0 = av) |
 | `select.effektstyring_lademodus` | Av / Smart (billige timer) / Klar til avreise / Lad nå |
 | `time.effektstyring_avreise` | Avreise for ladeplanen |
-| `switch.effektstyring_automatisk_timesgrense` | Timesgrense etter kapasitetstrinn |
 | `select.effektstyring_maks_kapasitetstrinn` | Automatisk eller høyeste trinn timesgrensen holder seg innenfor |
 | `number.effektstyring_buffer_timesgrense` | Hvor langt under grensen timen skal holde seg |
 | `switch.effektstyring_komfortplan` / `_nattsenk_under_lading` | Varmepumpens plan og nattsenk |

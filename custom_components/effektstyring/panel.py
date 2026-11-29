@@ -15,12 +15,13 @@ from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .comfort import parse_time
-from .config_flow import NOTIFY_LISTS, OPTION_SECTIONS, _notify_list
+from .config_flow import NOTIFY_LISTS, OPTION_SECTIONS, _notify_list, tier_options
 from .const import (
     DEFAULTS,
     DOMAIN,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
+    OPT_MAX_TIER,
     OPT_NOTIFY,
     OPT_NOTIFY_ALL,
     OPT_TIER_PRICES,
@@ -113,8 +114,18 @@ def _windows(value: Any) -> str:
     return ",".join(parts)
 
 
-def _field(key: str, field: Any) -> dict[str, Any]:
+def _field(key: str, field: Any, entry: Any = None) -> dict[str, Any]:
     """Beskriv et felt fra innstillingene for siden."""
+    if key == OPT_MAX_TIER:
+        current = {**DEFAULTS, **(entry.options if entry else {})}
+        options = tier_options(current.get(OPT_TIERS))
+        return {
+            "key": key,
+            "type": "select",
+            "options": [o["value"] for o in options],
+            "labels": {o["value"]: o["label"] for o in options},
+            "translation_key": "max_tier",
+        }
     if field is None:
         return {"key": key, "type": "receivers"}
     if isinstance(field, selector.NumberSelector):
@@ -188,7 +199,7 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 continue
             if key.startswith("setback_") and not load.comfort.setback_entities:
                 continue
-            items.append(_field(key, field))
+            items.append(_field(key, field, entry))
         sections.append({"name": name, "fields": items})
     current = {**DEFAULTS, **entry.options}
     values = {f["key"]: current.get(f["key"]) for s in sections for f in s["fields"]}
@@ -212,6 +223,11 @@ def _validate_option(key: str, value: Any) -> Any:
     if key not in fields:
         raise vol.Invalid("Ukjent innstilling")
     field = fields[key]
+    if key == OPT_MAX_TIER:
+        value = str(value if value not in (None, "") else "auto")
+        if value != "auto" and not (value.isdigit() and int(value) <= 20):
+            raise vol.Invalid("Ugyldig trinn")
+        return value
     if field is None or key in NOTIFY_LISTS:
         if not isinstance(value, (list, str)):
             raise vol.Invalid("Forventet en liste")

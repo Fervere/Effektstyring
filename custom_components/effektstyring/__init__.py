@@ -11,7 +11,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import DOMAIN
+from .const import DOMAIN, OPT_AUTO_HOUR, OPT_HOUR_LIMIT, OPT_HOUR_MODE
 from .controller import RotationController
 from .demand import DemandController
 from .load import LoadController
@@ -47,6 +47,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> bool:
     """Start en rotasjon."""
+    _migrate_options(hass, entry)
     controller = RotationController(hass, entry)
     controller.load = LoadController(hass, entry, controller)
     controller.demand = DemandController(controller)
@@ -67,6 +68,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
     await async_setup_panel(hass, str(integration.version))
     entry.async_on_unload(entry.add_update_listener(_async_updated))
     return True
+
+
+def _migrate_options(hass: HomeAssistant, entry: RotationConfigEntry) -> None:
+    """Bryteren «Timesgrense etter kapasitetstrinn» er blitt valget «Timesgrense»."""
+    options = dict(entry.options)
+    if OPT_HOUR_MODE in options:
+        return
+    if options.pop(OPT_AUTO_HOUR, False):
+        options[OPT_HOUR_MODE] = "tier"
+    elif float(options.get(OPT_HOUR_LIMIT) or 0) > 0:
+        options[OPT_HOUR_MODE] = "fixed"
+    else:
+        options[OPT_HOUR_MODE] = "off"
+    hass.config_entries.async_update_entry(entry, options=options)
 
 
 def _remove_stale_entities(hass: HomeAssistant, entry: RotationConfigEntry) -> None:

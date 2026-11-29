@@ -136,7 +136,9 @@ OPT_LIST_SWAP = "list_swap"  # "setpoint" eller "deviation"
 LIST_SWAPS = ["setpoint", "deviation"]
 OPT_LIST_SWAP_DIFF = "list_swap_diff"
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
-OPT_AUTO_HOUR = "auto_hour_limit"
+OPT_AUTO_HOUR = "auto_hour_limit"  # gammel bryter, flyttet til OPT_HOUR_MODE
+OPT_HOUR_MODE = "hour_mode"  # "off", "fixed" eller "tier"
+HOUR_MODES = ["off", "fixed", "tier"]
 
 # ------------------------------------------------------------- avreiseplan
 OPT_DEPARTURE = "departure"
@@ -167,6 +169,7 @@ DEFAULTS.update(
         OPT_TIERS: "2,5,10,15,20",
         OPT_TIER_PRICES: "170,290,465,715,965,1215",
         OPT_AUTO_HOUR: False,
+        OPT_HOUR_MODE: "off",
         OPT_MAX_TIER: "auto",
         OPT_HEATER_MODE: "groups",
         OPT_LIST_BUDGET: 2000.0,

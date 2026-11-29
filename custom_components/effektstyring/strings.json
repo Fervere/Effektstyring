@@ -192,7 +192,9 @@
             "data": {
               "max_current": "Maximum current",
               "max_power": "Power limit",
-              "hour_limit": "Hourly energy limit",
+              "hour_mode": "Hourly limit",
+              "hour_limit": "Fixed hourly limit",
+              "max_tier": "Maximum capacity tier",
               "hour_buffer": "Hourly limit buffer",
               "shed_delay": "Delay before shedding",
               "restore_delay": "Delay before restoring",
@@ -201,7 +203,9 @@
             "data_description": {
               "max_current": "Load is kept below this. Leave margin to the fuse.",
               "max_power": "W. 0 disables.",
-              "hour_limit": "kWh per hour. 0 disables.",
+              "hour_mode": "Off, a fixed kWh limit, or computed from the capacity tier (max tier minus buffer).",
+              "hour_limit": "kWh per hour when the hourly limit is Fixed.",
+              "max_tier": "Tier to stay within. Automatic: stay in the current tier.",
               "hour_buffer": "kWh kept in reserve below the hourly limit.",
               "shed_delay": "Seconds over the limit without the car before shedding.",
               "restore_delay": "Minutes with enough room before restoring a step.",
@@ -361,6 +365,18 @@
       "options": {
         "setpoint": "Until setpoint is reached",
         "deviation": "Swap to the one with the largest deviation"
+      }
+    },
+    "hour_mode": {
+      "options": {
+        "off": "Off",
+        "fixed": "Fixed",
+        "tier": "By capacity tier"
+      }
+    },
+    "max_tier": {
+      "options": {
+        "auto": "Automatic (stay in current tier)"
       }
     }
   },
@@ -573,9 +589,6 @@
       },
       "water_yield": {
         "name": "Car before water heater"
-      },
-      "auto_hour": {
-        "name": "Automatic hourly limit"
       },
       "comfort": {
         "name": "Comfort schedule"

@@ -142,9 +142,6 @@
       }
     },
     "switch": {
-      "auto_hour": {
-        "default": "mdi:auto-mode"
-      },
       "comfort": {
         "default": "mdi:home-thermometer"
       },

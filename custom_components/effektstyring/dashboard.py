@@ -165,7 +165,7 @@ def build_dashboard(controller: RotationController, apex: bool) -> dict[str, Any
                 eid("sensor", "capacity_cost"),
                 hour_allows,
                 eid("sensor", "capacity"),
-                eid("switch", "auto_hour"),
+                eid("select", "max_tier"),
                 eid("sensor", "week_stats"),
                 eid("button", "summary"),
             )

@@ -10,7 +10,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import RotationConfigEntry
 from .const import (
-    OPT_AUTO_HOUR,
     OPT_COMFORT,
     OPT_DEMAND,
     OPT_SCRIPT_ENABLED,
@@ -37,12 +36,6 @@ async def async_setup_entry(
     if controller.demand.possible:
         entities.append(DemandSwitch(controller))
     load = controller.load
-    if load.active and controller.house_source:
-        entities.append(
-            OptionSwitch(
-                controller, "auto_hour", "automatisk_timesgrense", OPT_AUTO_HOUR
-            )
-        )
     if load.comfort.entity:
         entities.append(OptionSwitch(controller, "comfort", "komfortplan", OPT_COMFORT))
     if load.water.configured and load.charger:

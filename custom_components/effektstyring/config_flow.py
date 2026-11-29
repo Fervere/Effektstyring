@@ -45,6 +45,7 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     HEATER_MODES,
+    HOUR_MODES,
     INTERVALS,
     LIST_SWAPS,
     NOTIFY_PRIORITIES,
@@ -61,6 +62,7 @@ from .const import (
     OPT_HEATER_MODE,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
+    OPT_HOUR_MODE,
     OPT_INTERVAL,
     OPT_LIST_BUDGET,
     OPT_LIST_SWAP,
@@ -68,6 +70,7 @@ from .const import (
     OPT_MARGIN,
     OPT_MAX_CURRENT,
     OPT_MAX_POWER,
+    OPT_MAX_TIER,
     OPT_NEED,
     OPT_NOTIFY,
     OPT_NOTIFY_ALARM,
@@ -98,6 +101,7 @@ from .const import (
 )
 from .controller import find_power_sensor
 from .notify import notify_services
+from .tariff import parse_numbers, tier_label
 
 
 def _entities(domain: str | list[str], **kwargs: Any) -> selector.EntitySelector:
@@ -464,7 +468,14 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "limits": {
         OPT_MAX_CURRENT: _number(10, 125, 1, "A"),
         OPT_MAX_POWER: _number(0, 50000, 100, "W"),
+        OPT_HOUR_MODE: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=HOUR_MODES, translation_key="hour_mode"
+            )
+        ),
         OPT_HOUR_LIMIT: _number(0, 100, 0.1, "kWh"),
+        # Trinnene kommer fra kapasitetsleddet (se tier_options)
+        vol.Optional(OPT_MAX_TIER): None,
         OPT_HOUR_BUFFER: _number(0, 5, 0.1, "kWh"),
         OPT_SHED_DELAY: _number(0, 300, 1, "s"),
         OPT_RESTORE_DELAY: _number(1, 120, 1, "min"),
@@ -540,6 +551,28 @@ def _notify_list(value: Any) -> list[str]:
     return [str(v).strip().removeprefix("notify.") for v in value if str(v).strip()]
 
 
+def tier_options(tiers_text: Any) -> list[dict[str, str]]:
+    """Valgene for maks trinn: automatisk eller et trinn (lagres som indeks)."""
+    tiers = parse_numbers(tiers_text)
+    return [
+        {"value": "auto", "label": "Automatisk (bli i dagens trinn)"},
+        *(
+            {"value": str(i), "label": tier_label(i, tiers)}
+            for i in range(len(tiers) + 1)
+        ),
+    ]
+
+
+def _tier_selector(tiers_text: Any) -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=tier_options(tiers_text),
+            translation_key="max_tier",
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
 def _receiver_selector(choices: list[str]) -> selector.SelectSelector:
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
@@ -572,6 +605,8 @@ class EffektstyringOptionsFlow(OptionsFlow):
                         flat[str(key)] = ""
             for key in NOTIFY_LISTS:
                 flat[key] = _notify_list(flat.get(key))
+            if flat.get(OPT_MAX_TIER) in (None, ""):
+                flat[OPT_MAX_TIER] = "auto"
             flat[OPT_NOTIFY] = ""  # gammel enkeltmottaker er flyttet til listene
             for key in (OPT_SETBACK_UNTIL, *OPT_COMFORT_TIMES):
                 if isinstance(flat.get(key), str):
@@ -593,7 +628,11 @@ class EffektstyringOptionsFlow(OptionsFlow):
             for key, field in fields.items():
                 raw = str(key)
                 marker = key if isinstance(key, vol.Marker) else vol.Required(raw)
-                inner[marker] = _receiver_selector(choices) if field is None else field
+                if field is None and raw == OPT_MAX_TIER:
+                    field = _tier_selector(current.get(OPT_TIERS))
+                elif field is None:
+                    field = _receiver_selector(choices)
+                inner[marker] = field
             schema[vol.Required(name)] = section(
                 vol.Schema(inner), {"collapsed": name not in ("limits",)}
             )

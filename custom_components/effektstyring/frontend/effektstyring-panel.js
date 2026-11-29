@@ -667,16 +667,7 @@ class EffektstyringPanel extends HTMLElement {
         </div>
       </div>
       ${t ? `<p class="reason"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(t.reason)}</p>` : ""}
-      ${
-        t && e.entities.max_tier
-          ? `<div class="controls tier-controls">
-              ${this._toggle(e.entities.auto_hour, "Timesgrense etter trinn")}
-              ${this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk" })}
-              ${this._numberInput(e.entities.hour_buffer, "Buffer", "kWh")}
-              ${e.tier_limit ? `<span class="muted small">holder timen under ${fmt(e.tier_limit - (t.buffer || 0), 2, "kWh")}</span>` : ""}
-            </div>`
-          : ""
-      }
+      ${this._hourControls(e)}
       ${level ? `<div class="controls">${this._button(e.entities.restore_loads, "Gjenopprett laster", "mdi:restore")}</div>` : ""}
     </section>`;
   }
@@ -895,7 +886,7 @@ class EffektstyringPanel extends HTMLElement {
         break;
       case "select":
         control = `<select data-change="opt" data-key="${key}">${f.options
-          .map((o) => `<option value="${esc(o)}" ${String(o) === String(value) ? "selected" : ""}>${esc(this._t(`selector.${f.translation_key}.options.${o}`, o))}</option>`)
+          .map((o) => `<option value="${esc(o)}" ${String(o) === String(value) ? "selected" : ""}>${esc(this._t(`selector.${f.translation_key}.options.${o}`, f.labels?.[o] ?? o))}</option>`)
           .join("")}</select>`;
         break;
       case "boolean": {
@@ -945,7 +936,7 @@ class EffektstyringPanel extends HTMLElement {
       notify: "mdi:bell-outline",
     };
     const tariffNote = e.tariff
-      ? `<p class="muted small set-note">Timen får bruke opptil trinngrensen minus bufferen (under Grenser), aldri mer. Nå: trinn ${esc(e.tariff.label)}, snitt ${fmt(e.tariff.average, 2, "kWh")} av ${e.tariff.days} døgn${e.tariff.hour_source === "tier" ? `, timen tåler ${fmt(e.tariff.hour_allows, 2, "kWh")}` : ""}.</p>`
+      ? `<p class="muted small set-note">Med «Timesgrense: Etter kapasitetstrinn» (under Grenser) får timen bruke opptil trinngrensen minus bufferen, aldri mer. Nå: trinn ${esc(e.tariff.label)}, snitt ${fmt(e.tariff.average, 2, "kWh")} av ${e.tariff.days} døgn${e.tariff.hour_source === "tier" ? `, timen tåler ${fmt(e.tariff.hour_allows, 2, "kWh")}` : ""}.</p>`
       : "";
     // Brytere og valg som er egne entiteter, i seksjonen de hører til
     const extras = {
@@ -958,11 +949,7 @@ class EffektstyringPanel extends HTMLElement {
           this._numberInput(e.entities[`${h.entity_id}_rated`], `${h.name}${h.learned_power ? ` (lært ${Math.round(h.learned_power)} W)` : ""}`, "W")
         ),
       ],
-      tariff: [
-        this._toggle(e.entities.auto_hour, "Timesgrense etter kapasitetstrinn"),
-        this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk (bli i dagens trinn)" }),
-        tariffNote,
-      ],
+      tariff: [tariffNote],
       car: [this._numberInput(e.entities.min_soc, "Lad uansett under (smart)", "%")],
       comfort: [this._toggle(e.entities.comfort, "Komfortplan for varmepumpen"), this._toggle(e.entities.setback, "Nattsenk under lading")],
       notify: [e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : ""],
@@ -971,10 +958,13 @@ class EffektstyringPanel extends HTMLElement {
       const title = this._t(`options.step.init.sections.${sec.name}.name`, sec.name);
       const top = (extras[sec.name] || []).filter(Boolean).join("");
       const listMode = settings.values.heater_mode === "list" || !!e.list;
+      const hourMode = settings.values.hour_mode;
       const hidden = (key) =>
-        sec.name === "rotation" &&
-        (listMode ? ["interval", "pause"].includes(key) : key.startsWith("list_")) ||
-        (key === "list_swap_diff" && settings.values.list_swap !== "deviation");
+        (sec.name === "rotation" && (listMode ? ["interval", "pause"].includes(key) : key.startsWith("list_"))) ||
+        (key === "list_swap_diff" && settings.values.list_swap !== "deviation") ||
+        (key === "hour_limit" && hourMode !== "fixed") ||
+        (key === "max_tier" && hourMode !== "tier") ||
+        (key === "hour_buffer" && hourMode === "off");
       const fields = sec.fields
         .filter((f) => !hidden(f.key))
         .map((f) => this._optField(sec.name, f, settings.values[f.key], settings))
@@ -1210,6 +1200,36 @@ class EffektstyringPanel extends HTMLElement {
       }
       ${this._lastMonth(e)}
     </section>`;
+  }
+
+  // Timesgrense rett under «Denne timen»: samme innstillinger som på innstillingssiden
+  _hourControls(e) {
+    const v = e.settings?.values;
+    if (!v || v.hour_mode === undefined) return "";
+    const t = e.tariff;
+    const mode = v.hour_mode;
+    const names = { off: "Av", fixed: "Fast", tier: "Etter kapasitetstrinn" };
+    const select = (key, options, value) =>
+      `<label>${key === "hour_mode" ? "Timesgrense" : "Maks trinn"}<select data-change="opt" data-key="${key}">${Object.entries(options)
+        .map(([k, n]) => `<option value="${esc(k)}" ${String(k) === String(value) ? "selected" : ""}>${esc(n)}</option>`)
+        .join("")}</select></label>`;
+    const number = (key, label, unit, step) =>
+      `<label>${label}<span class="input"><input type="number" inputmode="decimal" data-change="opt" data-type="number" data-key="${key}" value="${esc(v[key] ?? "")}" step="${step}" min="0"><em>${unit}</em></span></label>`;
+    const tierField = e.settings.sections.flatMap((s) => s.fields).find((f) => f.key === "max_tier");
+    const holds =
+      mode === "tier" && e.tier_limit
+        ? `holder timen under ${fmt(e.tier_limit - (v.hour_buffer || 0), 2, "kWh")}`
+        : mode === "fixed" && v.hour_limit > 0
+          ? `holder timen under ${fmt(v.hour_limit - (v.hour_buffer || 0), 2, "kWh")}`
+          : "";
+    return `<div class="controls tier-controls">
+      ${select("hour_mode", names, mode)}
+      ${mode === "fixed" ? number("hour_limit", "Grense", "kWh", 0.1) : ""}
+      ${mode === "tier" && tierField ? select("max_tier", tierField.labels, v.max_tier ?? "auto") : ""}
+      ${mode !== "off" ? number("hour_buffer", "Buffer", "kWh", 0.1) : ""}
+      ${holds ? `<span class="muted small">${holds}</span>` : ""}
+      ${mode === "tier" && t && t.days < 3 ? `<span class="muted small">venter på 3 døgn med data</span>` : ""}
+    </div>`;
   }
 
   _lastMonth(e) {

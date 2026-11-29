@@ -192,7 +192,9 @@
             "data": {
               "max_current": "Maks strøm",
               "max_power": "Effektgrense",
-              "hour_limit": "Grense for timesforbruk",
+              "hour_mode": "Timesgrense",
+              "hour_limit": "Fast timesgrense",
+              "max_tier": "Maks kapasitetstrinn",
               "hour_buffer": "Buffer timesgrense",
               "shed_delay": "Ventetid før utkobling",
               "restore_delay": "Ventetid før innkobling",
@@ -201,7 +203,9 @@
             "data_description": {
               "max_current": "Lasten holdes under denne. La det være god margin til sikringen.",
               "max_power": "W. 0 slår av.",
-              "hour_limit": "kWh per time, f.eks. 5 eller 10. 0 slår av.",
+              "hour_mode": "Av: ingen grense per time. Fast: grensen under. Etter kapasitetstrinn: maks trinn minus bufferen, regnet ut fra månedens topper (venter til måneden har 3 døgn med data, og bruker den faste grensen så lenge).",
+              "hour_limit": "kWh per time når Timesgrense er Fast.",
+              "max_tier": "Trinnet timen holdes innenfor når Timesgrense er Etter kapasitetstrinn. Automatisk: bli i trinnet måneden er i.",
               "hour_buffer": "kWh som holdes av under timesgrensen.",
               "shed_delay": "Sekunder over grensen uten bil før ovner kobles ut.",
               "restore_delay": "Minutter med nok plass før et trinn kobles inn igjen.",
@@ -361,6 +365,18 @@
       "options": {
         "setpoint": "Til settpunktet er nådd",
         "deviation": "Bytt til den med størst avvik"
+      }
+    },
+    "hour_mode": {
+      "options": {
+        "off": "Av",
+        "fixed": "Fast",
+        "tier": "Etter kapasitetstrinn"
+      }
+    },
+    "max_tier": {
+      "options": {
+        "auto": "Automatisk (bli i dagens trinn)"
       }
     }
   },
@@ -573,9 +589,6 @@
       },
       "water_yield": {
         "name": "Bil foran bereder"
-      },
-      "auto_hour": {
-        "name": "Automatisk timesgrense"
       },
       "comfort": {
         "name": "Komfortplan"

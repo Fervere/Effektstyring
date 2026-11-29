@@ -383,7 +383,8 @@ async def test_power_limit_number(hass, load_entry, easee):
 
 async def test_hour_limit_budget(hass, load_entry, easee, freezer):
     hass.config_entries.async_update_entry(
-        load_entry, options={**load_entry.options, "hour_limit": 3.0}
+        load_entry,
+        options={**load_entry.options, "hour_limit": 3.0, "hour_mode": "fixed"},
     )
     await hass.async_block_till_done()
     # 3 kWh fordelt på resten av timen ~ 3000 W; huset bruker 3000 W alene
@@ -518,7 +519,8 @@ async def test_hour_budget_resets_at_new_hour(hass, load_entry, freezer):
     load = load_entry.runtime_data.load
     hour = load_entry.runtime_data.hour
     hass.config_entries.async_update_entry(
-        load_entry, options={**load_entry.options, "hour_limit": 3.0}
+        load_entry,
+        options={**load_entry.options, "hour_limit": 3.0, "hour_mode": "fixed"},
     )
     await hass.async_block_till_done()
     hour.energy = 2.9  # nesten brukt opp
