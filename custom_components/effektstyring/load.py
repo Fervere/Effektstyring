@@ -9,6 +9,7 @@ laster med etiketten, uansett hvilken rotasjonsgruppe som er aktiv.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
@@ -125,6 +126,13 @@ SENSOR_TIMEOUT = 30  # sekunder uten måling før billading stoppes
 STALE_AFTER = 120  # måling uten oppdatering regnes som borte
 SHED_SETTLE = 15  # sekunder mellom utkoblingstrinn
 RAISE_HOLD = 60  # sekunder mellom hver økning av ladestrømmen
+LOWER_HOLD = 15  # sekunder mellom små senkinger under sikringen (over: straks)
+LOWER_NOW = 4  # A: større senkinger og stopp sendes alltid med en gang
+RAISE_MARGIN = (
+    1  # A under det som er ledig ved økning, så små svingninger ikke gir nye kall
+)
+COMMAND_SOFT_LIMIT = 30  # kommandoer per time: over dette økes ikke ladestrømmen
+RATE_LIMIT_PAUSE = 300  # sekunder pause etter «429 Too Many Requests»
 RETRY_AFTER = 30  # sekunder før ny kommando etter feil mot laderen
 RETRY_FORCED = 5  # ved nødstopp og målefeil
 CHARGER_TIMEOUT = 15
@@ -219,6 +227,10 @@ class LoadController:
         self.car_w = 0.0
         self._last_shed: datetime | None = None
         self._last_raise: datetime | None = None
+        self._last_lower: datetime | None = None
+        self._commands: deque[datetime] = deque(maxlen=500)
+        self.charger_paused_until: datetime | None = None
+        self.raises_held = False
         self._last_fail: datetime | None = None
         self._drop_check: tuple[int, float] | None = None
         self._last_completed: str | None = None
@@ -1089,6 +1101,7 @@ class LoadController:
         amps = int(amps)
         if amps < float(self.option(OPT_CAR_MIN)):
             amps = 0
+        room = amps  # det som er ledig, før maks for bilen
         amps = min(amps, int(self.option(OPT_CAR_MAX)))
         current = self.charger_amps
         if current == amps:
@@ -1101,9 +1114,18 @@ class LoadController:
         ):
             return
         now = dt_util.utcnow()
+        if (
+            not force
+            and self.charger_paused_until is not None
+            and now < self.charger_paused_until
+        ):
+            return  # Easee har bedt oss vente (429)
         step = float(self.option(OPT_CAR_STEP))
         if current is not None and not force:
             if amps > current:
+                # Litt under det som er ledig, så små svingninger ikke gir nye kall
+                if room - RAISE_MARGIN >= float(self.option(OPT_CAR_MIN)):
+                    amps = min(room - RAISE_MARGIN, int(self.option(OPT_CAR_MAX)))
                 if amps - current < step:
                     return
                 if (
@@ -1111,8 +1133,21 @@ class LoadController:
                     and (now - self._last_raise).total_seconds() < RAISE_HOLD
                 ):
                     return
-            elif amps > 0 and current - amps < step:
-                return
+                # Mange kall siste time: spar dem til å gå ned
+                self.raises_held = self.commands_last_hour(now) >= COMMAND_SOFT_LIMIT
+                if self.raises_held:
+                    return
+            else:
+                if amps > 0 and current - amps < step:
+                    return
+                # Små senkinger samles: høyst én per LOWER_HOLD. Store og stopp går straks.
+                if (
+                    amps > 0
+                    and current - amps < LOWER_NOW
+                    and self._last_lower is not None
+                    and (now - self._last_lower).total_seconds() < LOWER_HOLD
+                ):
+                    return
         retry = RETRY_FORCED if force else RETRY_AFTER
         if (
             self._last_fail is not None
@@ -1126,8 +1161,14 @@ class LoadController:
             self.hass, self._send_charger(amps, current), f"{DOMAIN} lader"
         )
 
+    def commands_last_hour(self, now: datetime | None = None) -> int:
+        """Kommandoer sendt til laderen siste time."""
+        since = (now or dt_util.utcnow()) - timedelta(hours=1)
+        return sum(1 for t in self._commands if t >= since)
+
     async def _send_charger(self, amps: int, current: int | None) -> None:
         now = dt_util.utcnow()
+        self._commands.append(now)
         try:
             async with asyncio.timeout(CHARGER_TIMEOUT):
                 await self.hass.services.async_call(
@@ -1140,6 +1181,14 @@ class LoadController:
             # Fra når kallet ga opp, så et hengende kall ikke gjentas med en gang
             self._last_fail = dt_util.utcnow()
             _LOGGER.warning("Kunne ikke sette ladestrøm til %s A: %s", amps, err)
+            text = str(err).lower()
+            if "429" in text or "too many" in text:
+                self.charger_paused_until = self._last_fail + timedelta(
+                    seconds=RATE_LIMIT_PAUSE
+                )
+                self.timeline.add(
+                    "charge_stop", "Easee ba om pause (for mange kall): venter 5 min"
+                )
             if not self.charger_failed:
                 self.charger_failed = True
                 self._send(
@@ -1150,8 +1199,11 @@ class LoadController:
             return
         self._last_fail = None
         self.charger_failed = False
+        self.charger_paused_until = None
         if amps > (current or 0):
             self._last_raise = now
+        else:
+            self._last_lower = now
         self.charger_amps = amps
         self._notify()
         # Forholdene kan ha endret seg mens kallet pågikk

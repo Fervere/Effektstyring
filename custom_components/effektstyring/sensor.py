@@ -475,6 +475,20 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
     if load.charger:
         items += [
             LoadSensorDescription(
+                key="charger_commands",
+                object_id="kommandoer_til_laderen",
+                translation_key="charger_commands",
+                native_unit_of_measurement="kall/t",
+                state_class=SensorStateClass.MEASUREMENT,
+                entity_category=EntityCategory.DIAGNOSTIC,
+                value=lambda load: load.commands_last_hour(),
+                attributes=lambda load: {
+                    "soft_limit": 30,
+                    "raises_held": load.raises_held,
+                    "paused_until": load.charger_paused_until,
+                },
+            ),
+            LoadSensorDescription(
                 key="charge_finish",
                 object_id="ferdig_ladet",
                 translation_key="charge_finish",

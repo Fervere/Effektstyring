@@ -350,6 +350,11 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "buffer": load.option("hour_buffer"),
         },
         "charging": {
+            "commands_last_hour": load.commands_last_hour(),
+            "raises_held": load.raises_held,
+            "paused_until": load.charger_paused_until.isoformat()
+            if load.charger_paused_until
+            else None,
             "reason": load.reason,
             "amps": load.charger_amps,
             "wanted": load.charger_wanted,

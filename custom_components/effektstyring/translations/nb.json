@@ -555,6 +555,9 @@
       },
       "last_month": {
         "name": "Kapasitetsledd forrige måned"
+      },
+      "charger_commands": {
+        "name": "Kommandoer til laderen"
       }
     },
     "binary_sensor": {

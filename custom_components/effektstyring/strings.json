@@ -555,6 +555,9 @@
       },
       "last_month": {
         "name": "Capacity tariff last month"
+      },
+      "charger_commands": {
+        "name": "Commands to the charger"
       }
     },
     "binary_sensor": {

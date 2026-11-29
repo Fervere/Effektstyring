@@ -105,6 +105,9 @@
       },
       "last_month": {
         "default": "mdi:calendar-month-outline"
+      },
+      "charger_commands": {
+        "default": "mdi:api"
       }
     },
     "number": {

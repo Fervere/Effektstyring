@@ -3,6 +3,7 @@
 import asyncio
 from datetime import timedelta
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 from homeassistant.util import dt as dt_util
@@ -122,7 +123,8 @@ async def test_decrease_now_increase_slowly(hass, load_entry, easee, freezer):
     await wait(hass, freezer, 30, 3000, amps(easee))
     assert amps(easee) < 31  # venter før økning
     await wait(hass, freezer, 35, 3000, amps(easee))
-    assert amps(easee) == 31
+    # (10350 - 3000) / 230 = 31,9: økes til 1 A under det som er ledig
+    assert amps(easee) == 30
 
 
 async def test_over_fuse_sheds_without_delay(hass, load_entry, easee, calls):
@@ -215,8 +217,8 @@ async def test_car_leaves_room_for_shed_heaters(hass, load_entry, easee, freezer
     await wait(hass, freezer, 20, 9000)
     hass.states.async_set("sensor.lader_status", "charging")
     await wait(hass, freezer, 70, 6000)
-    # (10350 - 6000 - 2000 reservert) / 230 = 10
-    assert amps(easee) == 10
+    # (10350 - 6000 - 2000 reservert) / 230 = 10, økes til 1 A under det
+    assert amps(easee) == 9
 
 
 async def test_overestimated_drop_does_not_block_forever(
@@ -569,3 +571,46 @@ async def test_target_soc_with_restart_margin(
     await hass.async_block_till_done()
     assert load._rules()[1] in (expected, "charging")
     assert (load._rules()[0] == 0) is (expected == "full")
+
+
+async def test_charger_calls_are_limited(hass, load_entry, easee, freezer):
+    from custom_components.effektstyring.load import COMMAND_SOFT_LIMIT
+
+    load = load_entry.runtime_data.load
+    await meter(hass, 3000, 31)
+    await wait(hass, freezer, 20, 3000, amps(easee))
+    # Små senkinger samles: høyst én per 15 s
+    await wait(hass, freezer, 3, 3300, amps(easee))
+    first = len(easee)
+    await wait(hass, freezer, 3, 3600, amps(easee))
+    assert len(easee) == first
+    await wait(hass, freezer, 15, 3600, amps(easee))
+    assert len(easee) == first + 1
+    assert float(state(hass, f"sensor.{P}_kommandoer_til_laderen")) >= 2
+    # Mange kall siste time: økninger holdes igjen, senkinger går fortsatt
+    load._commands.extend([dt_util.utcnow()] * COMMAND_SOFT_LIMIT)
+    before = len(easee)
+    await wait(hass, freezer, 70, 2000, amps(easee))
+    assert len(easee) == before and load.raises_held
+    await wait(hass, freezer, 20, 9800, amps(easee))
+    assert len(easee) == before + 1
+
+
+async def test_charger_pause_after_429(hass, load_entry, easee, freezer):
+    load = load_entry.runtime_data.load
+    await meter(hass, 3000, 31)
+    await wait(hass, freezer, 20, 3000, amps(easee))
+    calls = []
+
+    async def fail(call):
+        calls.append(call.data["current_p1"])
+        raise HomeAssistantError("429 Too Many Requests")
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", fail)
+    await wait(hass, freezer, 20, 3500, amps(easee))
+    assert len(calls) == 1
+    assert load.charger_paused_until is not None
+    await wait(hass, freezer, 60, 3800, amps(easee))
+    assert len(calls) == 1  # venter 5 min
+    await wait(hass, freezer, 260, 3800, amps(easee))
+    assert len(calls) == 2

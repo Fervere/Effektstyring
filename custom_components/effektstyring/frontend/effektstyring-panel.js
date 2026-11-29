@@ -725,6 +725,13 @@ class EffektstyringPanel extends HTMLElement {
         <div><span>Ladestrøm</span><b>${fmt(amps, 0, "A")}</b><small>${carW !== null ? kw(carW) : ""}${c.wanted ? ` · ønsket ${c.wanted} A` : ""}</small></div>
         <div><span>Denne økten</span><b>${fmt(c.session_kwh, 1, "kWh")}</b></div>
         <div><span>Billig nå</span><b>${c.cheap_now ? "Ja" : "Nei"}</b></div>
+        <div><span>Kall til Easee</span><b>${fmt(c.commands_last_hour, 0)}</b><small>${
+          c.paused_until && Date.parse(c.paused_until) > Date.now()
+            ? `pause til ${clock(new Date(c.paused_until))}`
+            : c.raises_held
+              ? "siste time · økning holdt igjen"
+              : "siste time"
+        }</small></div>
       </div>
       ${
         mode === "plan"

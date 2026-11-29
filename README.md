@@ -246,6 +246,18 @@ av typene climate, switch, input_boolean, water_heater, fan og light.
 
 Laderen styres med `easee.set_circuit_dynamic_limit` på fase 1, slik som i skriptet ditt. Det sendes ingen kommando når bilen ikke er koblet til (laderstatus `disconnected`), og når statusen er ukjent (oppstart, Easee-skyen nede) kan grensen bare gå ned. Tidslinjen viser «Lading startet» først når laderen faktisk lader.
 
+Kall til Easee holdes nede, siden skyen kan svare «429 Too Many Requests» og stenge ute en stund ved for mange:
+
+| Regel | Verdi |
+|---|---|
+| Økning | Høyst én per 60 s, og til 1 A under det som er ledig, så små svingninger ikke gir nye kall |
+| Små senkinger (under 4 A, under sikringen) | Høyst én per 15 s |
+| Store senkinger, stopp, over sikringen, nødstopp | Med en gang |
+| Over 30 kall siste time | Ingen økninger, så kallene spares til å gå ned |
+| Svar 429 fra Easee | 5 minutters pause for vanlige kall (nødstopp sendes likevel) |
+
+`sensor.effektstyring_kommandoer_til_laderen` viser antall kall siste time, og det står også i Billading-kortet.
+
 **Steg 6 – bereder og varmepumpe (valgfritt):** berederens bryter, effektsensor og temperatursensor,
 varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 
