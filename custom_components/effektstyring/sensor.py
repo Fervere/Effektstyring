@@ -22,6 +22,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
 from .const import GROUPS
@@ -474,6 +475,19 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
         ]
     if load.charger:
         items += [
+            LoadSensorDescription(
+                key="charge_adjustments",
+                object_id="ladejusteringer",
+                translation_key="charge_adjustments",
+                native_unit_of_measurement="per time",
+                state_class=SensorStateClass.MEASUREMENT,
+                value=lambda load: load.charge_stats.per_hour(dt_util.utcnow()),
+                attributes=lambda load: {
+                    k: v
+                    for k, v in load.charge_stats.summary(dt_util.utcnow()).items()
+                    if k != "hourly"
+                },
+            ),
             LoadSensorDescription(
                 key="charger_commands",
                 object_id="kommandoer_til_laderen",

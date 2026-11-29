@@ -8,6 +8,30 @@ const INFO_EVERY = 20000;
 const HISTORY_EVERY = 300000;
 const RENDER_MIN_GAP = 1000;
 const PEAK_WINDOW = 15 * 60 * 1000;
+const VIEWS = { "/innstillinger": "settings", "/lading": "charge" };
+const PATHS = { settings: "/innstillinger", charge: "/lading", "": "" };
+const CAUSES = {
+  hour: "timesgrensen",
+  max_current: "maks strøm",
+  fuse: "over sikringen",
+  emergency: "nødstopp",
+  room: "plass igjen",
+  plan: "planen",
+  disconnected: "bilen frakoblet",
+  off: "lading av",
+  waiting: "venter på billig strøm",
+  full: "fulladet",
+  sensor_fault: "målefeil",
+};
+const HOLDS = {
+  band: "innenfor bufferen",
+  settle: "venter på målingene",
+  raise_hold: "60 s mellom økninger",
+  lower_hold: "15 s mellom små senkinger",
+  soft_limit: "sparer kall",
+  pause: "pause fra Easee",
+  step: "mindre enn minste steg",
+};
 // Historikk som fyller «høyeste siste 15 min» når siden åpnes
 const PEAK_SEED = {
   house: (e) => e?.sources.house,
@@ -130,15 +154,19 @@ class EffektstyringPanel extends HTMLElement {
     this._panel = value;
   }
 
-  // HA gir siden ruten: /effektstyring eller /effektstyring/innstillinger
+  // HA gir siden ruten: /effektstyring, /effektstyring/innstillinger eller /effektstyring/lading
   set route(value) {
     this._route = value;
-    const settings = (value?.path || "").replace(/\/$/, "") === "/innstillinger";
-    if (settings !== !!this._settingsOpen) {
-      this._settingsOpen = settings;
+    const view = VIEWS[(value?.path || "").replace(/\/$/, "")] || "";
+    if (view !== (this._view || "")) {
+      this._view = view;
       this._viewChanged = true;
       this._schedule(true);
     }
+  }
+
+  get _settingsOpen() {
+    return this._view === "settings";
   }
 
   _navigate(path) {
@@ -148,17 +176,23 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _showSettings(open) {
-    if (open === !!this._settingsOpen) return;
-    this._settingsOpen = open;
+    this._showView(open ? "settings" : "");
+  }
+
+  _showView(view) {
+    if (view === (this._view || "")) return;
+    const from = this._view || "";
+    this._view = view;
     this._viewChanged = true;
-    if (open) {
+    if (view && !from) {
       this._pushed = true;
-      this._navigate("/innstillinger");
-    } else if (this._pushed) {
+      this._navigate(PATHS[view]);
+    } else if (!view && this._pushed) {
       this._pushed = false;
       history.back();
     } else {
-      this._navigate("");
+      history.replaceState(null, "", `/${this._panel?.url_path || "effektstyring"}${PATHS[view] || ""}`);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: true } }));
     }
     this._schedule(true);
   }
@@ -312,8 +346,8 @@ class EffektstyringPanel extends HTMLElement {
       if (ev.key === "Escape" && this._notifOpen) {
         this._notifOpen = false;
         this._markRead();
-      } else if (ev.key === "Escape" && this._settingsOpen && !ev.target.matches("input, select")) {
-        this._showSettings(false);
+      } else if (ev.key === "Escape" && this._view && !ev.target.matches("input, select")) {
+        this._showView("");
       }
     });
     root.addEventListener("mousemove", (ev) => this._hover(ev));
@@ -353,7 +387,14 @@ class EffektstyringPanel extends HTMLElement {
         this._showSettings(true);
         break;
       case "close-settings":
-        this._showSettings(false);
+        this._showView("");
+        break;
+      case "open-charge-stats":
+        this._showView("charge");
+        break;
+      case "cs-filter":
+        this._csFilter = data.value;
+        this._schedule(true);
         break;
       case "open-notifications":
         this._notifOpen = true;
@@ -516,6 +557,8 @@ class EffektstyringPanel extends HTMLElement {
       body = `<div class="empty"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon><p>Effektstyring er ikke satt opp ennå.</p><p class="muted">Innstillinger → Enheter og tjenester → Legg til integrasjon → Effektstyring</p></div>`;
     } else if (this._settingsOpen) {
       body = this._settingsPage(e);
+    } else if (this._view === "charge") {
+      body = this._chargeStatsPage(e);
     } else {
       body = `<div class="grid">${[
         this._cardAlarms(e),
@@ -548,11 +591,12 @@ class EffektstyringPanel extends HTMLElement {
           (e.health || []).length ? `<span class="chip bad">Sensoralarm</span>` : ""
         }`
       : "";
-    const settings = !!(e && this._settingsOpen);
+    const settings = !!(e && this._view);
+    const viewTitle = { settings: "Innstillinger", charge: "Ladestatistikk" }[this._view];
     const html = `
       <div class="toolbar">
         ${settings ? `<button class="icon-btn" data-action="close-settings" aria-label="Tilbake" title="Tilbake"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : `<ha-menu-button></ha-menu-button>`}
-        <div class="title">${settings ? "Innstillinger" : `Effektstyring${e && entries.length === 1 ? `<span class="muted"> · ${esc(e.title)}</span>` : ""}`}</div>
+        <div class="title">${settings ? viewTitle : `Effektstyring${e && entries.length === 1 ? `<span class="muted"> · ${esc(e.title)}</span>` : ""}`}</div>
         ${picker}
         <div class="chips">${settings ? "" : chips}</div>
         ${e ? this._bell(e) : ""}
@@ -710,7 +754,9 @@ class EffektstyringPanel extends HTMLElement {
         ? "Ferdig"
         : "–";
     return `<section class="card charging">
-      <header><ha-icon icon="mdi:ev-station"></ha-icon><h2>Billading</h2><span class="chip ${charging ? "ok" : reason === "emergency" || reason === "sensor_fault" ? "bad" : ""}">${esc(REASONS[reason] || reason)}</span></header>
+      <header><ha-icon icon="mdi:ev-station"></ha-icon><h2>Billading</h2><span class="chip ${charging ? "ok" : reason === "emergency" || reason === "sensor_fault" ? "bad" : ""}">${esc(REASONS[reason] || reason)}</span><span class="spacer"></span>${
+        e.charge_stats ? `<button class="text-btn" data-action="open-charge-stats" title="Ladestatistikk"><ha-icon icon="mdi:chart-timeline-variant"></ha-icon> ${e.charge_stats.per_hour}/t</button>` : ""
+      }</header>
       <div class="segmented">${MODES.map(
         ([value, label]) => `<button class="${mode === value ? "on" : ""}" data-action="mode" data-entity="${esc(modeEntity)}" data-value="${value}">${label}</button>`
       ).join("")}</div>
@@ -725,6 +771,7 @@ class EffektstyringPanel extends HTMLElement {
         <div><span>Ladestrøm</span><b>${fmt(amps, 0, "A")}</b><small>${carW !== null ? kw(carW) : ""}${c.wanted ? ` · ønsket ${c.wanted} A` : ""}</small></div>
         <div><span>Denne økten</span><b>${fmt(c.session_kwh, 1, "kWh")}</b></div>
         <div><span>Billig nå</span><b>${c.cheap_now ? "Ja" : "Nei"}</b></div>
+        <div><span>Timen ender</span><b>${c.hour_estimate !== null && c.hour_estimate !== undefined ? fmt(c.hour_estimate, 2, "kWh") : "–"}</b><small>${c.adjust_cause ? `styres av ${esc(CAUSES[c.adjust_cause] || c.adjust_cause)}` : ""}${c.settling ? " · venter på målingene" : ""}</small></div>
         <div><span>Kall til Easee</span><b>${fmt(c.commands_last_hour, 0)}</b><small>${
           c.paused_until && Date.parse(c.paused_until) > Date.now()
             ? `pause til ${clock(new Date(c.paused_until))}`
@@ -983,6 +1030,72 @@ class EffektstyringPanel extends HTMLElement {
     return `<div class="settings-page">
       <div class="set-grid">${cards.join("")}</div>
       <a class="more-link" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog-outline"></ha-icon>Ovner, sensorer, lader og bereder: Konfigurer på nytt under integrasjonen</a>
+    </div>`;
+  }
+
+  // ------------------------------------------------------------------ ladestatistikk
+
+  _chargeStatsPage(e) {
+    const st = e.charge_stats;
+    const c = e.charging || {};
+    if (!st) return `<div class="empty"><p>Ingen lader er satt opp.</p></div>`;
+    const tile = (label, value, sub = "") => `<div class="cs-tile"><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    const tiles = [
+      tile("Siste minutt", fmt(st.per_minute, 0)),
+      tile("Siste time", fmt(st.per_hour, 0)),
+      tile("I dag", fmt(st.today, 0), `snitt ${fmt(st.avg_per_hour_today, 1)} per time`),
+      tile("Flest på ett minutt", fmt(st.max_per_minute_today, 0), "i dag"),
+      tile("Kall til Easee", fmt(c.commands_last_hour, 0), "siste time · grense 30"),
+      tile("Hus (snitt)", c.base_avg_w !== null && c.base_avg_w !== undefined ? kw(c.base_avg_w) : "–", c.settling ? "venter på målingene" : "målingene stemmer"),
+      tile("Timen ender på", c.hour_estimate !== null && c.hour_estimate !== undefined ? fmt(c.hour_estimate, 2, "kWh") : "–", c.adjust_cause ? `styres av ${CAUSES[c.adjust_cause] || c.adjust_cause}` : ""),
+    ].join("");
+    // Søyler per time, siste 24 timer
+    const hourly = st.hourly || [];
+    const top = Math.max(4, ...hourly.map((h) => h.count));
+    const bars = hourly
+      .map((h) => {
+        const d = new Date(h.start);
+        const pct = (h.count / top) * 100;
+        return `<div class="cs-bar" title="${clock(d)}: ${h.count} justeringer"><div style="height:${pct.toFixed(1)}%" class="${h.count > 20 ? "bad" : h.count > 10 ? "warn" : ""}"></div><span>${d.getHours() % 3 === 0 ? String(d.getHours()).padStart(2, "0") : ""}</span></div>`;
+      })
+      .join("");
+    const held = Object.entries(st.held || {})
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => `<li><span>${esc(HOLDS[k] || k)}</span><b>${n}</b></li>`)
+      .join("");
+    const filter = this._csFilter || "all";
+    const filters = { all: "Alle", down: "Ned", up: "Opp", smart: "Smart" };
+    const rows = (st.log || [])
+      .filter((i) => filter === "all" || (filter === "smart" ? i.mode === "smart" : i.direction === filter))
+      .slice(0, 200)
+      .map(
+        (i) => `<tr class="${i.direction}">
+          <td>${clock(new Date(i.time))}</td>
+          <td class="num">${i.from ?? "–"} → <b>${i.to}</b> A</td>
+          <td>${esc(CAUSES[i.cause] || i.cause || "–")}</td>
+          <td class="num muted">${i.house_w !== undefined ? kw(i.house_w) : ""}</td>
+          <td class="num muted">${i.hour_estimate !== null && i.hour_estimate !== undefined ? fmt(i.hour_estimate, 2, "kWh") : ""}</td>
+        </tr>`
+      )
+      .join("");
+    const chips = Object.entries(filters)
+      .map(([k, v]) => `<button class="${k === filter ? "on" : ""}" data-action="cs-filter" data-value="${k}">${v}</button>`)
+      .join("");
+    return `<div class="settings-page cs-page">
+      <section class="card"><div class="cs-tiles">${tiles}</div></section>
+      <div class="set-grid">
+        <section class="card"><header><ha-icon icon="mdi:chart-bar"></ha-icon><h2>Justeringer per time</h2><span class="muted">siste 24 timer</span></header><div class="cs-bars">${bars}</div></section>
+        <section class="card"><header><ha-icon icon="mdi:timer-sand"></ha-icon><h2>Holdt igjen i dag</h2></header>${
+          held ? `<ul class="cs-held">${held}</ul>` : `<div class="nodata">Ingen endringer holdt igjen i dag</div>`
+        }</section>
+      </div>
+      <section class="card"><header><ha-icon icon="mdi:format-list-bulleted"></ha-icon><h2>Logg</h2><span class="muted">${(st.log || []).length} siste</span><span class="spacer"></span><div class="segmented small">${chips}</div></header>
+        ${
+          rows
+            ? `<div class="cs-table-wrap"><table class="cs-table"><thead><tr><th>Tid</th><th class="num">Fra → til</th><th>Hvorfor</th><th class="num">Hus</th><th class="num">Timen</th></tr></thead><tbody>${rows}</tbody></table></div>`
+            : `<div class="nodata">Ingen justeringer ennå</div>`
+        }
+      </section>
     </div>`;
   }
 
@@ -1605,6 +1718,27 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .notif-msg { color: var(--es-muted); font-size: 13px; margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
 .empty { font-size: 14px; padding: 16px 0; }
 .set-note { margin: 0; line-height: 1.4; }
+.cs-page { display: grid; gap: 16px; }
+.cs-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.cs-tile { display: grid; gap: 2px; }
+.cs-tile span { color: var(--es-muted); font-size: 13px; }
+.cs-tile b { font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.cs-tile small { color: var(--es-muted); font-size: 12px; }
+.cs-bars { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; height: 140px; align-items: end; margin-top: 12px; }
+.cs-bar { display: grid; grid-template-rows: 1fr 16px; height: 100%; }
+.cs-bar div { align-self: end; background: var(--es-ok); border-radius: 3px 3px 0 0; min-height: 1px; }
+.cs-bar div.warn { background: var(--es-warn); }
+.cs-bar div.bad { background: var(--es-bad); }
+.cs-bar span { font-size: 10px; color: var(--es-muted); text-align: center; }
+.cs-held { list-style: none; margin: 12px 0 0; padding: 0; }
+.cs-held li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--es-line); font-size: 14px; }
+.cs-table-wrap { overflow-x: auto; max-height: 560px; overflow-y: auto; margin-top: 8px; }
+.cs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cs-table th { text-align: left; font-weight: 500; color: var(--es-muted); padding: 6px 8px; border-bottom: 1px solid var(--es-line); position: sticky; top: 0; background: var(--ha-card-background, var(--card-background-color)); }
+.cs-table td { padding: 6px 8px; border-bottom: 1px solid var(--es-line); white-space: nowrap; }
+.cs-table th.num, .cs-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.cs-table tr.down td:nth-child(2) b { color: var(--es-warn); }
+.cs-table tr.up td:nth-child(2) b { color: var(--es-ok); }
 .set-sub { display: grid; gap: 2px; margin-top: 6px; font-size: 14px; }
 .set-sub small { font-size: 12px; }
 .tier-controls { align-items: center; }

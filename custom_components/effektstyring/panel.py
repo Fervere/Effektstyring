@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .comfort import parse_time
@@ -349,7 +350,17 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "hour_limit": load.hour_limit_used,
             "buffer": load.option("hour_buffer"),
         },
+        "charge_stats": {
+            **load.charge_stats.summary(dt_util.utcnow()),
+            "log": load.charge_stats.as_list(),
+        }
+        if load.charger
+        else None,
         "charging": {
+            "base_avg_w": load.base_avg_w,
+            "settling": load.settling,
+            "hour_estimate": load.hour_estimate,
+            "adjust_cause": load.adjust_cause,
             "commands_last_hour": load.commands_last_hour(),
             "raises_held": load.raises_held,
             "paused_until": load.charger_paused_until.isoformat()

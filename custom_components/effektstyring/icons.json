@@ -108,6 +108,9 @@
       },
       "charger_commands": {
         "default": "mdi:api"
+      },
+      "charge_adjustments": {
+        "default": "mdi:chart-timeline-variant"
       }
     },
     "number": {

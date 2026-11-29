@@ -196,6 +196,8 @@
               "hour_limit": "Fast timesgrense",
               "max_tier": "Maks kapasitetstrinn",
               "hour_buffer": "Buffer timesgrense",
+              "charge_stable_kwh": "Stabiliseringsbuffer",
+              "base_avg_min": "Snitt for husforbruk",
               "shed_delay": "Ventetid før utkobling",
               "restore_delay": "Ventetid før innkobling",
               "restore_margin": "Margin ved innkobling"
@@ -207,6 +209,8 @@
               "hour_limit": "kWh per time når Timesgrense er Fast.",
               "max_tier": "Trinnet timen holdes innenfor når Timesgrense er Etter kapasitetstrinn. Automatisk: bli i trinnet måneden er i.",
               "hour_buffer": "kWh som holdes av under timesgrensen.",
+              "charge_stable_kwh": "kWh under timesgrensen bilen kan ligge innenfor uten å justeres. Bilen endres bare når estimatet for timen går over grensen, eller er mer enn dette under den. Korte topper flytter da ikke ladingen.",
+              "base_avg_min": "Minutter husets forbruk (uten bil) jevnes over når timen beregnes, og når målingene ligger etter rett etter en ny ladestrøm.",
               "shed_delay": "Sekunder over grensen uten bil før ovner kobles ut.",
               "restore_delay": "Minutter med nok plass før et trinn kobles inn igjen.",
               "restore_margin": "W ekstra plass i tillegg til lasten som skal inn."
@@ -558,6 +562,9 @@
       },
       "charger_commands": {
         "name": "Kommandoer til laderen"
+      },
+      "charge_adjustments": {
+        "name": "Ladejusteringer"
       }
     },
     "binary_sensor": {

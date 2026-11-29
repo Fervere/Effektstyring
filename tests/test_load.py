@@ -217,8 +217,9 @@ async def test_car_leaves_room_for_shed_heaters(hass, load_entry, easee, freezer
     await wait(hass, freezer, 20, 9000)
     hass.states.async_set("sensor.lader_status", "charging")
     await wait(hass, freezer, 70, 6000)
-    # (10350 - 6000 - 2000 reservert) / 230 = 10, økes til 1 A under det
-    assert amps(easee) == 9
+    # (10350 - 6000 - 2000 reservert) / 230 = 10. Ned dit direkte, eller opp
+    # til 1 A under (avhenger av rekkefølgen på målingene)
+    assert amps(easee) in (9, 10)
 
 
 async def test_overestimated_drop_does_not_block_forever(
@@ -584,7 +585,8 @@ async def test_charger_calls_are_limited(hass, load_entry, easee, freezer):
     first = len(easee)
     await wait(hass, freezer, 3, 3600, amps(easee))
     assert len(easee) == first
-    await wait(hass, freezer, 15, 3600, amps(easee))
+    # Ny senking når målingene har fulgt etter (minst 20 s) og 15 s er gått
+    await wait(hass, freezer, 25, 3600, amps(easee))
     assert len(easee) == first + 1
     assert float(state(hass, f"sensor.{P}_kommandoer_til_laderen")) >= 2
     # Mange kall siste time: økninger holdes igjen, senkinger går fortsatt
@@ -614,3 +616,59 @@ async def test_charger_pause_after_429(hass, load_entry, easee, freezer):
     assert len(calls) == 1  # venter 5 min
     await wait(hass, freezer, 260, 3800, amps(easee))
     assert len(calls) == 2
+
+
+async def test_hour_limit_is_stable_within_band(hass, load_entry, easee, freezer):
+    """Korte topper flytter ikke bilen så lenge timen holder seg i båndet."""
+    freezer.move_to("2026-12-02 10:00:05+01:00")
+    hass.config_entries.async_update_entry(
+        load_entry,
+        options={
+            **load_entry.options,
+            "hour_mode": "fixed",
+            "hour_limit": 8.0,
+            "hour_buffer": 0.5,
+            "charge_stable_kwh": 1.0,
+            "car_max_amps": 32,
+        },
+    )
+    load = load_entry.runtime_data.load
+    await wait(hass, freezer, 240, 2000, amps(easee))
+    settled = amps(easee)
+    # (7,0 kWh - brukt) over resten av timen, minus huset: rundt 20 A
+    assert 15 <= settled <= 22
+    assert load.adjust_cause in ("hour", "max_current")
+    # En kort topp (30 s) gir ingen ny kommando
+    before = len(easee)
+    await wait(hass, freezer, 30, 4500, amps(easee))
+    await wait(hass, freezer, 30, 2000, amps(easee))
+    assert len(easee) == before
+    assert load.charge_stats.held.get("band", 0) >= 1
+    # Varig høyere forbruk: timen går over grensen, bilen ned
+    await wait(hass, freezer, 300, 5000, amps(easee))
+    assert amps(easee) < settled
+    log = load.charge_stats.as_list()
+    assert log[0]["direction"] == "down" and log[0]["cause"] == "hour"
+    assert log[0]["hour_estimate"] is not None
+    summary = load.charge_stats.summary(dt_util.utcnow())
+    assert summary["today"] == len(load.charge_stats.log)
+    assert summary["per_hour"] >= 2
+
+
+async def test_lagging_meters_do_not_overshoot(hass, load_entry, easee, freezer):
+    """Laderen viser ny effekt før HAN: huset regnes med snittet, ikke for lavt."""
+    load = load_entry.runtime_data.load
+    await wait(hass, freezer, 150, 4000, 20)
+    load.charger_amps = 20
+    await meter(hass, 4000, 20)
+    # Ny grense 26 A: Easee viser 26 A, men HAN viser fortsatt totalen med 20 A
+    load.charger_amps = 26
+    load._last_cmd_at = dt_util.utcnow()
+    load._cmd_from_w, load._cmd_delta_w = 20 * V, 6 * V
+    hass.states.async_set(
+        "sensor.lader_effekt", str(26 * V), {"unit_of_measurement": "W"}
+    )
+    await hass.async_block_till_done()
+    assert load.settling
+    # Huset ville sett ut som 4000 - 6 A = 2620 W; snittet holder det på 4000
+    assert load.base == pytest.approx(4000, abs=50)

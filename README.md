@@ -258,6 +258,23 @@ Kall til Easee holdes nede, siden skyen kan svare «429 Too Many Requests» og s
 
 `sensor.effektstyring_kommandoer_til_laderen` viser antall kall siste time, og det står også i Billading-kortet.
 
+### Stabil lading
+
+Bilen er regulatoren, men den skal ikke flytte seg for hver lille topp:
+
+- **Sikring og maks strøm** reagerer straks på faktisk måling (ampere fra HAN og W/V, høyeste av dem).
+- **Timesgrensen** regnes i kWh: brukt så langt pluss husets snitt og bilen for resten av timen. Bilen endres bare når
+  estimatet går over grensen minus bufferen, eller er mer enn **Stabiliseringsbuffer** (standard 1 kWh) under. Da settes
+  den midt i båndet. De siste 10 minuttene er båndet halvparten.
+- **Husets forbruk** jevnes over **Snitt for husforbruk** (standard 2 min).
+- **Rett etter en ny ladestrøm** oppdateres HAN og laderen ikke samtidig. I opptil 90 s regnes bilen med det den er satt
+  til, og huset aldri lavere enn snittet, så bilen ikke settes for høyt. Når laderen viser det den ble satt til (etter
+  minst 20 s), brukes målingene igjen.
+
+**Ladestatistikk** (ikonet i Billading-kortet, eller `/effektstyring/lading`) viser justeringer siste minutt, siste
+time og i dag, søyler per time for siste døgn, hvor ofte en endring ble holdt igjen og hvorfor, og en logg med fra → til,
+årsak, husets forbruk og timeestimatet. `sensor.effektstyring_ladejusteringer` har det samme.
+
 **Steg 6 – bereder og varmepumpe (valgfritt):** berederens bryter, effektsensor og temperatursensor,
 varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 

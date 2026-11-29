@@ -47,6 +47,7 @@ from homeassistant.util.unit_conversion import (
     PowerConverter,
 )
 
+from .charge_stats import ChargeStats
 from .comfort import ComfortController
 from .const import (
     CONF_CHARGER,
@@ -66,11 +67,13 @@ from .const import (
     DOMAIN,
     EVENT_LOAD,
     NOMINAL_VOLTAGE,
+    OPT_BASE_AVG,
     OPT_BATTERY_KWH,
     OPT_CAR_MAX,
     OPT_CAR_MIN,
     OPT_CAR_STEP,
     OPT_CHARGE_MODE,
+    OPT_CHARGE_STABLE,
     OPT_CHEAP_END,
     OPT_CHEAP_START,
     OPT_DEPARTURE,
@@ -133,6 +136,9 @@ RAISE_MARGIN = (
 )
 COMMAND_SOFT_LIMIT = 30  # kommandoer per time: over dette økes ikke ladestrømmen
 RATE_LIMIT_PAUSE = 300  # sekunder pause etter «429 Too Many Requests»
+SETTLE_MIN = 20  # s etter en endring før målingene regnes som oppdatert
+SETTLE_MAX = 90  # s: deretter brukes målingene uansett
+SETTLE_TOLERANCE = 1.0  # A: laderen viser det den ble satt til
 RETRY_AFTER = 30  # sekunder før ny kommando etter feil mot laderen
 RETRY_FORCED = 5  # ved nødstopp og målefeil
 CHARGER_TIMEOUT = 15
@@ -231,6 +237,16 @@ class LoadController:
         self._commands: deque[datetime] = deque(maxlen=500)
         self.charger_paused_until: datetime | None = None
         self.raises_held = False
+        self.charge_stats = ChargeStats()
+        self.adjust_cause: str | None = None
+        self.settling = False
+        self.base_avg_w: float | None = None
+        self.hour_estimate: float | None = None
+        self.instant_allowed: float | None = None
+        self._last_cmd_at: datetime | None = None
+        self._cmd_from_w = 0.0  # bilens effekt da kommandoen ble sendt
+        self._cmd_delta_w = 0.0  # endringen i W
+        self._base_samples: deque[tuple[datetime, float]] = deque()
         self._last_fail: datetime | None = None
         self._drop_check: tuple[int, float] | None = None
         self._last_completed: str | None = None
@@ -272,6 +288,7 @@ class LoadController:
             self.comfort.restore(stored.get("comfort", {}))
             self.notifier.restore(stored.get("notifications", []))
             self.timeline.restore(stored.get("timeline", []))
+            self.charge_stats.restore(stored.get("charge_stats"))
             self.last_month = stored.get("last_month")
         self.comfort.start()
         if not self.active:
@@ -390,6 +407,7 @@ class LoadController:
             "comfort": self.comfort.as_dict(),
             "notifications": self.notifier.as_store(),
             "timeline": self.timeline.as_list(),
+            "charge_stats": self.charge_stats.as_store(),
             "last_month": self.last_month,
         }
 
@@ -581,6 +599,7 @@ class LoadController:
         limits = [float(self.option(OPT_MAX_CURRENT)) * voltage]
         if (max_power := float(self.option(OPT_MAX_POWER))) > 0:
             limits.append(max_power)
+        self.instant_allowed = min(limits)
         mode = self.option(OPT_HOUR_MODE)
         hour_limit = float(self.option(OPT_HOUR_LIMIT)) if mode != "off" else 0.0
         self.hour_source = "fixed" if hour_limit > 0 else None
@@ -650,7 +669,7 @@ class LoadController:
 
         amps, house, voltage = measured
         car_w = self._charger_power(now)
-        base = max(house - car_w, 0.0)
+        base = self._stable_base(now, house, car_w, voltage)
         allowed = self._allowed(now, voltage)
         self.amps, self.house, self.voltage = amps, house, voltage
         self.base, self.allowed = base, allowed
@@ -740,7 +759,7 @@ class LoadController:
 
         # Holder av plass til lastene som venter på å bli koblet inn igjen
         reserve = sum(self.drop.get(lvl, margin) for lvl in range(1, self.level + 1))
-        target = self._car_target(base, allowed, voltage, reserve)
+        target = self._car_target(base, allowed, voltage, reserve, now)
         # Over sikringen går bilen ned straks; økninger venter som vanlig
         decrease = target < (self.charger_amps or 0)
         await self._set_charger(target, force=over_fuse and decrease)
@@ -1075,15 +1094,118 @@ class LoadController:
         self.plan["amps"] = amps
         return amps, "planned"
 
+    def _stable_base(
+        self, now: datetime, house: float, car_w: float, voltage: float
+    ) -> float:
+        """Huset uten bil, uten å la seg lure av målinger som ligger etter.
+
+        Rett etter en ny ladestrøm oppdateres HAN og laderen ikke samtidig. Da
+        regnes bilen med det den er satt til, og huset med snittet før endringen,
+        til målingene har fulgt etter (eller SETTLE_MAX har gått).
+        """
+        live = max(house - car_w, 0.0)
+        window = timedelta(minutes=float(self.option(OPT_BASE_AVG)))
+        while self._base_samples and now - self._base_samples[0][0] > window:
+            self._base_samples.popleft()
+        avg = (
+            sum(v for _, v in self._base_samples) / len(self._base_samples)
+            if self._base_samples
+            else None
+        )
+        since = (now - self._last_cmd_at).total_seconds() if self._last_cmd_at else 1e9
+        expected = (self.charger_amps or 0) * voltage
+        follows = abs(car_w - expected) <= SETTLE_TOLERANCE * voltage
+        # Bare når bilen lader: da er det målingene som ligger etter
+        self.settling = (
+            self._cmd_from_w >= voltage
+            and since < SETTLE_MAX
+            and not (since >= SETTLE_MIN and follows)
+        )
+        if self.settling:
+            guess = max(house - expected, 0.0)
+            low = min(live, guess)
+            if self._cmd_delta_w < 0:
+                # Etter en senking kan totalen ennå vise den gamle ladingen
+                low = max(low + self._cmd_delta_w, 0.0)
+            # Aldri lavere enn snittet: da kan ikke bilen settes for høyt
+            base = low if avg is None else max(avg, low)
+        else:
+            base = live
+            self._base_samples.append((now, live))
+            avg = sum(v for _, v in self._base_samples) / len(self._base_samples)
+        self.base_avg_w = round(avg) if avg is not None else None
+        if self.settling:
+            self.charge_stats.hold(now, "settle")
+        return base
+
+    def _hour_amps(
+        self, now: datetime, base: float, voltage: float, reserve: float
+    ) -> int | None:
+        """Ladestrøm timesgrensen tåler, regnet i kWh med stabiliseringsbuffer.
+
+        Bilen endres bare når estimatet for timen går over grensen, eller er mer
+        enn bufferen under den. Da settes den midt i båndet.
+        """
+        limit = self.hour_limit_used
+        hour = self.rotation.hour
+        self.hour_estimate = None
+        if not limit or hour.hour_start is None:
+            return None
+        this_hour = now.replace(minute=0, second=0, microsecond=0)
+        used = hour.energy if hour.hour_start == this_hour else 0.0
+        left_h = max((this_hour + timedelta(hours=1) - now).total_seconds(), 1) / 3600
+        usable = limit - float(self.option(OPT_HOUR_BUFFER))
+        band = float(self.option(OPT_CHARGE_STABLE))
+        if left_h < 1 / 6:
+            band /= 2  # siste 10 min: strammere
+        house = (self.base_avg_w if self.base_avg_w is not None else base) + reserve
+
+        def estimate(amps: float) -> float:
+            return used + (house + amps * voltage) * left_h / 1000
+
+        def best(cap: float) -> int:
+            return max(math.floor(((cap - used) * 1000 / left_h - house) / voltage), 0)
+
+        current = self.charger_amps or 0
+        self.hour_estimate = round(estimate(current), 2)
+        if estimate(current) > usable:
+            return best(usable - band / 2)
+        if estimate(current) < usable - band:
+            return max(current, best(usable - band / 2))
+        if current:
+            self.charge_stats.hold(now, "band")
+        return current
+
     def _car_target(
-        self, base: float, allowed: float, voltage: float, reserve: float
+        self,
+        base: float,
+        allowed: float,
+        voltage: float,
+        reserve: float,
+        now: datetime | None = None,
     ) -> int:
         wanted, reason = self._rules()
         self.charger_wanted = int(wanted)
         if wanted <= 0:
             self.reason = reason
+            self.adjust_cause = reason
             return 0
-        headroom = math.floor((allowed - base - reserve) / voltage)
+        now = now or dt_util.utcnow()
+        instant = self.instant_allowed or allowed
+        bounds = {
+            "wanted": wanted,
+            "max_current": math.floor((instant - base - reserve) / voltage),
+        }
+        hour_amps = self._hour_amps(now, base, voltage, reserve)
+        if hour_amps is not None:
+            bounds["hour"] = hour_amps
+        else:
+            # Uten timesgrense: effektgrensen gjelder som før
+            bounds["max_current"] = math.floor((allowed - base - reserve) / voltage)
+        self.adjust_cause = min(bounds, key=lambda k: bounds[k])
+        if self.adjust_cause == "wanted":
+            self.adjust_cause = "room" if reason != "planned" else "plan"
+        headroom = min(v for k, v in bounds.items() if k != "wanted")
         target = min(wanted, headroom)
         if target < float(self.option(OPT_CAR_MIN)):
             self.reason = "no_capacity"
@@ -1119,6 +1241,7 @@ class LoadController:
             and self.charger_paused_until is not None
             and now < self.charger_paused_until
         ):
+            self.charge_stats.hold(now, "pause")
             return  # Easee har bedt oss vente (429)
         step = float(self.option(OPT_CAR_STEP))
         if current is not None and not force:
@@ -1127,18 +1250,22 @@ class LoadController:
                 if room - RAISE_MARGIN >= float(self.option(OPT_CAR_MIN)):
                     amps = min(room - RAISE_MARGIN, int(self.option(OPT_CAR_MAX)))
                 if amps - current < step:
+                    self.charge_stats.hold(now, "step")
                     return
                 if (
                     self._last_raise is not None
                     and (now - self._last_raise).total_seconds() < RAISE_HOLD
                 ):
+                    self.charge_stats.hold(now, "raise_hold")
                     return
                 # Mange kall siste time: spar dem til å gå ned
                 self.raises_held = self.commands_last_hour(now) >= COMMAND_SOFT_LIMIT
                 if self.raises_held:
+                    self.charge_stats.hold(now, "soft_limit")
                     return
             else:
                 if amps > 0 and current - amps < step:
+                    self.charge_stats.hold(now, "step")
                     return
                 # Små senkinger samles: høyst én per LOWER_HOLD. Store og stopp går straks.
                 if (
@@ -1147,6 +1274,7 @@ class LoadController:
                     and self._last_lower is not None
                     and (now - self._last_lower).total_seconds() < LOWER_HOLD
                 ):
+                    self.charge_stats.hold(now, "lower_hold")
                     return
         retry = RETRY_FORCED if force else RETRY_AFTER
         if (
@@ -1157,8 +1285,13 @@ class LoadController:
         # Ett kall om gangen, og styringen venter aldri på skyen
         if self._charger_task is not None and not self._charger_task.done():
             return
+        cause = (
+            "emergency"
+            if force and amps == 0 and self.reason == "emergency"
+            else ("fuse" if force else self.adjust_cause)
+        )
         self._charger_task = self.entry.async_create_task(
-            self.hass, self._send_charger(amps, current), f"{DOMAIN} lader"
+            self.hass, self._send_charger(amps, current, cause), f"{DOMAIN} lader"
         )
 
     def commands_last_hour(self, now: datetime | None = None) -> int:
@@ -1166,7 +1299,9 @@ class LoadController:
         since = (now or dt_util.utcnow()) - timedelta(hours=1)
         return sum(1 for t in self._commands if t >= since)
 
-    async def _send_charger(self, amps: int, current: int | None) -> None:
+    async def _send_charger(
+        self, amps: int, current: int | None, cause: str | None = None
+    ) -> None:
         now = dt_util.utcnow()
         self._commands.append(now)
         try:
@@ -1204,6 +1339,21 @@ class LoadController:
             self._last_raise = now
         else:
             self._last_lower = now
+        self._last_cmd_at = dt_util.utcnow()
+        voltage = self.voltage or NOMINAL_VOLTAGE
+        self._cmd_from_w = self.car_w
+        self._cmd_delta_w = (amps - (current or 0)) * voltage
+        self.charge_stats.add(
+            now,
+            current,
+            amps,
+            cause=cause,
+            mode=self.option(OPT_CHARGE_MODE),
+            reason=self.reason,
+            house_w=round(self.house or 0),
+            base_w=round(self.base or 0),
+            hour_estimate=self.hour_estimate,
+        )
         self.charger_amps = amps
         self._notify()
         # Forholdene kan ha endret seg mens kallet pågikk
