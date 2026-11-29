@@ -258,6 +258,17 @@ Kall til Easee holdes nede, siden skyen kan svare «429 Too Many Requests» og s
 
 `sensor.effektstyring_kommandoer_til_laderen` viser antall kall siste time, og det står også i Billading-kortet.
 
+### Grafer
+
+Ikonet ved tannhjulet (eller `/effektstyring/grafer`) åpner en egen side med grafer for 6 timer, 24 timer eller 7 døgn:
+
+- **Effekt:** hus uten bil, billader, totalt og tillatt grense.
+- **Ladestrøm** med hver justering markert nederst (grønn opp, gul ned).
+- **Timeforbruk:** kWh per time mot timesgrensen eller trinngrensen, rødt over grensen, og månedens døgntopper mot trinnene.
+- **Strøm mot sikring** med sikringen og maks strøm som streker.
+- **Utkoblingstrinn** over tid, og **bereder** med effekt og når den var på.
+- **Ovner:** temperatur mot settpunkt per ovn med når den var på, og effekt per ovn.
+
 ### Stabil lading
 
 Bilen er regulatoren, men den skal ikke flytte seg for hver lille topp:

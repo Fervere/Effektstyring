@@ -8,8 +8,9 @@ const INFO_EVERY = 20000;
 const HISTORY_EVERY = 300000;
 const RENDER_MIN_GAP = 1000;
 const PEAK_WINDOW = 15 * 60 * 1000;
-const VIEWS = { "/innstillinger": "settings", "/lading": "charge" };
-const PATHS = { settings: "/innstillinger", charge: "/lading", "": "" };
+const VIEWS = { "/innstillinger": "settings", "/lading": "charge", "/grafer": "graphs" };
+const PATHS = { settings: "/innstillinger", charge: "/lading", graphs: "/grafer", "": "" };
+const GRAPH_COLORS = ["#2196f3", "#ff9800", "#4caf50", "#e91e63", "#9c27b0", "#00bcd4", "#795548", "#607d8b", "#cddc39", "#ff5722"];
 const CAUSES = {
   hour: "timesgrensen",
   max_current: "maks strøm",
@@ -306,10 +307,10 @@ class EffektstyringPanel extends HTMLElement {
     return this.entry?.entities?.[key];
   }
 
-  _series(id, hours) {
+  _series(id, hours, history = this._history) {
     if (!id) return [];
     const since = Date.now() - hours * 3600 * 1000;
-    const rows = (this._history[id] || []).slice();
+    const rows = ((history || {})[id] || []).slice();
     const live = this._val(id);
     if (live !== null) rows.push([Date.now(), live]);
     // Siste verdi før vinduet starter, så linjen begynner i kanten
@@ -391,6 +392,14 @@ class EffektstyringPanel extends HTMLElement {
         break;
       case "open-charge-stats":
         this._showView("charge");
+        break;
+      case "open-graphs":
+        this._showView("graphs");
+        break;
+      case "graph-range":
+        this._gRange = Number(data.value);
+        this._gLoaded = null;
+        this._schedule(true);
         break;
       case "cs-filter":
         this._csFilter = data.value;
@@ -495,7 +504,7 @@ class EffektstyringPanel extends HTMLElement {
       const index = Math.floor((x - chart.left) / chart.step);
       const bar = chart.bars[index];
       if (!bar) return this._hideTip();
-      tip.innerHTML = `<b>${esc(bar.label)}</b><div>${fmt(bar.value, 2, "kWh")}${bar.top ? " · topp 3" : ""}</div>`;
+      tip.innerHTML = `<b>${esc(bar.label)}</b><div>${fmt(bar.value, 2, "kWh")}${bar.top ? " · topp 3" : ""}${bar.note ? ` · ${esc(bar.note)}` : ""}</div>`;
       this._placeTip(box, tip, ((chart.left + (index + 0.5) * chart.step) / chart.w) * rect.width);
       return;
     }
@@ -506,7 +515,8 @@ class EffektstyringPanel extends HTMLElement {
         return v === null ? "" : `<div><i style="background:${s.color}"></i>${esc(s.name)} <b>${chart.format(v)}</b></div>`;
       })
       .join("");
-    tip.innerHTML = `<b>${clock(new Date(t))}</b>${rows}`;
+    const when = chart.days ? `${new Date(t).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric" })} ${clock(new Date(t))}` : clock(new Date(t));
+    tip.innerHTML = `<b>${when}</b>${rows}`;
     line.setAttribute("x1", x);
     line.setAttribute("x2", x);
     line.style.opacity = 1;
@@ -559,6 +569,8 @@ class EffektstyringPanel extends HTMLElement {
       body = this._settingsPage(e);
     } else if (this._view === "charge") {
       body = this._chargeStatsPage(e);
+    } else if (this._view === "graphs") {
+      body = this._graphsPage(e);
     } else {
       body = `<div class="grid">${[
         this._cardAlarms(e),
@@ -592,7 +604,7 @@ class EffektstyringPanel extends HTMLElement {
         }`
       : "";
     const settings = !!(e && this._view);
-    const viewTitle = { settings: "Innstillinger", charge: "Ladestatistikk" }[this._view];
+    const viewTitle = { settings: "Innstillinger", charge: "Ladestatistikk", graphs: "Grafer" }[this._view];
     const html = `
       <div class="toolbar">
         ${settings ? `<button class="icon-btn" data-action="close-settings" aria-label="Tilbake" title="Tilbake"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : `<ha-menu-button></ha-menu-button>`}
@@ -600,6 +612,7 @@ class EffektstyringPanel extends HTMLElement {
         ${picker}
         <div class="chips">${settings ? "" : chips}</div>
         ${e ? this._bell(e) : ""}
+        ${e && !settings ? `<button class="icon-btn" data-action="open-graphs" aria-label="Grafer" title="Grafer"><ha-icon icon="mdi:chart-box-outline"></ha-icon></button>` : ""}
         ${e && !settings ? `<button class="icon-btn" data-action="open-settings" aria-label="Innstillinger" title="Innstillinger"><ha-icon icon="mdi:cog"></ha-icon></button>` : ""}
       </div>
       <div class="content">${body}</div>
@@ -1045,6 +1058,235 @@ class EffektstyringPanel extends HTMLElement {
     </div>`;
   }
 
+  // ------------------------------------------------------------------ grafer
+
+  _graphEntities(e) {
+    const ids = [
+      e.sources.house,
+      e.sources.charger_power,
+      e.entities.allowed_power,
+      e.entities.charger_current,
+      e.entities.hour_energy,
+      e.sources.current,
+      e.entities.load_level,
+      e.sources.water_power,
+      e.sources.water_heater,
+    ];
+    for (const h of e.heaters) {
+      ids.push(h.entity_id, e.entities[`${h.entity_id}_temperature`], e.entities[`${h.entity_id}_setpoint`], h.power_source);
+    }
+    return [...new Set(ids.filter(Boolean))];
+  }
+
+  async _loadGraphs(e) {
+    const hours = this._gRange || 24;
+    const key = `${e.entry_id}:${hours}`;
+    if (this._gLoading || (this._gLoaded === key && Date.now() - (this._gAt || 0) < 5 * 60 * 1000)) return;
+    this._gLoading = true;
+    const ids = this._graphEntities(e);
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 3600 * 1000);
+    try {
+      const result = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        entity_ids: ids,
+        minimal_response: true,
+        no_attributes: true,
+        significant_changes_only: false,
+      });
+      const values = {};
+      const states = {};
+      for (const id of ids) {
+        const rows = result[id] || [];
+        const pts = rows
+          .map((r) => [Math.round((r.lu ?? r.lc ?? 0) * 1000) || Date.parse(r.last_updated || r.last_changed), r.s ?? r.state])
+          .filter((p) => Number.isFinite(p[0]));
+        states[id] = pts;
+        values[id] = pts.map(([t, v]) => [t, num(v)]);
+      }
+      this._gh = values;
+      this._ghStates = states;
+      this._gLoaded = key;
+      this._gAt = Date.now();
+    } catch (err) {
+      this._gh = this._gh || {};
+      this._ghStates = this._ghStates || {};
+    }
+    this._gLoading = false;
+    this._schedule(true);
+  }
+
+  // Perioder der en bryter/ovn sto på (alt annet enn av)
+  _onBands(id, hours) {
+    const rows = (this._ghStates?.[id] || []).slice();
+    const live = this._str(id);
+    if (live !== null) rows.push([Date.now(), live]);
+    const bands = [];
+    let start = null;
+    for (const [t, s] of rows) {
+      const on = s !== "off" && s !== "unavailable" && s !== "unknown";
+      if (on && start === null) start = t;
+      if (!on && start !== null) {
+        bands.push([start, t]);
+        start = null;
+      }
+    }
+    if (start !== null) bands.push([start, Date.now()]);
+    return bands;
+  }
+
+  // Hus uten bil = totalt minus lader, regnet på felles tidspunkter
+  _baseSeries(e, h) {
+    const house = this._series(e.sources.house, h, this._gh);
+    if (!e.sources.charger_power) return house;
+    const car = this._series(e.sources.charger_power, h, this._gh);
+    return house.map(([t, v]) => {
+      const c = valueAt(car, t);
+      return [t, v === null ? null : Math.max(v - (c || 0), 0)];
+    });
+  }
+
+  _hourBars(e, hours) {
+    const id = e.entities.hour_energy;
+    const rows = (this._gh?.[id] || []).filter((p) => p[1] !== null);
+    if (!rows.length) return `<div class="nodata">Ingen historikk for timeforbruket ennå</div>`;
+    // Høyeste verdi i hver time = timens forbruk (sensoren nullstilles hver time)
+    const per = new Map();
+    for (const [t, v] of rows) {
+      const d = new Date(t);
+      d.setMinutes(0, 0, 0);
+      const k = d.getTime();
+      per.set(k, Math.max(per.get(k) || 0, v));
+    }
+    const live = this._val(id);
+    if (live !== null) {
+      const d = new Date();
+      d.setMinutes(0, 0, 0);
+      per.set(d.getTime(), Math.max(per.get(d.getTime()) || 0, live));
+    }
+    const since = Date.now() - hours * 3600 * 1000;
+    const keys = [...per.keys()].filter((k) => k >= since - 3600000).sort((a, b) => a - b);
+    const v = e.settings?.values || {};
+    const limit = v.hour_mode === "tier" ? e.tier_limit : v.hour_mode === "fixed" ? v.hour_limit : null;
+    const w = this._chartWidth();
+    const height = 200;
+    const left = 44;
+    const right = 10;
+    const top = 10;
+    const bottom = 24;
+    const maxVal = Math.max(...keys.map((k) => per.get(k)), limit || 0);
+    const yMax = niceMax(maxVal * 1.05 || 1);
+    const step = (w - left - right) / Math.max(keys.length, 1);
+    const y = (val) => top + (1 - val / yMax) * (height - top - bottom);
+    const bars = keys.map((k) => {
+      const d = new Date(k);
+      const val = per.get(k);
+      return {
+        label: `${d.toLocaleDateString("nb-NO", { weekday: "short", day: "numeric" })} ${String(d.getHours()).padStart(2, "0")}:00`,
+        value: val,
+        over: limit ? val > limit : false,
+        note: limit ? (val > limit ? "over grensen" : `${fmt(limit - val, 2, "kWh")} under`) : "",
+        hour: d.getHours(),
+      };
+    });
+    const svg = bars
+      .map((b, i) => {
+        const bx = left + i * step + step * 0.15;
+        const bw = Math.max(step * 0.7, 1);
+        const label = hours <= 24 ? b.hour % 3 === 0 : b.hour === 0;
+        return `<rect x="${bx.toFixed(1)}" y="${y(b.value).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(0) - y(b.value)).toFixed(1)}" class="bar ${b.over ? "over" : ""}"/>${
+          label ? `<text x="${(bx + bw / 2).toFixed(1)}" y="${height - 6}" class="axis" text-anchor="middle">${hours <= 24 ? String(b.hour).padStart(2, "0") : esc(b.label.split(" ")[0])}</text>` : ""
+        }`;
+      })
+      .join("");
+    const grid = [0, 0.5, 1]
+      .map((f) => f * yMax)
+      .map((val) => `<line x1="${left}" x2="${w - right}" y1="${y(val)}" y2="${y(val)}" class="gridline"/><text x="${left - 6}" y="${y(val) + 4}" class="axis" text-anchor="end">${fmt(val, 0)}</text>`)
+      .join("");
+    const line = limit ? `<line x1="${left}" x2="${w - right}" y1="${y(limit)}" y2="${y(limit)}" class="limitline"/><text x="${w - right}" y="${y(limit) - 4}" class="axis" text-anchor="end">grense ${fmt(limit, 1, "kWh")}</text>` : "";
+    this._charts.hours = { kind: "bar", bars, left, step, w, right };
+    return `<div class="chart" data-chart="hours"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Timeforbruk">${grid}${svg}${line}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
+      <div class="legend"><span><i style="background:var(--es-house)"></i>kWh per time</span><span><i style="background:var(--es-bad)"></i>over grensen</span>${limit ? `<span><i style="background:var(--es-limit)"></i>grense</span>` : ""}</div></div>`;
+  }
+
+  _graphsPage(e) {
+    const h = this._gRange || 24;
+    this._loadGraphs(e);
+    const ranges = [
+      [6, "6 t"],
+      [24, "24 t"],
+      [168, "7 døgn"],
+    ]
+      .map(([r, label]) => `<button class="${h === r ? "on" : ""}" data-action="graph-range" data-value="${r}">${label}</button>`)
+      .join("");
+    if (!this._gh || this._gLoaded !== `${e.entry_id}:${h}`) {
+      return `<div class="settings-page"><div class="graph-head"><div class="segmented">${ranges}</div></div><div class="empty"><p>Henter historikk …</p></div></div>`;
+    }
+    const G = this._gh;
+    const card = (icon, title, body, sub = "") =>
+      `<section class="card wide"><header><ha-icon icon="${icon}"></ha-icon><h2>${title}</h2>${sub ? `<span class="muted">${sub}</span>` : ""}</header>${body}</section>`;
+    const flat = (val, color, name) => ({ name, color, dash: true, points: [[Date.now() - h * 3600000, val], [Date.now(), val]] });
+
+    // Effekt og lading
+    const power = [
+      { name: "Hus uten bil", color: COLORS.house, points: this._baseSeries(e, h), fill: true },
+      { name: "Billader", color: COLORS.car, points: this._series(e.sources.charger_power, h, G) },
+      { name: "Totalt", color: "#9e9e9e", points: this._series(e.sources.house, h, G) },
+      { name: "Tillatt", color: COLORS.allowed, points: this._series(e.entities.allowed_power, h, G), dash: true },
+    ].filter((s) => s.points.length);
+    const markers = ((e.charge_stats && e.charge_stats.log) || []).map((i) => ({ t: Date.parse(i.time), up: i.direction === "up" }));
+    const amps = [{ name: "Ladestrøm", color: COLORS.car, points: this._series(e.entities.charger_current, h, G) }].filter((s) => s.points.length);
+
+    // Strøm, trinn og bereder
+    const v = e.settings?.values || {};
+    const current = [
+      { name: "Strøm", color: "#2196f3", points: this._series(e.sources.current, h, G) },
+      flat(e.fuse, "var(--es-bad)", `Sikring ${e.fuse} A`),
+      ...(v.max_current ? [flat(v.max_current, COLORS.allowed, `Maks strøm ${v.max_current} A`)] : []),
+    ].filter((s) => s.points.length);
+    const level = [{ name: "Trinn", color: "var(--es-warn)", points: this._series(e.entities.load_level, h, G) }].filter((s) => s.points.length);
+    const water = e.sources.water_power ? [{ name: "Bereder", color: COLORS.water, points: this._series(e.sources.water_power, h, G), fill: true }] : [];
+
+    // Ovner
+    const heaterCharts = e.heaters
+      .map((heater, i) => {
+        const temp = this._series(e.entities[`${heater.entity_id}_temperature`], h, G);
+        const set = this._series(e.entities[`${heater.entity_id}_setpoint`], h, G);
+        const series = [
+          { name: "Temperatur", color: GRAPH_COLORS[i % GRAPH_COLORS.length], points: temp },
+          { name: "Settpunkt", color: "#9e9e9e", points: set, dash: true },
+        ].filter((s) => s.points.length);
+        if (!series.length) return "";
+        return `<div class="graph-heater"><h3>${esc(heater.name)}<span class="muted small"> · skravert = på</span></h3>${this._lineChart(`heater_${i}`, series, h, {
+          unit: "°",
+          autoMin: true,
+          height: 150,
+          bands: this._onBands(heater.entity_id, h),
+          format: (val) => fmt(val, 1, "°"),
+        })}</div>`;
+      })
+      .join("");
+    const heaterPower = e.heaters
+      .filter((heater) => heater.power_source)
+      .map((heater, i) => ({ name: heater.name, color: GRAPH_COLORS[i % GRAPH_COLORS.length], points: this._series(heater.power_source, h, G) }))
+      .filter((s) => s.points.length);
+
+    return `<div class="settings-page graphs-page">
+      <div class="graph-head"><div class="segmented">${ranges}</div></div>
+      ${card("mdi:flash", "Effekt", this._lineChart("g_power", power, h, { unit: "W" }))}
+      ${e.charging ? card("mdi:ev-station", "Ladestrøm", this._lineChart("g_amps", amps, h, { unit: "A", height: 160, markers, format: (val) => fmt(val, 0, "A") }), "streker nederst: justeringer (grønn opp, gul ned)") : ""}
+      ${e.entities.hour_energy ? card("mdi:chart-bar", "Timeforbruk", this._hourBars(e, h)) : ""}
+      ${e.tariff ? this._cardMonth(e) : ""}
+      ${e.sources.current ? card("mdi:current-ac", "Strøm mot sikring", this._lineChart("g_current", current, h, { unit: "A", height: 180, format: (val) => fmt(val, 1, "A") })) : ""}
+      ${e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) })) : ""}
+      ${water.length ? card("mdi:water-boiler", "Bereder", this._lineChart("g_water", water, h, { unit: "W", height: 150, bands: this._onBands(e.sources.water_heater, h) }), "skravert = på") : ""}
+      ${heaterCharts ? card("mdi:radiator", "Ovner: temperatur og settpunkt", heaterCharts) : ""}
+      ${heaterPower.length ? card("mdi:flash-outline", "Ovner: effekt", this._lineChart("g_heater_power", heaterPower, h, { unit: "W", height: 180 })) : ""}
+    </div>`;
+  }
+
   // ------------------------------------------------------------------ ladestatistikk
 
   _chargeStatsPage(e) {
@@ -1254,15 +1496,24 @@ class EffektstyringPanel extends HTMLElement {
     const t1 = Date.now();
     const t0 = t1 - hours * 3600 * 1000;
     let max = 0;
-    for (const s of series) for (const [, v] of s.points) if (v !== null && v > max) max = v;
-    const yMax = niceMax(max || 1);
+    let min = Infinity;
+    for (const s of series)
+      for (const [, v] of s.points)
+        if (v !== null) {
+          if (v > max) max = v;
+          if (v < min) min = v;
+        }
+    // Temperatur o.l.: y-aksen starter nær laveste verdi, ikke på 0
+    const yMin = opts.autoMin && Number.isFinite(min) ? Math.floor(min - 1) : 0;
+    const yMax = opts.yMax ?? (opts.autoMin ? Math.ceil(max + 1) : niceMax(max || 1));
+    const span = yMax - yMin || 1;
     const x = (t) => left + ((t - t0) / (t1 - t0)) * (w - left - right);
-    const y = (v) => top + (1 - v / yMax) * (height - top - bottom);
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * yMax);
+    const y = (v) => top + (1 - (v - yMin) / span) * (height - top - bottom);
+    const ticks = opts.ticks || [0, 0.25, 0.5, 0.75, 1].map((f) => yMin + f * span);
     const grid = ticks
       .map((v) => `<line x1="${left}" x2="${w - right}" y1="${y(v)}" y2="${y(v)}" class="gridline"/><text x="${left - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${axisLabel(v)}</text>`)
       .join("");
-    const stepH = hours <= 6 ? 1 : 3;
+    const stepH = hours <= 6 ? 1 : hours <= 24 ? 3 : 24;
     const times = [];
     const startHour = new Date(t0);
     startHour.setMinutes(0, 0, 0);
@@ -1270,8 +1521,21 @@ class EffektstyringPanel extends HTMLElement {
       const d = new Date(t);
       if (d.getHours() % stepH === 0) times.push(t);
     }
+    const tickLabel = (t) =>
+      stepH === 24 ? new Date(t).toLocaleDateString("nb-NO", { weekday: "short" }) : String(new Date(t).getHours()).padStart(2, "0");
     const xTicks = times
-      .map((t) => `<text x="${x(t)}" y="${height - 6}" class="axis" text-anchor="middle">${String(new Date(t).getHours()).padStart(2, "0")}</text><line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${height - bottom}" class="gridline faint"/>`)
+      .map((t) => `<text x="${x(t)}" y="${height - 6}" class="axis" text-anchor="middle">${tickLabel(t)}</text><line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${height - bottom}" class="gridline faint"/>`)
+      .join("");
+    const bands = (opts.bands || [])
+      .map(([a, b]) => {
+        const xa = x(Math.max(a, t0));
+        const xb = x(Math.min(b, t1));
+        return xb > xa ? `<rect x="${xa.toFixed(1)}" y="${top}" width="${(xb - xa).toFixed(1)}" height="${height - top - bottom}" class="band"/>` : "";
+      })
+      .join("");
+    const markers = (opts.markers || [])
+      .filter((m) => m.t >= t0 && m.t <= t1)
+      .map((m) => `<line x1="${x(m.t).toFixed(1)}" x2="${x(m.t).toFixed(1)}" y1="${height - bottom - 8}" y2="${height - bottom}" class="marker ${m.up ? "up" : "down"}"/>`)
       .join("");
     const paths = series
       .map((s) => {
@@ -1282,15 +1546,15 @@ class EffektstyringPanel extends HTMLElement {
           d += `H${x(pts[i][0]).toFixed(1)}V${y(pts[i][1]).toFixed(1)}`;
         }
         d += `H${x(t1).toFixed(1)}`;
-        const area = s.fill ? `<path d="${d}V${y(0)}H${x(pts[0][0]).toFixed(1)}Z" fill="${s.color}" class="area"/>` : "";
+        const area = s.fill ? `<path d="${d}V${y(yMin)}H${x(pts[0][0]).toFixed(1)}Z" fill="${s.color}" class="area"/>` : "";
         return `${area}<path d="${d}" stroke="${s.color}" class="line ${s.dash ? "dash" : ""}"/>`;
       })
       .join("");
-    const format = (v) => (opts.unit === "W" ? kw(v) : fmt(v, 1, opts.unit));
-    this._charts[id] = { kind: "line", series, t0, t1, w, left, right, format };
+    const format = opts.format || ((v) => (opts.unit === "W" ? kw(v) : fmt(v, 1, opts.unit)));
+    this._charts[id] = { kind: "line", series, t0, t1, w, left, right, format, days: hours > 24 };
     const legend = series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
     return `<div class="chart" data-chart="${id}">
-      <svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Graf">${grid}${xTicks}${paths}<line class="cursor" x1="0" x2="0" y1="${top}" y2="${height - bottom}"/></svg>
+      <svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Graf">${bands}${grid}${xTicks}${paths}${markers}<line class="cursor" x1="0" x2="0" y1="${top}" y2="${height - bottom}"/></svg>
       <div class="tip"></div>
       <div class="legend">${legend}</div>
     </div>`;
@@ -1763,6 +2027,16 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .empty { font-size: 14px; padding: 16px 0; }
 .set-note { margin: 0; line-height: 1.4; }
 .cs-page { display: grid; gap: 16px; }
+.graphs-page { display: grid; gap: 16px; }
+.graph-head { display: flex; justify-content: flex-end; }
+.graph-heater h3 { margin: 12px 0 4px; font-size: 14px; font-weight: 500; }
+.chart .band { fill: var(--es-ok); opacity: 0.12; }
+.chart .marker { stroke-width: 2; }
+.chart .marker.up { stroke: var(--es-ok); }
+.chart .marker.down { stroke: var(--es-warn); }
+.chart .bar { fill: var(--es-house); }
+.chart .bar.over { fill: var(--es-bad); }
+.chart .limitline { stroke: var(--es-limit); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .auto-val { display: inline-flex; align-items: baseline; gap: 4px; padding: 6px 0; font-size: 14px; }
 .auto-val small { color: var(--es-muted); font-size: 11px; }
 .tune-log { list-style: none; margin: 12px 0 0; padding: 0; }
