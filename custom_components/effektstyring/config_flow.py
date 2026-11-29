@@ -44,7 +44,9 @@ from .const import (
     DEFAULT_FUSE,
     DEFAULTS,
     DOMAIN,
+    HEATER_MODES,
     INTERVALS,
+    LIST_SWAPS,
     NOTIFY_PRIORITIES,
     OPT_ALARM_DELAY,
     OPT_BATTERY_KWH,
@@ -56,9 +58,13 @@ from .const import (
     OPT_COLD_LIMIT,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
+    OPT_HEATER_MODE,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_INTERVAL,
+    OPT_LIST_BUDGET,
+    OPT_LIST_SWAP,
+    OPT_LIST_SWAP_DIFF,
     OPT_MARGIN,
     OPT_MAX_CURRENT,
     OPT_MAX_POWER,
@@ -241,9 +247,11 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         group_a = list(self._data[CONF_GROUP_A])
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = self._validate_group(user_input.get(CONF_GROUP_B), group_a)
+            group_b = list(user_input.get(CONF_GROUP_B) or [])
+            # Tom gruppe B: alle ovnene styres som én liste
+            errors = self._validate_group(group_b, group_a) if group_b else {}
             if not errors:
-                self._data[CONF_GROUP_B] = user_input[CONF_GROUP_B]
+                self._data[CONF_GROUP_B] = group_b
                 if self.source == "reconfigure":
                     return await self.async_step_heater_power()
                 return await self.async_step_sensors()
@@ -253,7 +261,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
             ]
         }
         schema = vol.Schema(
-            {vol.Required(CONF_GROUP_B): _heaters([*group_a, *self._used_elsewhere()])}
+            {vol.Optional(CONF_GROUP_B): _heaters([*group_a, *self._used_elsewhere()])}
         )
         return self.async_show_form(
             step_id="group_b",
@@ -432,6 +440,18 @@ def _text() -> Any:
 
 OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "rotation": {
+        OPT_HEATER_MODE: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=HEATER_MODES, translation_key="heater_mode"
+            )
+        ),
+        OPT_LIST_BUDGET: _number(0, 30000, 100, "W"),
+        OPT_LIST_SWAP: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=LIST_SWAPS, translation_key="list_swap"
+            )
+        ),
+        OPT_LIST_SWAP_DIFF: _number(0.2, 5, 0.1, "°"),
         OPT_INTERVAL: selector.SelectSelector(
             selector.SelectSelectorConfig(options=INTERVALS, translation_key="interval")
         ),

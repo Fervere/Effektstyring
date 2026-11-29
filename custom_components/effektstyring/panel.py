@@ -274,6 +274,13 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "entities": entities,
         "heaters": heaters,
         "active_group": c.active_group,
+        "list": {
+            "budget": c.heater_list.budget,
+            "used": round(c.heater_list.used),
+            "last_action": c.heater_list.last_action,
+        }
+        if c.list_mode
+        else None,
         "groups": c.groups,
         "group_power_sources": c.power_sources,
         "sources": {

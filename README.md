@@ -90,6 +90,20 @@ termostaten har brutt (under 40 W), i høyst én time. Releet skiftes høyst hve
 ut i samme runde. Uten måling slås berederen av. Effekten læres fra effektsensoren (ellers 2000 W).
 Berederens egen termostat og legionellaprogram virker som før: integrasjonen kobler bare strømmen inn og ut.
 
+### Én liste etter avvik
+
+I stedet for to grupper kan ovnene styres som **én liste** (Innstillinger → Ovner og rotasjon → Styring av ovner,
+eller la gruppe B stå tom i oppsettet). Ovnene med størst avvik under settpunktet slås på først, én om gangen, til
+summen av merkeeffekten deres når **Effektgrense for ovnene** (W). Merkeeffekten læres fra effektsensoren.
+
+| Bytte i listen | Virkning |
+|---|---|
+| Til settpunktet er nådd | En ovn står på til den er 0,2° over settpunktet, så får den med størst avvik plassen |
+| Bytt til den med størst avvik | Som over, men en ovn byttes også ut når en annen har minst «Bytt ved avvik større enn» grader mer avvik |
+
+Hver ovn står minst 5 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Laststyringen og
+sikringsvernet gjelder som før.
+
 ### Kapasitetsledd
 
 Integrasjonen regner ut trinnet ditt, månedskostnaden og hvor mye **inneværende time tåler**. Trinnet er snittet av

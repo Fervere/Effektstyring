@@ -135,7 +135,7 @@
       },
       "group_b": {
         "title": "Choose heaters: group B",
-        "description": "Heaters in group A are not listed.",
+        "description": "Heaters in group A are not listed. Leave group B empty to control all heaters as one list by deviation.",
         "data": {
           "group_b": "Group B"
         },
@@ -163,6 +163,10 @@
           "rotation": {
             "name": "Heaters and rotation",
             "data": {
+              "heater_mode": "Heater control",
+              "list_budget_w": "Power limit for the heaters",
+              "list_swap": "Swapping in the list",
+              "list_swap_diff": "Swap when deviation is larger by",
               "interval": "Interval",
               "pause": "Pause between off and on",
               "need_heat": "Needs heat below",
@@ -171,6 +175,10 @@
               "alarm_delay": "Delay before alarm"
             },
             "data_description": {
+              "heater_mode": "Two groups: groups swap on a schedule. One list: the heaters furthest below setpoint are turned on first, up to the power limit below.",
+              "list_budget_w": "One list: heaters are turned on until their rated power adds up to this.",
+              "list_swap": "Until setpoint, or also swap when another heater is much colder.",
+              "list_swap_diff": "Degrees colder than the warmest heater that is on.",
               "interval": "Switching is aligned to the clock, e.g. :00, :15, :30 and :45.",
               "pause": "Seconds.",
               "need_heat": "Degrees below setpoint before a heater counts as cold.",
@@ -341,6 +349,18 @@
         "info": "All (info)",
         "advarsel": "Warning and alarm",
         "alarm": "Alarm only"
+      }
+    },
+    "heater_mode": {
+      "options": {
+        "groups": "Two groups (rotation)",
+        "list": "One list by deviation"
+      }
+    },
+    "list_swap": {
+      "options": {
+        "setpoint": "Until setpoint is reached",
+        "deviation": "Swap to the one with the largest deviation"
       }
     }
   },

@@ -126,7 +126,7 @@ class DemandController:
     def request(self) -> None:
         """Vurder på nytt (kalles hvert minutt)."""
         r = self.rotation
-        if not self.enabled or not self.possible:
+        if not self.enabled or not self.possible or r.list_mode:
             return
         if self._task is not None and not self._task.done():
             return

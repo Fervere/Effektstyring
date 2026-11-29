@@ -135,7 +135,7 @@
       },
       "group_b": {
         "title": "Velg ovner: gruppe B",
-        "description": "Ovnene i gruppe A vises ikke her.",
+        "description": "Ovnene i gruppe A vises ikke her. La gruppe B stå tom for å styre alle ovnene som én liste etter avvik.",
         "data": {
           "group_b": "Gruppe B"
         },
@@ -163,6 +163,10 @@
           "rotation": {
             "name": "Ovner og rotasjon",
             "data": {
+              "heater_mode": "Styring av ovner",
+              "list_budget_w": "Effektgrense for ovnene",
+              "list_swap": "Bytte i listen",
+              "list_swap_diff": "Bytt ved avvik større enn",
               "interval": "Intervall",
               "pause": "Pause mellom av og på",
               "need_heat": "Trenger varme under",
@@ -171,6 +175,10 @@
               "alarm_delay": "Forsinkelse før varsel"
             },
             "data_description": {
+              "heater_mode": "To grupper: gruppene byttes på faste tider. Én liste: ovnene med størst avvik under settpunktet slås på først, opp til effektgrensen under. Er gruppe B tom, brukes alltid én liste.",
+              "list_budget_w": "Én liste: ovnene slås på til summen av merkeeffekten deres når denne. Merkeeffekten læres fra effektsensoren.",
+              "list_swap": "Til settpunktet: en ovn står på til den når settpunktet. Etter avvik: byttes også ut hvis en annen har mye større avvik.",
+              "list_swap_diff": "Grader mer avvik enn den varmeste som er på før den byttes ut. Minst 5 minutter på og av.",
               "interval": "Bytter skjer på faste klokkeslett, f.eks. :00, :15, :30 og :45.",
               "pause": "Sekunder.",
               "need_heat": "Grader under settpunkt før en ovn regnes som kald i behovsstyringen.",
@@ -341,6 +349,18 @@
         "info": "Alle (info)",
         "advarsel": "Advarsel og alarm",
         "alarm": "Bare alarm"
+      }
+    },
+    "heater_mode": {
+      "options": {
+        "groups": "To grupper (rotasjon)",
+        "list": "Én liste etter avvik"
+      }
+    },
+    "list_swap": {
+      "options": {
+        "setpoint": "Til settpunktet er nådd",
+        "deviation": "Bytt til den med størst avvik"
       }
     }
   },

@@ -51,12 +51,14 @@ from .const import (
     GROUPS,
     OPT_ALARM_DELAY,
     OPT_COLD_LIMIT,
+    OPT_HEATER_MODE,
     OPT_HOUR_LIMIT,
     OPT_INTERVAL,
     OPT_PAUSE,
     OPT_WARM_LIMIT,
     VERIFY_DELAY,
 )
+from .heaterlist import HeaterList
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -232,6 +234,8 @@ class RotationController:
         self.load: Any = None
         # Behovsstyringen (demand.DemandController) settes av __init__.py
         self.demand: Any = None
+        # Listestyring: ovnene i én liste etter avvik
+        self.heater_list = HeaterList(self)
 
         self._day = dt_util.now().date().isoformat()
         self._last_sample: datetime | None = None
@@ -252,6 +256,21 @@ class RotationController:
     def option(self, key: str) -> Any:
         """Hent innstilling med standardverdi."""
         return self.entry.options.get(key, DEFAULTS[key])
+
+    @property
+    def list_mode(self) -> bool:
+        """Ovnene styres som én liste (valgt, eller gruppe B er tom)."""
+        return self.option(OPT_HEATER_MODE) == "list" or not self.groups["b"]
+
+    def should_be_on(self, entity_id: str) -> bool:
+        """Om styringen vil ha ovnen på nå."""
+        heater = self.heaters.get(entity_id)
+        if heater is None:
+            return False
+        if self.list_mode:
+            return self.heater_list.is_on(entity_id)
+        group_on = self.switch_target or self.active_group
+        return heater.group == group_on or entity_id in self.extras
 
     async def async_start(self) -> None:
         """Gjenopprett lagret tilstand og start lyttere."""
@@ -277,6 +296,7 @@ class RotationController:
         self._unsubs.append(
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._handle_stop)
         )
+        self._was_list = self.list_mode
         self._schedule()
         self.refresh()
 
@@ -394,7 +414,9 @@ class RotationController:
     @callback
     def _handle_tick(self, now: datetime) -> None:
         self.refresh()
-        if self.demand is not None:
+        if self.list_mode:
+            self.heater_list.request()
+        elif self.demand is not None:
             self.demand.request()
         # Sjelden nok til å skåne SD-kort
         if now.minute % 5 == 0:
@@ -605,7 +627,7 @@ class RotationController:
             self._unsub_schedule()
             self._unsub_schedule = None
         self.next_rotation = None
-        if not self.enabled:
+        if not self.enabled or self.list_mode:
             return
         interval = int(self.option(OPT_INTERVAL))
         self._unsub_schedule = async_track_time_change(
@@ -617,7 +639,7 @@ class RotationController:
         self._set_next_rotation()
 
     def _set_next_rotation(self) -> None:
-        if not self.enabled:
+        if not self.enabled or self.list_mode:
             self.next_rotation = None
             return
         interval = int(self.option(OPT_INTERVAL))
@@ -640,6 +662,10 @@ class RotationController:
                 translation_placeholders={"entities": ", ".join(self.active_blockers)},
             )
         if self._lock.locked():
+            return False
+        if self.list_mode:
+            # Ingen grupper å bytte mellom: vurder listen på nytt
+            self.heater_list.request()
             return False
 
         async with self._lock:
@@ -699,7 +725,16 @@ class RotationController:
             pass
 
     async def _command(self, group: str, service: str) -> list[str]:
-        """Send kommando til hver ovn. En feil stopper ikke de andre."""
+        """Send kommando til hver ovn i gruppen. En feil stopper ikke de andre."""
+        members = self.groups[group]
+        if service == SERVICE_TURN_ON and self.load is not None:
+            # Ovner som laststyringen holder ute, blir stående av
+            blocked = self.load.blocked_entities
+            members = [e for e in members if e not in blocked]
+        return await self.async_command(members, service)
+
+    async def async_command(self, entity_ids: list[str], service: str) -> list[str]:
+        """Send kommando til ovnene. Gir de som feilet."""
 
         async def send(entity_id: str) -> str | None:
             state = self.hass.states.get(entity_id)
@@ -718,12 +753,7 @@ class RotationController:
                 return entity_id
             return None
 
-        members = self.groups[group]
-        if service == SERVICE_TURN_ON and self.load is not None:
-            # Ovner som laststyringen holder ute, blir stående av
-            blocked = self.load.blocked_entities
-            members = [e for e in members if e not in blocked]
-        results = await asyncio.gather(*(send(e) for e in members))
+        results = await asyncio.gather(*(send(e) for e in entity_ids))
         return [r for r in results if r]
 
     async def _async_restore_rotation(self) -> None:
@@ -731,6 +761,10 @@ class RotationController:
 
         Sperreautomasjonen slår gjerne på alle ovner når lasten er normal igjen.
         """
+        if self.list_mode:
+            # Sperreautomasjonen kan ha slått på alle: listen rydder selv
+            self.heater_list.request()
+            return
         async with self._lock:
             if self._stopping.is_set() or not self.enabled or self.active_blockers:
                 return
@@ -796,7 +830,7 @@ class RotationController:
     def _verify(self, _now: datetime) -> None:
         """Kontroller at ovnene faktisk står slik vi ba om."""
         self._unsub_verify = None
-        if self.active_blockers:
+        if self.active_blockers or self.list_mode:
             return
         failed = set(self.command_failures)
         blocked = self.load.blocked_entities if self.load is not None else set()
@@ -827,5 +861,13 @@ class RotationController:
     @callback
     def async_options_updated(self) -> None:
         """Ta i bruk nye innstillinger uten omstart."""
+        was_list = self._was_list
+        self._was_list = self.list_mode
         self._schedule()
         self.refresh()
+        if self.list_mode:
+            self.extras.clear()
+            self.heater_list.request()
+        elif was_list and self.enabled:
+            # Fra liste til grupper: aktiv gruppe på, den andre av
+            self.hass.async_create_task(self._async_restore_rotation())

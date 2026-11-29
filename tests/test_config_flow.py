@@ -68,10 +68,11 @@ async def test_validation(hass, entry):
         await hass.config_entries.flow.async_configure(
             result["flow_id"], {"group_b": ["climate.x"]}
         )
+    # Tom gruppe B er lov: alle ovnene styres som én liste
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"group_b": []}
     )
-    assert result["errors"] == {"base": "empty_group"}
+    assert result["step_id"] == "sensors"
 
 
 async def test_options(hass, entry):

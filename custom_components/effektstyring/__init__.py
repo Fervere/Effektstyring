@@ -100,6 +100,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: RotationConfigEntry) ->
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         await entry.runtime_data.load.comfort.async_cancel()
         await entry.runtime_data.demand.async_stop()
+        await entry.runtime_data.heater_list.async_stop()
         await entry.runtime_data.load.async_stop()
         await entry.runtime_data.async_stop()
         async_remove_panel_if_unused(hass)

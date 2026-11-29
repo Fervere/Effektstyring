@@ -722,9 +722,14 @@ class EffektstyringPanel extends HTMLElement {
     const active = this._str(e.entities.active_group) || e.active_group;
     const next = this._str(e.entities.next_rotation);
     const nextText = next && !["unknown", "unavailable"].includes(next) ? clock(new Date(next)) : "–";
-    const groups = ["a", "b"].map((g) => {
-      const rows = e.heaters
-        .filter((h) => h.group === g)
+    const list = e.list;
+    const order = (h) => {
+      const dev = this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation;
+      return dev === null || dev === undefined ? 99 : dev;
+    };
+    const groups = (list ? ["list"] : ["a", "b"]).map((g) => {
+      const members = list ? e.heaters.slice().sort((x, y) => order(x) - order(y)) : e.heaters.filter((h) => h.group === g);
+      const rows = members
         .map((h) => {
           const dev = this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation;
           const temp = this._val(e.entities[`${h.entity_id}_temperature`]) ?? h.temperature;
@@ -734,7 +739,7 @@ class EffektstyringPanel extends HTMLElement {
           const share = h.max_power && power !== null ? Math.min(power / h.max_power, 1) : on ? 0.15 : 0;
           const tags = [
             h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
-            h.extra ? `<span class="tag ok">ekstra</span>` : "",
+            h.extra && !list ? `<span class="tag ok">ekstra</span>` : "",
             h.alarm ? `<span class="tag warn">avvik</span>` : "",
             h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
             this._str(h.entity_id) === "unavailable" ? `<span class="tag bad">borte</span>` : "",
@@ -748,6 +753,12 @@ class EffektstyringPanel extends HTMLElement {
           </div>`;
         })
         .join("");
+      if (list) {
+        return `<div class="group active list">
+          <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${kw(list.used)} av ${kw(list.budget)}</span></div>
+          ${rows}
+        </div>`;
+      }
       const gp = this._val(e.entities[`power_${g}`]);
       return `<div class="group ${active === g ? "active" : ""}">
         <div class="g-head"><span class="g-badge" style="background:${COLORS[g]}">${g.toUpperCase()}</span><b>Gruppe ${g.toUpperCase()}</b>${active === g ? `<span class="chip ok">aktiv</span>` : `<span class="muted">hviler</span>`}<span class="spacer"></span><span class="muted">${gp !== null ? kw(gp) : ""}</span></div>
@@ -760,13 +771,15 @@ class EffektstyringPanel extends HTMLElement {
       ? `<a class="hint" href="/config/repairs" target="_top"><ha-icon icon="mdi:flash-alert-outline"></ha-icon><span>${esc(noPower.map((h) => h.name).join(", "))} mangler effektsensor. Uten den brukes merkeeffekt, og behovsstyringen blir mindre nøyaktig. <b>Legg til</b></span></a>`
       : "";
     return `<section class="card wide heaters">
-      <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Ovner</h2><span class="muted">neste bytte ${nextText}${d ? ` · budsjett ${kw(d.budget)} · bruker ${kw(d.power)}` : ""}</span></header>
+      <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Ovner</h2><span class="muted">${
+        list ? "én liste · de kaldeste slås på først" : `neste bytte ${nextText}${d ? ` · budsjett ${kw(d.budget)} · bruker ${kw(d.power)}` : ""}`
+      }</span></header>
       <div class="groups">${groups.join("")}</div>
       ${hint}
       <div class="controls">
-        <span class="muted small">${this._onOff(e.entities.enabled, "Automatikk")}${e.entities.demand ? ` · ${this._onOff(e.entities.demand, "behovsstyring")}` : ""}</span>
+        <span class="muted small">${this._onOff(e.entities.enabled, "Automatikk")}${e.entities.demand && !list ? ` · ${this._onOff(e.entities.demand, "behovsstyring")}` : ""}</span>
         <span class="spacer"></span>
-        ${this._button(e.entities.rotate, "Bytt nå", "mdi:swap-horizontal")}
+        ${list ? "" : this._button(e.entities.rotate, "Bytt nå", "mdi:swap-horizontal")}
         ${this._button(e.entities.all_on, "Alle på", "mdi:radiator")}
       </div>
     </section>`;
@@ -879,7 +892,9 @@ class EffektstyringPanel extends HTMLElement {
       : "";
     // Brytere og valg som er egne entiteter, i seksjonen de hører til
     const extras = {
-      rotation: [this._toggle(e.entities.enabled, "Automatisk rotasjon"), this._toggle(e.entities.demand, "Behovsstyring")],
+      rotation: e.list
+        ? [this._toggle(e.entities.enabled, "Automatisk styring")]
+        : [this._toggle(e.entities.enabled, "Automatisk rotasjon"), this._toggle(e.entities.demand, "Behovsstyring")],
       tariff: [
         this._toggle(e.entities.auto_hour, "Timesgrense etter kapasitetstrinn"),
         this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk (bli i dagens trinn)" }),
@@ -892,7 +907,15 @@ class EffektstyringPanel extends HTMLElement {
     const cards = settings.sections.map((sec) => {
       const title = this._t(`options.step.init.sections.${sec.name}.name`, sec.name);
       const top = (extras[sec.name] || []).filter(Boolean).join("");
-      const fields = sec.fields.map((f) => this._optField(sec.name, f, settings.values[f.key], settings)).join("");
+      const listMode = settings.values.heater_mode === "list" || !!e.list;
+      const hidden = (key) =>
+        sec.name === "rotation" &&
+        (listMode ? ["interval", "pause"].includes(key) : key.startsWith("list_")) ||
+        (key === "list_swap_diff" && settings.values.list_swap !== "deviation");
+      const fields = sec.fields
+        .filter((f) => !hidden(f.key))
+        .map((f) => this._optField(sec.name, f, settings.values[f.key], settings))
+        .join("");
       return `<section class="card set-card"><header><ha-icon icon="${icons[sec.name] || "mdi:cog"}"></ha-icon><h2>${esc(title)}</h2></header>${
         top ? `<div class="controls column">${top}</div>` : ""
       }<div class="opts">${fields}</div></section>`;
