@@ -7,6 +7,13 @@
 const INFO_EVERY = 20000;
 const HISTORY_EVERY = 300000;
 const RENDER_MIN_GAP = 1000;
+const PEAK_WINDOW = 15 * 60 * 1000;
+// Historikk som fyller «høyeste siste 15 min» når siden åpnes
+const PEAK_SEED = {
+  house: (e) => e?.sources.house,
+  amps: (e) => e?.sources.current,
+  hour: (e) => e?.entities.hour_projected,
+};
 
 const REASONS = {
   no_charger: "Ingen lader",
@@ -210,6 +217,8 @@ class EffektstyringPanel extends HTMLElement {
       e.entities.power_a,
       e.entities.power_b,
       e.sources.water_power,
+      e.sources.current,
+      e.entities.hour_projected,
     ];
     return [...new Set(ids.filter(Boolean))];
   }
@@ -237,6 +246,7 @@ class EffektstyringPanel extends HTMLElement {
           .filter((p) => Number.isFinite(p[0]));
       }
       this._history = history;
+      this._peaks = null; // fylles på nytt fra historikken
     } catch (err) {
       // Historikk er ikke tilgjengelig (recorder av): grafene viser bare levende verdier
       this._history = this._history || {};
@@ -590,6 +600,25 @@ class EffektstyringPanel extends HTMLElement {
 
   // ------------------------------------------------------------------ kort: nå
 
+  // Høyeste verdi siste 15 min: fra historikken, så fra hver oppdatering
+  _peak(key, value, since = 0) {
+    const now = Date.now();
+    const keep = Math.max(now - PEAK_WINDOW, since);
+    let list = this._peaks?.[key];
+    if (!this._peaks) this._peaks = {};
+    if (!list) {
+      list = this._peaks[key] = [];
+      const id = PEAK_SEED[key]?.(this.entry);
+      for (const [t, v] of (id && this._history[id]) || []) if (t >= now - PEAK_WINDOW && v !== null) list.push([t, v]);
+    }
+    if (value !== null && value !== undefined && Number.isFinite(value)) {
+      const last = list[list.length - 1];
+      if (!last || last[1] !== value || now - last[0] > 5000) list.push([now, value]);
+    }
+    while (list.length && list[0][0] < keep) list.shift();
+    return list.length ? Math.max(...list.map((p) => p[1])) : null;
+  }
+
   _cardNow(e) {
     const house = this._val(e.sources.house) ?? e.measured.house_w;
     const allowed = this._val(e.entities.allowed_power) ?? e.measured.allowed_w;
@@ -603,6 +632,13 @@ class EffektstyringPanel extends HTMLElement {
     const hourEst = this._val(e.entities.hour_projected);
     const t = e.tariff;
     const hourBar = t && hourEst !== null ? Math.min(hourEst / Math.max(t.hour_allows, 0.01), 1.2) : null;
+    const hourStart = new Date();
+    hourStart.setMinutes(0, 0, 0);
+    const houseMax = this._peak("house", house);
+    const ampsLive = Math.max(this._val(e.sources.current) ?? 0, house !== null ? house / (e.measured.voltage || 230) : 0) || amps;
+    const ampsMax = this._peak("amps", ampsLive);
+    const estMax = this._peak("hour", hourEst, hourStart.getTime());
+    const peakText = (v, f) => (v === null ? "" : `Høyeste siste 15 min: ${f(v)}`);
     const out = (e.order || ["low", "medium"]).slice(0, level).map((x) => ORDER_NAMES[x] || x);
     const levelText = out.length ? `Ute: ${out.join(", ")}` : "Ingen laster ute";
     return `<section class="card wide now">
@@ -612,21 +648,21 @@ class EffektstyringPanel extends HTMLElement {
           <div class="label">Forbruk</div>
           <div class="value">${kw(house)}</div>
           <div class="muted">av ${kw(allowed)} tillatt · ${limitBy}</div>
-          ${meter(share, share > 1 ? "bad" : share > 0.85 ? "warn" : "ok")}
+          ${meter(share, share > 1 ? "bad" : share > 0.85 ? "warn" : "ok", allowed && houseMax !== null ? houseMax / allowed : null, peakText(houseMax, kw))}
           <div class="row-split"><span>Ledig</span><b class="${free !== null && free < 0 ? "neg" : ""}">${kw(free)}</b></div>
         </div>
         <div class="big">
           <div class="label">Strøm mot sikring</div>
           <div class="value">${fmt(amps, 1, "A")}</div>
           <div class="muted">sikring ${fmt(e.fuse, 0, "A")} · ${levelText}</div>
-          ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok")}
+          ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok", ampsMax !== null ? ampsMax / e.fuse : null, peakText(ampsMax, (v) => fmt(v, 1, "A")))}
           <div class="row-split"><span>Spenning</span><b>${fmt(e.measured.voltage, 0, "V")}</b></div>
         </div>
         <div class="big">
           <div class="label">Denne timen</div>
           <div class="value">${fmt(hourUsed, 2, "kWh")}</div>
           <div class="muted">estimat ${fmt(hourEst, 2, "kWh")}${t ? ` · tåler ${fmt(t.hour_allows, 2, "kWh")}` : ""}</div>
-          ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok") : ""}
+          ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok", estMax !== null ? estMax / Math.max(t.hour_allows, 0.01) : null, peakText(estMax, (v) => `estimat ${fmt(v, 2, "kWh")}`)) : ""}
           <div class="row-split"><span>Kapasitetstrinn${t ? ` <span class="muted">(${t.days} døgn)</span>` : ""}</span><b>${t ? `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}` : "–"}</b></div>
         </div>
       </div>
@@ -1284,9 +1320,12 @@ function morphElement(o, n) {
   if (selected !== null && !focused && o.value !== selected) o.value = selected;
 }
 
-function meter(share, tone) {
+function meter(share, tone, peak = null, peakTitle = "") {
   const pct = Math.max(0, Math.min(share, 1.2)) / 1.2;
-  return `<div class="meter ${tone}"><div style="width:${(pct * 100).toFixed(1)}%"></div><span class="mark" style="left:${(100 / 1.2).toFixed(2)}%"></span></div>`;
+  const peakPct = peak === null || !Number.isFinite(peak) ? null : Math.max(0, Math.min(peak, 1.2)) / 1.2;
+  return `<div class="meter ${tone}"><div style="width:${(pct * 100).toFixed(1)}%"></div><span class="mark" style="left:${(100 / 1.2).toFixed(2)}%"></span>${
+    peakPct !== null ? `<span class="peak" style="left:calc(${(peakPct * 100).toFixed(1)}% - 1px)" title="${esc(peakTitle)}"></span>` : ""
+  }</div>`;
 }
 
 function niceMax(v) {
@@ -1404,6 +1443,7 @@ const CSS = `
 .meter > div { height: 100%; border-radius: 4px; background: var(--es-ok); transition: width .4s; }
 .meter.warn > div { background: var(--es-warn); }
 .meter.bad > div { background: var(--es-bad); }
+.meter .peak { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--es-bad); border-radius: 1px; }
 .meter .mark { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--primary-text-color); opacity: .5; border-radius: 1px; }
 .reason { display: flex; gap: 8px; align-items: flex-start; margin: 16px 0 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--primary-color) 8%, transparent); font-size: 13px; line-height: 1.45; }
 .reason ha-icon { --mdc-icon-size: 18px; color: var(--primary-color); flex: none; }
