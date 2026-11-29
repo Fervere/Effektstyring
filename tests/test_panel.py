@@ -97,3 +97,41 @@ async def test_panel_registered_once_and_removed(hass):
         panel.async_remove_panel_if_unused(hass)
         remove.assert_called_once()
     assert (panel.FRONTEND_DIR / panel.PANEL_FILE).is_file()
+
+
+async def test_set_option_from_page(hass, entry, hass_ws_client):
+    import pytest
+    import voluptuous as vol
+
+    from custom_components.effektstyring.panel import PAGE_OPTIONS, _windows
+
+    assert _windows("3-5, 17:00-24") == "03:00-05:00,17:00-24:00"
+    assert _windows("") == ""
+    with pytest.raises(vol.Invalid):
+        _windows("17:00")
+    assert PAGE_OPTIONS["setback_kwh"]("12") == 12.0
+    with pytest.raises(vol.Invalid):
+        PAGE_OPTIONS["comfort_1_temp"]("40")
+    assert PAGE_OPTIONS["comfort_1_time"]("6:30") == "06:30"
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": f"{DOMAIN}/set_option",
+            "entry_id": entry.entry_id,
+            "key": "water_off_windows",
+            "value": "4-6",
+        }
+    )
+    result = await client.receive_json()
+    assert result["success"], result
+    assert entry.options["water_off_windows"] == "04:00-06:00"
+    await client.send_json_auto_id(
+        {
+            "type": f"{DOMAIN}/set_option",
+            "entry_id": entry.entry_id,
+            "key": "max_current",
+            "value": 99,
+        }
+    )
+    assert not (await client.receive_json())["success"]  # ikke på listen

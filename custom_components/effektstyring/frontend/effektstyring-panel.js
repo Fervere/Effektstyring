@@ -123,6 +123,39 @@ class EffektstyringPanel extends HTMLElement {
     this._panel = value;
   }
 
+  // HA gir siden ruten: /effektstyring eller /effektstyring/innstillinger
+  set route(value) {
+    this._route = value;
+    const settings = (value?.path || "").replace(/\/$/, "") === "/innstillinger";
+    if (settings !== !!this._settingsOpen) {
+      this._settingsOpen = settings;
+      this._viewChanged = true;
+      this._schedule(true);
+    }
+  }
+
+  _navigate(path) {
+    const base = `/${this._panel?.url_path || "effektstyring"}`;
+    history.pushState(null, "", `${base}${path}`);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  _showSettings(open) {
+    if (open === !!this._settingsOpen) return;
+    this._settingsOpen = open;
+    this._viewChanged = true;
+    if (open) {
+      this._pushed = true;
+      this._navigate("/innstillinger");
+    } else if (this._pushed) {
+      this._pushed = false;
+      history.back();
+    } else {
+      this._navigate("");
+    }
+    this._schedule(true);
+  }
+
   connectedCallback() {
     if (!this._bound) this._bind();
     if (!this._resize) {
@@ -266,10 +299,11 @@ class EffektstyringPanel extends HTMLElement {
     });
     root.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && ev.target.matches("input[data-change]")) ev.target.blur();
-      if (ev.key === "Escape" && (this._settingsOpen || this._notifOpen)) {
-        this._settingsOpen = false;
+      if (ev.key === "Escape" && this._notifOpen) {
         this._notifOpen = false;
-        this._schedule(true);
+        this._markRead();
+      } else if (ev.key === "Escape" && this._settingsOpen && !ev.target.matches("input, select")) {
+        this._showSettings(false);
       }
     });
     root.addEventListener("mousemove", (ev) => this._hover(ev));
@@ -294,12 +328,10 @@ class EffektstyringPanel extends HTMLElement {
         this._call("select", "select_option", { entity_id: data.entity, option: data.value });
         break;
       case "open-settings":
-        this._settingsOpen = true;
-        this._schedule(true);
+        this._showSettings(true);
         break;
       case "close-settings":
-        this._settingsOpen = false;
-        this._schedule(true);
+        this._showSettings(false);
         break;
       case "open-notifications":
         this._notifOpen = true;
@@ -335,8 +367,23 @@ class EffektstyringPanel extends HTMLElement {
     } else if (kind === "number") {
       const value = parseFloat(String(el.value).replace(",", "."));
       if (Number.isFinite(value)) this._call("number", "set_value", { entity_id: el.dataset.entity, value });
+    } else if (kind === "option") {
+      this._setOption(el.dataset.key, el.value);
     } else if (kind === "time") {
       if (el.value) this._call("time", "set_value", { entity_id: el.dataset.entity, time: `${el.value}:00` });
+    }
+  }
+
+  async _setOption(key, value) {
+    const e = this.entry;
+    if (!e) return;
+    try {
+      const result = await this._hass.callWS({ type: "effektstyring/set_option", entry_id: e.entry_id, key, value });
+      e.options[key] = result?.value ?? value;
+      this._loadInfo();
+    } catch (err) {
+      this._toast(err?.message || "Kunne ikke lagre");
+      this._schedule(true);
     }
   }
 
@@ -409,7 +456,8 @@ class EffektstyringPanel extends HTMLElement {
   // ------------------------------------------------------------------ tegning
 
   _schedule(force = false) {
-    if (this._pending) return;
+    if (this._pending && !force) return;
+    if (this._pending) clearTimeout(this._pending);
     const wait = force ? 0 : Math.max(0, RENDER_MIN_GAP - (Date.now() - this._lastRender));
     this._pending = setTimeout(() => {
       this._pending = null;
@@ -435,6 +483,8 @@ class EffektstyringPanel extends HTMLElement {
       body = `<div class="empty"><p>Laster …</p></div>`;
     } else if (!e) {
       body = `<div class="empty"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon><p>Effektstyring er ikke satt opp ennå.</p><p class="muted">Innstillinger → Enheter og tjenester → Legg til integrasjon → Effektstyring</p></div>`;
+    } else if (this._settingsOpen) {
+      body = this._settingsPage(e);
     } else {
       body = `<div class="grid">${[
         this._cardAlarms(e),
@@ -466,25 +516,32 @@ class EffektstyringPanel extends HTMLElement {
           (e.health || []).length ? `<span class="chip bad">Sensoralarm</span>` : ""
         }`
       : "";
-    // Behold skrollposisjonen i åpne vinduer når siden tegnes på nytt
-    const scroll = this.shadowRoot.querySelector(".dialog-body")?.scrollTop || 0;
-    const dialogKind = this._settingsOpen ? "settings" : this._notifOpen ? "notifications" : null;
-    const keepScroll = dialogKind && dialogKind === this._dialogKind ? scroll : 0;
-    this._dialogKind = dialogKind;
-    this.shadowRoot.innerHTML = `<style>${CSS}</style>
+    const settings = !!(e && this._settingsOpen);
+    const html = `
       <div class="toolbar">
-        <ha-menu-button></ha-menu-button>
-        <div class="title">Effektstyring${e && entries.length === 1 ? `<span class="muted"> · ${esc(e.title)}</span>` : ""}</div>
+        ${settings ? `<button class="icon-btn" data-action="close-settings" aria-label="Tilbake" title="Tilbake"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : `<ha-menu-button></ha-menu-button>`}
+        <div class="title">${settings ? "Innstillinger" : `Effektstyring${e && entries.length === 1 ? `<span class="muted"> · ${esc(e.title)}</span>` : ""}`}</div>
         ${picker}
-        <div class="chips">${chips}</div>
+        <div class="chips">${settings ? "" : chips}</div>
         ${e ? this._bell(e) : ""}
-        ${e ? `<button class="icon-btn" data-action="open-settings" aria-label="Innstillinger" title="Innstillinger"><ha-icon icon="mdi:cog"></ha-icon></button>` : ""}
+        ${e && !settings ? `<button class="icon-btn" data-action="open-settings" aria-label="Innstillinger" title="Innstillinger"><ha-icon icon="mdi:cog"></ha-icon></button>` : ""}
       </div>
       <div class="content">${body}</div>
-      ${e && this._settingsOpen ? this._settings(e) : ""}
       ${e && this._notifOpen ? this._notifications(e) : ""}`;
-    const dialogBody = this.shadowRoot.querySelector(".dialog-body");
-    if (dialogBody && keepScroll) dialogBody.scrollTop = keepScroll;
+    // Oppdater det som er endret i stedet for å bytte ut alt: skroll, fokus og åpne lister beholdes
+    let root = this.shadowRoot.getElementById("root");
+    if (!root) {
+      this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="root"></div>`;
+      root = this.shadowRoot.getElementById("root");
+    }
+    const next = document.createElement("template");
+    next.innerHTML = html;
+    morph(root, next.content);
+    if (this._viewChanged) {
+      this._viewChanged = false;
+      window.scrollTo(0, 0);
+      this.scrollTop = 0;
+    }
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) {
       menu.hass = this._hass;
@@ -717,16 +774,47 @@ class EffektstyringPanel extends HTMLElement {
       .join("")}</select></label>`;
   }
 
-  _settings(e) {
+  _optionInput(key, label, unit, attrs = "") {
+    const e = this.entry;
+    const value = e.options?.[key];
+    if (value === undefined) return "";
+    return `<label>${esc(label)}<span class="input"><input type="number" inputmode="decimal" data-change="option" data-key="${esc(key)}" value="${esc(value ?? "")}" ${attrs}><em>${esc(unit)}</em></span></label>`;
+  }
+
+  _optionTime(key, label) {
+    const value = this.entry.options?.[key];
+    if (value === undefined) return "";
+    return `<label>${esc(label)}<input type="time" data-change="option" data-key="${esc(key)}" value="${esc(String(value || "").slice(0, 5))}"></label>`;
+  }
+
+  _optionText(key, label, hint) {
+    const value = this.entry.options?.[key];
+    if (value === undefined) return "";
+    return `<label class="stack">${esc(label)}<input type="text" data-change="option" data-key="${esc(key)}" value="${esc(value ?? "")}" spellcheck="false">${hint ? `<small class="muted">${esc(hint)}</small>` : ""}</label>`;
+  }
+
+  _optionSelect(key, label, names) {
+    const value = this.entry.options?.[key];
+    if (value === undefined) return "";
+    return `<label>${esc(label)}<select data-change="option" data-key="${esc(key)}">${Object.entries(names)
+      .map(([v, name]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(name)}</option>`)
+      .join("")}</select></label>`;
+  }
+
+  _settingsPage(e) {
     const group = (title, icon, rows) => {
       const body = rows.filter(Boolean).join("");
-      return body ? `<section class="set-group"><h3><ha-icon icon="${icon}"></ha-icon>${title}</h3><div class="controls column">${body}</div></section>` : "";
+      return body ? `<section class="card set-card"><header><ha-icon icon="${icon}"></ha-icon><h2>${title}</h2></header><div class="controls column">${body}</div></section>` : "";
     };
     const minutes = Object.fromEntries(["5", "10", "15", "20", "30", "60"].map((m) => [m, `${m} min`]));
-    return `<div class="dialog-backdrop" data-action="close-settings"></div>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="Innstillinger">
-      <div class="dialog-head"><h2>Innstillinger</h2><span class="spacer"></span><button class="icon-btn" data-action="close-settings" aria-label="Lukk"><ha-icon icon="mdi:close"></ha-icon></button></div>
-      <div class="dialog-body">
+    const comfortRows = e.comfort
+      ? [1, 2, 3].map(
+          (i) => `<div class="set-pair"><span>Komfort ${i}</span>${this._optionTime(`comfort_${i}_time`, "")}${this._optionInput(`comfort_${i}_temp`, "", "°C", 'min="5" max="30" step="0.5"')}</div>`
+        )
+      : [];
+    const schedule = e.options?.water_mode === "schedule";
+    return `<div class="settings-page">
+      <div class="set-grid">
         ${group("Grenser", "mdi:tune-vertical", [
           this._numberInput(e.entities.max_current, "Maks strøm", "A"),
           this._numberInput(e.entities.max_power, "Effektgrense (0 = av)", "W"),
@@ -737,25 +825,35 @@ class EffektstyringPanel extends HTMLElement {
           this._numberInput(e.entities.car_max_amps, "Maks ladestrøm", "A"),
           this._numberInput(e.entities.min_soc, "Lad uansett under (smart)", "%"),
         ])}
-        ${group("Bereder", "mdi:water-boiler", [
-          this._select(e.entities.water_order, "Kobles ut", { last: "Etter ovnene", first: "Før ovnene" }),
-          this._toggle(e.entities.water_yield, "Bil foran bereder når bilen må lade fortere"),
-        ])}
         ${group("Ovner", "mdi:radiator", [
           this._toggle(e.entities.enabled, "Automatisk rotasjon"),
           this._toggle(e.entities.demand, "Behovsstyring"),
           this._select(e.entities.interval, "Intervall", minutes),
         ])}
+        ${
+          e.water
+            ? group("Bereder", "mdi:water-boiler", [
+                this._optionSelect("water_mode", "Styring", { auto: "Automatisk", schedule: "Tidsplan" }),
+                schedule ? this._optionText("water_off_windows", "Av på arbeidsdager", "F.eks. 03:00-05:00, 17:00-22:00. Fridager er den på hele døgnet.") : "",
+                this._select(e.entities.water_order, "Kobles ut", { last: "Etter ovnene", first: "Før ovnene" }),
+                this._toggle(e.entities.water_yield, "Bil foran bereder når bilen må lade fortere"),
+              ])
+            : ""
+        }
         ${group("Komfort", "mdi:home-thermometer", [
           this._toggle(e.entities.comfort, "Komfortplan for varmepumpen"),
+          ...comfortRows,
           this._toggle(e.entities.setback, "Nattsenk under lading"),
+          e.entities.setback ? this._optionInput("setback_degrees", "Senk med", "°", 'min="0.5" max="6" step="0.5"') : "",
+          e.entities.setback ? this._optionInput("setback_kwh", "Til bilen har fått", "kWh", 'min="1" max="80" step="1"') : "",
+          e.entities.setback ? this._optionTime("setback_until", "Senest til") : "",
         ])}
         ${group("Varsler", "mdi:bell-outline", [
           this._toggle(e.entities.notify_script, "Send også via varslingsskript"),
           e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : "",
         ])}
-        <a class="more-link" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog-outline"></ha-icon>Flere innstillinger (tider, trinn, bereder, varsler)</a>
       </div>
+      <a class="more-link" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog-outline"></ha-icon>Flere innstillinger: mottakere av varsler, trinn, sensorer og ovner</a>
     </div>`;
   }
 
@@ -1010,6 +1108,46 @@ class EffektstyringPanel extends HTMLElement {
 
 // ------------------------------------------------------------------ hjelpere
 
+// Gjør «from» lik «to» uten å bytte ut noder som er like
+function morph(from, to) {
+  const old = Array.from(from.childNodes);
+  const neu = Array.from(to.childNodes);
+  neu.forEach((n, i) => {
+    const o = old[i];
+    if (!o) {
+      from.appendChild(n);
+    } else if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) {
+      from.replaceChild(n, o);
+    } else if (o.nodeType === 1) {
+      morphElement(o, n);
+    } else if (o.nodeValue !== n.nodeValue) {
+      o.nodeValue = n.nodeValue;
+    }
+  });
+  for (let i = neu.length; i < old.length; i++) old[i].remove();
+}
+
+function morphElement(o, n) {
+  const custom = o.tagName.includes("-");
+  // Egne elementer (ha-icon o.l.) styrer sine egne attributter og innhold
+  if (!custom) for (const { name } of Array.from(o.attributes)) if (!n.hasAttribute(name)) o.removeAttribute(name);
+  for (const { name, value } of Array.from(n.attributes)) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
+  if (custom) return;
+  const focused = o.getRootNode().activeElement === o;
+  if (o.tagName === "INPUT") {
+    const value = n.getAttribute("value") ?? "";
+    if (!focused && o.value !== value) o.value = value;
+    return;
+  }
+  let selected = null;
+  if (o.tagName === "SELECT") {
+    const opt = Array.from(n.children).find((c) => c.hasAttribute("selected")) || n.children[0];
+    selected = opt ? opt.getAttribute("value") ?? opt.textContent : null;
+  }
+  morph(o, n);
+  if (selected !== null && !focused && o.value !== selected) o.value = selected;
+}
+
 function meter(share, tone) {
   const pct = Math.max(0, Math.min(share, 1.2)) / 1.2;
   return `<div class="meter ${tone}"><div style="width:${(pct * 100).toFixed(1)}%"></div><span class="mark" style="left:${(100 / 1.2).toFixed(2)}%"></span></div>`;
@@ -1255,6 +1393,16 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .notif-title time { color: var(--es-muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .notif-msg { color: var(--es-muted); font-size: 13px; margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
 .empty { font-size: 14px; padding: 16px 0; }
+.settings-page { max-width: 1100px; margin: 0 auto; }
+.set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
+.set-card .controls { margin-top: 12px; gap: 14px; }
+.set-pair { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; font-size: 14px; }
+.set-pair label { display: block; }
+.set-pair .input input { width: 56px; }
+.controls.column label.stack input { width: 100%; }
+.controls.column label.stack { flex-direction: column; align-items: stretch; gap: 6px; }
+.controls.column input[type=text] { font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--es-line); background: var(--primary-background-color); color: var(--primary-text-color); }
+.controls.column input[type=text]:focus { outline: none; border-color: var(--primary-color); }
 .more-link { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 14px; color: var(--primary-color); text-decoration: none; }
 .more-link ha-icon { --mdc-icon-size: 18px; }
 @media (max-width: 600px) {

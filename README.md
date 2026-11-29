@@ -22,10 +22,10 @@ eller kort fra HACS:
   og månedens høyeste time per døgn med trinngrenser og snitt
 - **Ukestatistikk** med ovner som ikke klarer settpunktet
 
-**Innstillinger** (tannhjulet øverst til høyre) samler det du sjelden endrer: maks strøm, effektgrense,
-timesgrense, timesgrense etter kapasitetstrinn, maks ladestrøm, «lad uansett under», automatisk rotasjon,
-behovsstyring, intervall, komfortplan, nattsenk og ukesoppsummering. Der er også en lenke til integrasjonens
-fulle innstillinger.
+**Innstillinger** (tannhjulet øverst til høyre, eller `/effektstyring/innstillinger`) er en egen side med det du
+sjelden endrer: grenser, ladestrøm, rotasjon og behovsstyring, berederens styring og av-perioder, komfortplanens
+tider og temperaturer, nattsenk og varsler. Endringer lagres med en gang. Mottakere av varsler, kapasitetstrinn,
+sensorer og ovner endres under integrasjonens innstillinger (lenke nederst på siden).
 
 Trykk på en ovn eller et problem for å åpne detaljene i Home Assistant. Siden følger temaet ditt (lyst/mørkt)
 og fungerer på mobil. Grafene bruker historikken i Home Assistant (recorder).

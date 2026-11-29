@@ -77,6 +77,49 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     """Registrer websocket-kommandoen."""
     websocket_api.async_register_command(hass, ws_info)
     websocket_api.async_register_command(hass, ws_mark_read)
+    websocket_api.async_register_command(hass, ws_set_option)
+
+
+def _clock(value: Any) -> str:
+    when = parse_time(value)
+    if when is None:
+        raise vol.Invalid("Ugyldig klokkeslett")
+    return when.strftime("%H:%M")
+
+
+def _windows(value: Any) -> str:
+    """«03:00-05:00, 17-22» -> «03:00-05:00,17:00-22:00»; tomt er lov."""
+    parts = []
+    for part in str(value or "").split(","):
+        if not part.strip():
+            continue
+        if "-" not in part:
+            raise vol.Invalid(f"Mangler bindestrek: {part.strip()}")
+        start, end = (p.strip() for p in part.split("-", 1))
+        start = _clock(start if ":" in start else f"{start}:00")
+        end = (
+            "24:00"
+            if end in ("24", "24:00")
+            else _clock(end if ":" in end else f"{end}:00")
+        )
+        parts.append(f"{start}-{end}")
+    return ",".join(parts)
+
+
+def _range(low: float, high: float) -> Any:
+    return vol.All(vol.Coerce(float), vol.Range(min=low, max=high))
+
+
+# Innstillinger som kan endres på siden (resten under «Konfigurer»)
+PAGE_OPTIONS: dict[str, Any] = {
+    "water_mode": vol.In(["auto", "schedule"]),
+    "water_off_windows": _windows,
+    **{key: _clock for key in OPT_COMFORT_TIMES},
+    **{key: _range(5, 30) for key in OPT_COMFORT_TEMPS},
+    "setback_degrees": _range(0.5, 6),
+    "setback_kwh": _range(1, 80),
+    "setback_until": _clock,
+}
 
 
 def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
@@ -226,6 +269,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "target_soc",
                 "departure",
                 "battery_kwh",
+                *PAGE_OPTIONS,
             )
         },
     }
@@ -266,3 +310,32 @@ def ws_mark_read(
         load._notify()
         load._save()
     connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_option",
+        vol.Required("entry_id"): str,
+        vol.Required("key"): vol.In(list(PAGE_OPTIONS)),
+        vol.Required("value"): vol.Any(str, int, float),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_set_option(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Endre én innstilling fra siden."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN:
+        connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
+        return
+    try:
+        value = PAGE_OPTIONS[msg["key"]](msg["value"])
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, msg["key"]: value}
+    )
+    connection.send_result(msg["id"], {"value": value})
