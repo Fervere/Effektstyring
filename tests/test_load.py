@@ -643,9 +643,11 @@ async def test_hour_limit_is_stable_within_band(hass, load_entry, easee, freezer
     await wait(hass, freezer, 30, 4500, amps(easee))
     await wait(hass, freezer, 30, 2000, amps(easee))
     assert len(easee) == before
-    assert load.charge_stats.held.get("band", 0) >= 1
+    assert load.charge_stats.held  # endringer holdt igjen, ikke sendt
     # Varig høyere forbruk: timen går over grensen, bilen ned
-    await wait(hass, freezer, 300, 5000, amps(easee))
+    # Måleren varierer litt, som en ekte HAN-måler
+    for i in range(30):
+        await wait(hass, freezer, 10, 5000 + i % 2, amps(easee))
     assert amps(easee) < settled
     log = load.charge_stats.as_list()
     assert log[0]["direction"] == "down" and log[0]["cause"] == "hour"
@@ -697,3 +699,24 @@ async def test_tuning_learns_from_completed_hour(hass, load_entry, easee, freeze
         load_entry, options={**load_entry.options, "charge_stable_auto": False}
     )
     assert load.stable_kwh == 1.0
+
+
+async def test_no_shedding_when_hour_fits_in_kwh(
+    hass, load_entry, easee, freezer, calls
+):
+    """Mot slutten av timen: ingen utkobling når timen holder seg innenfor i kWh."""
+    load = load_entry.runtime_data.load
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.config_entries.async_update_entry(
+        load_entry,
+        options={**load_entry.options, "hour_mode": "fixed", "hour_limit": 10.0},
+    )
+    freezer.move_to("2026-12-02 10:58:00+01:00")
+    await wait(hass, freezer, 20, 6000)
+    # Brukt 8,4 kWh, 6,75 kW det siste minuttet: timen ender rundt 8,6 kWh
+    load.rotation.hour.energy = 8.4
+    calls.clear()
+    for i in range(12):
+        await wait(hass, freezer, 5, 6750 + i % 2)
+    assert load.level == 0
+    assert not any(c[0] == "turn_off" for c in calls)

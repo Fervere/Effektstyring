@@ -120,7 +120,7 @@ FUSE_HOLD = 20  # s over sikringen uten at bilen tar ned: ovner ut
 CAR_GRACE = 120  # s over grensen totalt uten at bilen tar ned: ovner ut
 FAULT_RESTORE = 1800  # s uten måling før utkoblede ovner slås på igjen
 ENFORCE_EVERY = 60  # s før en ny avslag-kommando til samme last
-HOUR_MIN_LEFT = 600
+HOUR_MIN_LEFT = 60  # s: unngår deling på nesten null helt på slutten av timen
 PLAN_MARGIN = 1.1  # 10 % ekstra i planen
 PLAN_EFFICIENCY = 0.9  # tap i lader og batteri
 PLAN_HYSTERESIS = 2  # A før planen endres
@@ -248,6 +248,7 @@ class LoadController:
         self.base_avg_w: float | None = None
         self.hour_estimate: float | None = None
         self.instant_allowed: float | None = None
+        self.hour_rate: float | None = None
         self._last_cmd_at: datetime | None = None
         self.tuner = AutoTuner()
         self._hour_charge_s = 0.0
@@ -627,8 +628,11 @@ class LoadController:
             left = (this_hour + timedelta(hours=1) - now).total_seconds()
             buffer = self.hour_buffer_kwh
             remaining = max(hour_limit - buffer - used, 0.0)
-            # Minst 10 min i nevneren: grensen hopper ikke opp mot slutten av timen
-            limits.append(remaining * 3_600_000 / max(left, HOUR_MIN_LEFT))
+            # Det timen tåler i snitt resten av timen (kWh, ikke øyeblikket)
+            self.hour_rate = remaining * 3_600_000 / max(left, HOUR_MIN_LEFT)
+            limits.append(self.hour_rate)
+        else:
+            self.hour_rate = None
         return min(limits)
 
     # ------------------------------------------------------------------ styring
@@ -702,8 +706,17 @@ class LoadController:
         self._update_order()
         level_before = self.level
         self._check_drop(now, base)
+        # Sikring/maks strøm: øyeblikket. Timen: husets snitt, så korte topper
+        # ikke kobler ut ovner så lenge timen holder seg innenfor i kWh.
+        instant = self.instant_allowed or allowed
+        hour_base = self.base_avg_w if self.base_avg_w is not None else base
+        over_hour = self.hour_rate is not None and hour_base > self.hour_rate
+        over_load = base > instant or over_hour
         # Bilen følger ikke kommandoen (skyfeil, treg måling): da teller totalen
-        if house > allowed:
+        total_over = house > instant or (
+            self.hour_rate is not None and hour_base + car_w > self.hour_rate + voltage
+        )
+        if total_over:
             self._total_over_since = self._total_over_since or now
         else:
             self._total_over_since = None
@@ -713,7 +726,7 @@ class LoadController:
             else (now - self._total_over_since).total_seconds()
         )
         car_ignored = (over_fuse and total_wait >= FUSE_HOLD) or total_wait >= CAR_GRACE
-        if base > allowed or car_ignored:
+        if over_load or car_ignored:
             self._under_since = None
             self._over_since = self._over_since or now
             waited = (now - self._over_since).total_seconds()
@@ -730,20 +743,35 @@ class LoadController:
                 )
                 and settled
             ):
+                if base > instant:
+                    why = f"Over maks strøm/effekt {instant:.0f} W"
+                elif over_hour:
+                    why = (
+                        f"Timen: snitt uten bil {hour_base:.0f} W, timen tåler "
+                        f"{self.hour_rate:.0f} W resten av timen"
+                    )
+                else:
+                    why = "Bilen fulgte ikke kommandoen"
                 await self._shed_next(now, base)
                 self._send(
                     f"🔥 Trinn {self.level}: laster koblet ut",
-                    f"Forbruk {house:.0f} W, uten bil {base:.0f} W, grense {allowed:.0f} W. "
-                    f"Utkoblet: {', '.join(self.snapshot.get(self.level, [])) or 'ingen'}.",
+                    f"Forbruk {house:.0f} W, uten bil {base:.0f} W. {why}. "
+                    f"Utkoblet: {self.names(self.snapshot.get(self.level, []))}.",
                 )
         else:
             self._over_since = None
 
         margin = float(self.option(OPT_MARGIN))
-        if self.level > 0 and base + margin <= allowed:
+
+        def room_for(extra: float) -> bool:
+            return base + extra <= instant and (
+                self.hour_rate is None or hour_base + extra <= self.hour_rate
+            )
+
+        if self.level > 0 and room_for(margin):
             delay = float(self.option(OPT_RESTORE_DELAY)) * 60
             self._room_since = self._room_since or now
-            if base + self.drop.get(self.level, 0.0) + margin <= allowed:
+            if room_for(self.drop.get(self.level, 0.0) + margin):
                 self._under_since = self._under_since or now
             else:
                 self._under_since = None
@@ -1120,8 +1148,10 @@ class LoadController:
         """
         live = max(house - car_w, 0.0)
         window = timedelta(minutes=float(self.option(OPT_BASE_AVG)))
-        while self._base_samples and now - self._base_samples[0][0] > window:
-            self._base_samples.popleft()
+        # Klokken kan ha gått bakover (NTP): eldre enn vinduet eller fra fremtiden ut
+        self._base_samples = deque(
+            (t, v) for t, v in self._base_samples if timedelta(0) <= now - t <= window
+        )
         avg = (
             sum(v for _, v in self._base_samples) / len(self._base_samples)
             if self._base_samples
