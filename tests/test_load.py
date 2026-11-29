@@ -321,7 +321,40 @@ async def test_smart_rules(
     )
     await meter(hass, 3000)
     assert state(hass, f"sensor.{P}_ladestatus") == expected
-    assert (amps(easee) > 0) is (expected == "limited")
+    if expected == "disconnected":
+        # Ingen bil: ingen kommando til Easee
+        assert not any(c["current_p1"] == 0 for c in easee)
+    else:
+        assert (amps(easee) > 0) is (expected == "limited")
+
+
+async def test_no_charger_commands_without_car(hass, load_entry, easee, freezer):
+    load = load_entry.runtime_data.load
+    # Oppstart: status ukjent, ingen ladekommando opp
+    hass.states.async_set("sensor.lader_status", "unavailable")
+    load.charger_amps = None
+    easee.clear()
+    await meter(hass, 3000)
+    assert easee == []
+    # Bilen frakoblet: heller ingen kommando
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 60, 3000)
+    assert easee == []
+    # Koblet til: grensen settes, men tidslinjen sier ikke «startet» før den lader
+    hass.states.async_set("sensor.lader_status", "awaiting_start")
+    await wait(hass, freezer, 5, 3000)
+    assert amps(easee) > 0
+    texts = [i["text"] for i in load.timeline.as_list()]
+    assert "Bilen koblet til" in texts
+    assert not any(t.startswith("Lading startet") for t in texts)
+    hass.states.async_set("sensor.lader_status", "charging")
+    await wait(hass, freezer, 5, 3000, amps(easee))
+    assert load.timeline.as_list()[0]["text"].startswith("Lading startet")
+    # Ukjent status mens den lader: kan gå ned, ikke opp
+    hass.states.async_set("sensor.lader_status", "unavailable")
+    current = load.charger_amps
+    await wait(hass, freezer, 70, 9500, current)
+    assert load.charger_amps < current
 
 
 async def test_mode_off(hass, load_entry, easee):

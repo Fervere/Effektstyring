@@ -82,7 +82,7 @@ class SensorHealth:
         add(
             load.charger_status,
             "Laderstatus",
-            "Ser ikke om bilen er koblet til.",
+            "Ser ikke om bilen er koblet til. Ladingen kan gå ned, men startes eller økes ikke.",
         )
         add(
             load.soc_source,

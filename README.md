@@ -244,7 +244,7 @@ av typene climate, switch, input_boolean, water_heater, fan og light.
 | Ekstra ladetak | valgfri sensor eller tall i ampere |
 | Strømpris | `sensor.totalpris_norgespris_modell` (kr/kWh, gir kostnad for ladingen) |
 
-Laderen styres med `easee.set_circuit_dynamic_limit` på fase 1, slik som i skriptet ditt.
+Laderen styres med `easee.set_circuit_dynamic_limit` på fase 1, slik som i skriptet ditt. Det sendes ingen kommando når bilen ikke er koblet til (laderstatus `disconnected`), og når statusen er ukjent (oppstart, Easee-skyen nede) kan grensen bare gå ned. Tidslinjen viser «Lading startet» først når laderen faktisk lader.
 
 **Steg 6 – bereder og varmepumpe (valgfritt):** berederens bryter, effektsensor og temperatursensor,
 varmepumpen for komfortplanen og enhetene som skal senkes om natten.
@@ -375,7 +375,7 @@ mangler og hva det betyr, og et nytt varsel når den er tilbake. Siden viser det
 | Én av dem | Den andre brukes. Uten husets effekt stopper timesforbruk, timesgrense og kapasitetsledd. |
 | Spenning | Regner med 230 V |
 | Laderens effekt | Bilens effekt regnes som 0, så bilen kan bli strupet mer enn nødvendig |
-| Laderstatus | Ser ikke om bilen er koblet til |
+| Laderstatus | Ser ikke om bilen er koblet til: ladingen kan gå ned, men startes ikke og økes ikke før status er tilbake |
 | Batterinivå | «Lad til» og «Klar til avreise» virker ikke. Smart venter på billige timer. |
 | Arbeidsdag | Alle dager regnes som arbeidsdager |
 | Strømpris | Ingen ladekostnad |

@@ -129,6 +129,8 @@ RETRY_AFTER = 30  # sekunder før ny kommando etter feil mot laderen
 RETRY_FORCED = 5  # ved nødstopp og målefeil
 CHARGER_TIMEOUT = 15
 EASEE_SERVICE = "set_circuit_dynamic_limit"
+UNKNOWN_STATES = (None, "unknown", "unavailable", "")
+CHARGING_STATES = ("charging",)
 
 REASONS = [
     "no_charger",
@@ -399,8 +401,43 @@ class LoadController:
             listener()
 
     @callback
-    def _handle_state(self, _event: Event) -> None:
+    def _handle_state(self, event: Event) -> None:
+        if event.data.get("entity_id") == self.charger_status:
+            self._charger_status_changed(event)
         self.request()
+
+    @property
+    def car_status(self) -> str | None:
+        """Laderstatus, None når den er ukjent."""
+        state = self._state(self.charger_status)
+        return None if state in UNKNOWN_STATES else state
+
+    @property
+    def car_connected(self) -> bool | None:
+        """Bilen koblet til? None = ukjent (status mangler)."""
+        status = self.car_status
+        if status is None:
+            return None
+        return status != "disconnected"
+
+    def _charger_status_changed(self, event: Event) -> None:
+        """Tidslinjen viser når bilen faktisk lader, ikke når grensen endres."""
+        old, new = event.data.get("old_state"), event.data.get("new_state")
+        before = old.state if old else None
+        after = new.state if new else None
+        if before == after or after in UNKNOWN_STATES:
+            return
+        if after in CHARGING_STATES:
+            amps = f": {self.charger_amps} A" if self.charger_amps else ""
+            self.timeline.add(
+                "charge_start", f"Lading startet{amps}", reason=self.reason
+            )
+        elif before in CHARGING_STATES:
+            self.timeline.add("charge_stop", "Lading stoppet", reason=self.reason)
+        elif after == "disconnected":
+            self.timeline.add("charge_stop", "Bilen koblet fra")
+        elif before == "disconnected":
+            self.timeline.add("charge_start", "Bilen koblet til")
 
     @callback
     def _handle_tick(self, _now: datetime) -> None:
@@ -1059,6 +1096,13 @@ class LoadController:
         current = self.charger_amps
         if current == amps:
             return
+        # Ingen bil, ingen kommando. Ukjent status (Easee-skyen nede, oppstart):
+        # bare ned, aldri opp. Nødstopp sendes alltid.
+        connected = self.car_connected
+        if not force and (
+            connected is False or (connected is None and amps > (current or 0))
+        ):
+            return
         now = dt_util.utcnow()
         step = float(self.option(OPT_CAR_STEP))
         if current is not None and not force:
@@ -1109,12 +1153,6 @@ class LoadController:
             return
         self._last_fail = None
         self.charger_failed = False
-        if amps > 0 and not self.charger_amps:
-            self.timeline.add(
-                "charge_start", f"Lading startet: {amps} A", reason=self.reason
-            )
-        elif amps == 0 and self.charger_amps:
-            self.timeline.add("charge_stop", "Lading stoppet", reason=self.reason)
         if amps > (current or 0):
             self._last_raise = now
         self.charger_amps = amps
