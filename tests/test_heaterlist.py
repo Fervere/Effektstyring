@@ -126,3 +126,53 @@ async def test_mode_option_switches_between_groups_and_list(
     )
     await hass.async_block_till_done()
     assert not c.list_mode and c.next_rotation is not None
+
+
+async def test_active_group_shows_list_and_timeline(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    assert hass.states.get("sensor.effektstyring_aktiv_gruppe").state == "list"
+    await step(hass, freezer, entry)
+    load = entry.runtime_data.load
+    item = load.timeline.as_list()[0]
+    assert item["kind"] == "heater_on" and "avvik -3.0°" in item["text"]
+    gang = entry.runtime_data.heaters["climate.gang"]
+    assert gang.on_today == 1 and gang.extra_today == 1
+    # Døgnskifte: tellingen går inn i ukestatistikken
+    entry.runtime_data._close_day()
+    assert load.stats.current["heater_on"]["climate.gang"] == 1
+    assert load.stats.current["extra_on"] == 1
+    assert gang.on_today == 0
+
+
+async def test_manual_rated_power(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    c = entry.runtime_data
+    number = "number.effektstyring_gang_merkeeffekt"
+    assert float(hass.states.get(number).state) == 0
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": number, "value": 1500}, blocking=True
+    )
+    await hass.async_block_till_done()
+    gang = c.heaters["climate.gang"]
+    assert gang.max_power == 1500 and gang.learned_power == 1000
+    # Gangen (1500 W) + stua (1000 W) får ikke plass i 2000 W
+    await step(hass, freezer, entry)
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang"]
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": number, "value": 0}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert gang.max_power == 1000  # lært verdi igjen
+
+
+def test_switching_flagged_in_summary():
+    from custom_components.effektstyring.stats import WeekStats, summary_text
+
+    stats = WeekStats()
+    stats.heater_day("climate.gang", 15, 9)
+    stats.heater_day("climate.gang", 4, 2)
+    assert stats.switching() == ["climate.gang"]
+    text = summary_text(stats.current, None, {"climate.gang": "Gang"})
+    assert "Gang (15 på ett døgn)" in text
+    assert "slått på av styringen: 11 ganger" in text

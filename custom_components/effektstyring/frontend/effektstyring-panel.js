@@ -327,6 +327,15 @@ class EffektstyringPanel extends HTMLElement {
       case "mode":
         this._call("select", "select_option", { entity_id: data.entity, option: data.value });
         break;
+      case "tl-filter":
+        this._tlFilter = data.value;
+        this._tlMore = false;
+        this._schedule(true);
+        break;
+      case "tl-more":
+        this._tlMore = true;
+        this._schedule(true);
+        break;
       case "opt-toggle":
         this._setOption(data.key, !!data.value);
         break;
@@ -505,6 +514,7 @@ class EffektstyringPanel extends HTMLElement {
         this._cardComfort(e),
         this._cardWater(e),
         this._cardHeaters(e),
+        this._cardTimeline(e),
         this._cardCharts(e),
         this._cardMonth(e),
         this._cardWeek(e),
@@ -621,6 +631,16 @@ class EffektstyringPanel extends HTMLElement {
         </div>
       </div>
       ${t ? `<p class="reason"><ha-icon icon="mdi:information-outline"></ha-icon>${esc(t.reason)}</p>` : ""}
+      ${
+        t && e.entities.max_tier
+          ? `<div class="controls tier-controls">
+              ${this._toggle(e.entities.auto_hour, "Timesgrense etter trinn")}
+              ${this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk" })}
+              ${this._numberInput(e.entities.hour_buffer, "Buffer", "kWh")}
+              ${e.tier_limit ? `<span class="muted small">holder timen under ${fmt(e.tier_limit - (t.buffer || 0), 2, "kWh")}</span>` : ""}
+            </div>`
+          : ""
+      }
       ${level ? `<div class="controls">${this._button(e.entities.restore_loads, "Gjenopprett laster", "mdi:restore")}</div>` : ""}
     </section>`;
   }
@@ -743,6 +763,7 @@ class EffektstyringPanel extends HTMLElement {
             h.alarm ? `<span class="tag warn">avvik</span>` : "",
             h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
             this._str(h.entity_id) === "unavailable" ? `<span class="tag bad">borte</span>` : "",
+            h.on_today ? `<span class="tag ${h.on_today > 12 ? "warn" : ""}" title="Slått på ${h.on_today} ganger i dag, ${h.controlled_today || 0} av styringen">↻ ${h.on_today}</span>` : "",
           ].join("");
           const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
           return `<div class="heater ${on ? "is-on" : ""}" data-action="more" data-entity="${esc(h.entity_id)}">
@@ -892,9 +913,15 @@ class EffektstyringPanel extends HTMLElement {
       : "";
     // Brytere og valg som er egne entiteter, i seksjonen de hører til
     const extras = {
-      rotation: e.list
-        ? [this._toggle(e.entities.enabled, "Automatisk styring")]
-        : [this._toggle(e.entities.enabled, "Automatisk rotasjon"), this._toggle(e.entities.demand, "Behovsstyring")],
+      rotation: [
+        ...(e.list
+          ? [this._toggle(e.entities.enabled, "Automatisk styring")]
+          : [this._toggle(e.entities.enabled, "Automatisk rotasjon"), this._toggle(e.entities.demand, "Behovsstyring")]),
+        `<div class="set-sub"><b>Merkeeffekt per ovn</b><small class="muted">0 = lær fra effektsensoren. Brukes av listen, behovsstyringen og laststyringen.</small></div>`,
+        ...e.heaters.map((h) =>
+          this._numberInput(e.entities[`${h.entity_id}_rated`], `${h.name}${h.learned_power ? ` (lært ${Math.round(h.learned_power)} W)` : ""}`, "W")
+        ),
+      ],
       tariff: [
         this._toggle(e.entities.auto_hour, "Timesgrense etter kapasitetstrinn"),
         this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk (bli i dagens trinn)" }),
@@ -1142,9 +1169,49 @@ class EffektstyringPanel extends HTMLElement {
       ${
         Object.keys(values).length
           ? `<div class="chart" data-chart="month"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Døgntopper">${lines}${avg}${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
-            <div class="legend"><span><i class="sw-top"></i>Topp 3 (teller)</span><span><i class="sw-bar"></i>Andre døgn</span><span><i class="sw-avg"></i>Snitt</span><span><i class="sw-tier"></i>Trinngrenser</span>${third !== undefined ? `<span class="muted">Gratis denne timen opp til ${fmt(third, 2, "kWh")}</span>` : ""}</div></div>`
+            <div class="legend"><span><i class="sw-top"></i>Topp 3 (teller)</span><span><i class="sw-bar"></i>Andre døgn</span><span><i class="sw-avg"></i>Snitt</span><span><i class="sw-tier"></i>Trinngrenser</span>${third !== undefined ? `<span class="muted">Tredje høyeste døgn ${fmt(third, 2, "kWh")} · timen tåler ${fmt(e.tariff.hour_allows, 2, "kWh")}</span>` : ""}</div></div>`
           : `<div class="nodata">Ingen hele timer målt denne måneden ennå</div>`
       }
+      ${this._lastMonth(e)}
+    </section>`;
+  }
+
+  _lastMonth(e) {
+    const m = e.last_month;
+    if (!m) return "";
+    const [year, month] = m.month.split("-").map(Number);
+    const name = new Date(year, month - 1, 1).toLocaleDateString("nb-NO", { month: "long", year: "numeric" });
+    const top = (m.top_days || []).map((d) => `${Number(d.date.slice(8, 10))}.: ${fmt(d.kwh, 2, "kWh")}`).join(" · ");
+    return `<div class="last-month"><b>Forrige måned (${esc(name)})</b><span>snitt ${fmt(m.average, 2, "kWh")} · ${esc(m.tier)} · ${fmt(m.cost, 0, "kr")}</span><span class="muted">${esc(top)}</span></div>`;
+  }
+
+  // ------------------------------------------------------------------ kort: tidslinje
+
+  _cardTimeline(e) {
+    const all = e.timeline || [];
+    if (!all.length) return "";
+    const filters = { all: "Alle", load: "Laster", heater: "Ovner", car: "Bil", water: "Bereder", comfort: "Komfort" };
+    const filter = this._tlFilter || "all";
+    const since = Date.now() - 24 * 3600 * 1000;
+    const items = all.filter((i) => Date.parse(i.time) >= since && (filter === "all" || i.group === filter || (filter === "load" && i.group === "alarm")));
+    const limit = this._tlMore ? 200 : 25;
+    const icons = { load: "mdi:transmission-tower", alarm: "mdi:alert-octagon", heater: "mdi:radiator", car: "mdi:ev-station", water: "mdi:water-boiler", tariff: "mdi:stairs-up", comfort: "mdi:home-thermometer", other: "mdi:information-outline" };
+    const reasonText = (i) => {
+      if (!i.reason) return "";
+      const text = i.group === "water" ? WATER[i.reason] : REASONS[i.reason];
+      return text ? ` · ${text.toLowerCase()}` : "";
+    };
+    const rows = items
+      .slice(0, limit)
+      .map((i) => `<li class="tl ${esc(i.group)}"><time>${clock(new Date(i.time))}</time><ha-icon icon="${icons[i.group] || icons.other}"></ha-icon><span>${esc(i.text)}${esc(reasonText(i))}</span></li>`)
+      .join("");
+    const chips = Object.entries(filters)
+      .map(([k, v]) => `<button class="${k === filter ? "on" : ""}" data-action="tl-filter" data-value="${k}">${v}</button>`)
+      .join("");
+    return `<section class="card wide tl-card">
+      <header><ha-icon icon="mdi:timeline-clock-outline"></ha-icon><h2>Siste døgn</h2><span class="muted">${items.length} hendelser</span><span class="spacer"></span><div class="segmented small">${chips}</div></header>
+      ${rows ? `<ul class="tl-list">${rows}</ul>` : `<div class="nodata">Ingen hendelser her siste døgn</div>`}
+      ${items.length > limit ? `<button class="text-btn" data-action="tl-more">Vis alle ${items.length}</button>` : ""}
     </section>`;
   }
 
@@ -1463,6 +1530,20 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .notif-msg { color: var(--es-muted); font-size: 13px; margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
 .empty { font-size: 14px; padding: 16px 0; }
 .set-note { margin: 0; line-height: 1.4; }
+.set-sub { display: grid; gap: 2px; margin-top: 6px; font-size: 14px; }
+.set-sub small { font-size: 12px; }
+.tier-controls { align-items: center; }
+.last-month { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--es-line); font-size: 13px; }
+.tl-card header { flex-wrap: wrap; }
+.tier-controls select { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--es-line); background: var(--primary-background-color); color: var(--primary-text-color); }
+.tl-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 520px; overflow-y: auto; }
+.tl { display: grid; grid-template-columns: 44px 20px 1fr; gap: 8px; align-items: start; padding: 6px 0; border-bottom: 1px solid var(--es-line); font-size: 13px; }
+.tl:last-child { border-bottom: 0; }
+.tl time { color: var(--es-muted); font-variant-numeric: tabular-nums; }
+.tl ha-icon { --mdc-icon-size: 18px; color: var(--es-muted); }
+.tl.alarm ha-icon { color: var(--es-bad); }
+.tl.load ha-icon { color: var(--es-warn); }
+.tl.car ha-icon { color: var(--es-car); }
 .settings-page { max-width: 1100px; margin: 0 auto; }
 .set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
 .set-card .controls { margin-top: 12px; gap: 14px; }

@@ -52,6 +52,7 @@ from .const import (
     OPT_ALARM_DELAY,
     OPT_COLD_LIMIT,
     OPT_HEATER_MODE,
+    OPT_HEATER_RATED,
     OPT_HOUR_LIMIT,
     OPT_INTERVAL,
     OPT_PAUSE,
@@ -112,7 +113,19 @@ class Heater:
     available: bool = False
     power_source: str | None = None
     power: float | None = None  # W nå
-    max_power: float | None = None  # høyeste målte effekt (merkeeffekt)
+    learned_power: float | None = None  # høyeste målte effekt
+    manual_power: float | None = None  # merkeeffekt satt av brukeren
+    on_today: int = 0  # ganger slått på i dag
+    extra_today: int = 0  # ganger slått på som ekstra/av listen i dag
+
+    @property
+    def max_power(self) -> float | None:
+        """Merkeeffekt: satt av brukeren, ellers lært fra effektsensoren."""
+        return self.manual_power or self.learned_power
+
+    @max_power.setter
+    def max_power(self, value: float | None) -> None:
+        self.learned_power = value
 
 
 class HourMeter:
@@ -297,6 +310,7 @@ class RotationController:
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._handle_stop)
         )
         self._was_list = self.list_mode
+        self.apply_rated()
         self._schedule()
         self.refresh()
 
@@ -330,12 +344,16 @@ class RotationController:
             self.rotations_today = data.get("rotations_today", 0)
             self.energy_today.update(data.get("energy_today", {}))
             self.runtime_today.update(data.get("runtime_today", {}))
+            for entity_id, (on, extra) in data.get("switches_today", {}).items():
+                if entity_id in self.heaters:
+                    self.heaters[entity_id].on_today = on
+                    self.heaters[entity_id].extra_today = extra
         for entity_id, setpoint in data.get("setpoints", {}).items():
             if entity_id in self.heaters:
                 self.heaters[entity_id].setpoint = setpoint
         for entity_id, value in data.get("max_power", {}).items():
             if entity_id in self.heaters:
-                self.heaters[entity_id].max_power = value
+                self.heaters[entity_id].learned_power = value
         self.extras = {
             e
             for e in data.get("extras", [])
@@ -352,6 +370,9 @@ class RotationController:
             else None,
             "day": self._day,
             "rotations_today": self.rotations_today,
+            "switches_today": {
+                h.entity_id: [h.on_today, h.extra_today] for h in self.heaters.values()
+            },
             "energy_today": self.energy_today,
             "runtime_today": self.runtime_today,
             "setpoints": {
@@ -361,9 +382,9 @@ class RotationController:
             },
             "hour": self.hour.as_dict(),
             "max_power": {
-                h.entity_id: h.max_power
+                h.entity_id: h.learned_power
                 for h in self.heaters.values()
-                if h.max_power is not None
+                if h.learned_power is not None
             },
             "extras": sorted(self.extras),
         }
@@ -399,6 +420,15 @@ class RotationController:
     def _handle_state(self, event: Event) -> None:
         self.refresh()
         old, new = event.data.get("old_state"), event.data.get("new_state")
+        heater = self.heaters.get(event.data["entity_id"])
+        if (
+            heater is not None
+            and old is not None
+            and new is not None
+            and old.state == STATE_OFF
+            and new.state not in (STATE_OFF, *_MISSING)
+        ):
+            heater.on_today += 1
         # Bare en reell av->på->av teller, ikke at sperren blir utilgjengelig
         if (
             event.data["entity_id"] in self.blockers
@@ -493,10 +523,34 @@ class RotationController:
             for entity_id in self.groups[group]
         )
 
+    def _close_day(self) -> None:
+        """Døgnet er over: av/på-tellingen går inn i ukestatistikken."""
+        stats = self.load.stats if self.load is not None else None
+        for heater in self.heaters.values():
+            if stats is not None:
+                stats.heater_day(heater.entity_id, heater.on_today, heater.extra_today)
+            heater.on_today = heater.extra_today = 0
+
+    def note_switch(self, entity_id: str, on: bool, text: str, kind: str) -> None:
+        """Styringen slo en ovn på eller av: tell og skriv i tidslinjen."""
+        heater = self.heaters.get(entity_id)
+        if heater is not None and on:
+            heater.extra_today += 1
+        if self.load is not None:
+            self.load.timeline.add(kind, text, entity_id=entity_id)
+
+    def apply_rated(self) -> None:
+        """Merkeeffekt satt av brukeren (0 = lær fra sensoren)."""
+        rated = self.option(OPT_HEATER_RATED) or {}
+        for entity_id, heater in self.heaters.items():
+            value = _number(rated.get(entity_id))
+            heater.manual_power = value if value and value > 0 else None
+
     def _sample(self, now: datetime) -> None:
         """Summer energi og driftstid siden forrige kontroll."""
         today = dt_util.now().date().isoformat()
         if today != self._day:
+            self._close_day()
             self._day = today
             self.rotations_today = 0
             self.energy_today = {"a": 0.0, "b": 0.0}
@@ -544,10 +598,13 @@ class RotationController:
             # Enkeltstående topper (feilmåling, W/kW) skal ikke låse en for høy verdi
             if (
                 heater.power is not None
-                and heater.power > (heater.max_power or 0)
-                and (heater.max_power is None or heater.power <= heater.max_power * 1.5)
+                and heater.power > (heater.learned_power or 0)
+                and (
+                    heater.learned_power is None
+                    or heater.power <= heater.learned_power * 1.5
+                )
             ):
-                heater.max_power = round(heater.power)
+                heater.learned_power = round(heater.power)
 
         cold = float(self.option(OPT_COLD_LIMIT))
         warm = float(self.option(OPT_WARM_LIMIT))
@@ -693,6 +750,10 @@ class RotationController:
                 self.active_group = target
                 self.extras.clear()
                 self.last_rotation = dt_util.utcnow()
+                if self.load is not None:
+                    self.load.timeline.add(
+                        "rotation", f"Gruppe {target.upper()} på", source=source
+                    )
                 self.rotations_today += 1
                 self.command_failures = failed
                 self._unsub_verify = async_call_later(
@@ -801,12 +862,21 @@ class RotationController:
             except Exception as err:  # noqa: BLE001 - tredjeparts integrasjoner
                 _LOGGER.warning("%s på %s feilet: %s", service, entity_id, err)
                 return False
+            name = self.load.name(entity_id) if self.load is not None else entity_id
+            dev = heater.deviation
+            dev_text = f" (avvik {dev:+.1f}°)" if dev is not None else ""
             if on:
                 self.extras.add(entity_id)
                 if self.load is not None:
                     self.load.note_switch_on()
+                self.note_switch(
+                    entity_id, True, f"{name} på som ekstra{dev_text}", "extra_on"
+                )
             else:
                 self.extras.discard(entity_id)
+                self.note_switch(
+                    entity_id, False, f"{name} ekstra av{dev_text}", "extra_off"
+                )
         self.refresh()
         self._save()
         return True
@@ -863,6 +933,7 @@ class RotationController:
         """Ta i bruk nye innstillinger uten omstart."""
         was_list = self._was_list
         self._was_list = self.list_mode
+        self.apply_rated()
         self._schedule()
         self.refresh()
         if self.list_mode:

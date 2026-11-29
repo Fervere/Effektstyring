@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -12,6 +13,7 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
     UnitOfElectricCurrent,
     UnitOfEnergy,
     UnitOfPower,
@@ -22,6 +24,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import RotationConfigEntry
 from .const import (
     OPT_CAR_MAX,
+    OPT_HEATER_RATED,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_MAX_CURRENT,
@@ -30,7 +33,7 @@ from .const import (
     OPT_TARGET_SOC,
 )
 from .controller import RotationController
-from .entity import LoadEntity
+from .entity import LoadEntity, RotationEntity, heater_name
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -49,6 +52,10 @@ async def async_setup_entry(
     """Opprett grenser."""
     controller = entry.runtime_data
     load = controller.load
+    async_add_entities(
+        HeaterRatedNumber(hass, controller, entity_id)
+        for entity_id in controller.heaters
+    )
     if not load.active:
         return
     items = [
@@ -164,4 +171,46 @@ class LimitNumber(LoadEntity, NumberEntity):
         entry = self.controller.entry
         self.hass.config_entries.async_update_entry(
             entry, options={**entry.options, self.entity_description.option: value}
+        )
+
+
+class HeaterRatedNumber(RotationEntity, NumberEntity):
+    """Merkeeffekt for én ovn. 0 = lær fra effektsensoren."""
+
+    _attr_mode = NumberMode.BOX
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_device_class = NumberDeviceClass.POWER
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_native_min_value = 0
+    _attr_native_max_value = 5000
+    _attr_native_step = 50
+    _attr_translation_key = "heater_rated"
+
+    def __init__(
+        self, hass: HomeAssistant, controller: RotationController, heater_id: str
+    ) -> None:
+        """Opprett."""
+        object_id = heater_id.split(".", 1)[1]
+        super().__init__(
+            controller, "number", f"{heater_id}_rated", f"{object_id}_merkeeffekt"
+        )
+        self._heater_id = heater_id
+        self._attr_translation_placeholders = {"heater": heater_name(hass, heater_id)}
+
+    @property
+    def native_value(self) -> float:
+        """Satt verdi, 0 når den læres."""
+        return float(self.controller.heaters[self._heater_id].manual_power or 0)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Lært verdi."""
+        return {"learned_w": self.controller.heaters[self._heater_id].learned_power}
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Lagre."""
+        entry = self.controller.entry
+        rated = {**(entry.options.get(OPT_HEATER_RATED) or {}), self._heater_id: value}
+        self.hass.config_entries.async_update_entry(
+            entry, options={**entry.options, OPT_HEATER_RATED: rated}
         )

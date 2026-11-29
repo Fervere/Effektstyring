@@ -104,6 +104,15 @@ summen av merkeeffekten deres når **Effektgrense for ovnene** (W). Merkeeffekte
 Hver ovn står minst 5 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Laststyringen og
 sikringsvernet gjelder som før.
 
+### Tidslinje og av/på-statistikk
+
+Kortet **Siste døgn** viser hva styringen har gjort, med tid og grunn: utkoblinger og innkoblinger, nødstopp,
+ladestart og -stopp, bereder av/på, gruppebytter og ovner som slås på og av av listen eller behovsstyringen. De
+siste 200 hendelsene lagres, og kortet kan filtreres.
+
+Hver ovn viser hvor mange ganger den er slått på i dag (↻). Ukesoppsummeringen tar med hvor ofte styringen har
+slått på ovner, og nevner ovner som er slått på mer enn 12 ganger på ett døgn, med forslag til hva som kan justeres.
+
 ### Kapasitetsledd
 
 Integrasjonen regner ut trinnet ditt, månedskostnaden og hvor mye **inneværende time tåler**. Trinnet er snittet av
@@ -274,6 +283,9 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `binary_sensor.effektstyring_malefeil` | Måleren svarer ikke |
 | `sensor.effektstyring_ladestrom` / `_ladestatus` | Satt ladestrøm og hvorfor |
 | `sensor.effektstyring_kapasitetsledd` | Snitt av månedens tre høyeste timer (ulike døgn). Kan brukes i stedet for `sensor.average_peak_hour_energy` i nettleie-templaten din. |
+| `sensor.effektstyring_trinngrense` | Trinngrensen timesgrensen holder seg innenfor (kWh), med buffer og hva timen tåler som attributter |
+| `sensor.effektstyring_kapasitetsledd_forrige_maned` | Sluttsnittet for forrige måned, med trinn, kostnad og de tre toppdagene |
+| `number.effektstyring_<ovn>_merkeeffekt` | Merkeeffekt per ovn i W. 0 = lær fra effektsensoren |
 | `sensor.effektstyring_kapasitetstrinn` / `_kapasitetsledd_kostnad` | Trinn og kr per måned |
 | `sensor.effektstyring_timen_taler` | kWh timen tåler før nytt trinn, med begrunnelse |
 | `sensor.effektstyring_ladeplan` | kWh som trengs til avreise, timer og planlagt strøm |

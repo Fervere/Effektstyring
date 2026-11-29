@@ -439,6 +439,11 @@ class WaterHeater:
 
     async def _set(self, on: bool, now: datetime) -> None:
         self._last_switch = now
+        self.load.timeline.add(
+            "water_on" if on else "water_off",
+            "Bereder på" if on else "Bereder av",
+            reason=self.reason,
+        )
         try:
             await self.load.hass.services.async_call(
                 self.entity_id.split(".", 1)[0],

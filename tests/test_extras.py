@@ -888,3 +888,19 @@ async def test_history_import_reads_recorder(hass, full_entry, freezer):
     with patch("homeassistant.components.recorder.get_instance", return_value=recorder):
         await load._async_import_history()
     assert load.daily_peaks["2026-12-02"] == 6.6
+
+
+async def test_last_month_and_tier_limit(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.daily_peaks = {"2026-11-28": 8.0, "2026-11-29": 9.0, "2026-11-30": 7.0}
+    load._close_month("2026-12")
+    m = load.last_month
+    assert m["month"] == "2026-11" and m["tier"] == "5–10 kWh" and m["average"] == 8.0
+    assert m["top_days"][0] == {"date": "2026-11-29", "kwh": 9.0}
+    freezer.move_to("2026-12-04 12:00:05+01:00")
+    load.daily_peaks = {"2026-12-01": 6, "2026-12-02": 5, "2026-12-03": 4.5}
+    await tick(hass, freezer)
+    assert float(state(hass, f"sensor.{P}_trinngrense")) == 10
+    assert float(state(hass, f"sensor.{P}_kapasitetsledd_forrige_maned")) == 8.0
+    attrs = hass.states.get(f"sensor.{P}_trinngrense").attributes
+    assert attrs["buffer_kwh"] == 0.5 and attrs["tier"] == "5–10 kWh"

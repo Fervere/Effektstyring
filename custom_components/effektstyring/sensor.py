@@ -87,9 +87,11 @@ def _descriptions(
             object_id="aktiv_gruppe",
             translation_key="active_group",
             device_class=SensorDeviceClass.ENUM,
-            options=list(GROUPS),
-            value=lambda c: c.active_group,
-            attributes=lambda c: {"heaters": c.groups[c.active_group]},
+            options=[*GROUPS, "list"],
+            value=lambda c: "list" if c.list_mode else c.active_group,
+            attributes=lambda c: {
+                "heaters": c.heater_list.on if c.list_mode else c.groups[c.active_group]
+            },
         ),
         RotationSensorDescription(
             key="next_rotation",
@@ -404,6 +406,32 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 },
             ),
         ]
+        items += [
+            LoadSensorDescription(
+                key="tier_limit",
+                object_id="trinngrense",
+                translation_key="tier_limit",
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                suggested_display_precision=1,
+                value=lambda load: load.tier_limit,
+                attributes=lambda load: {
+                    "tier": (s := load.tariff_status()) and s.target_label,
+                    "current_tier": s and s.label,
+                    "buffer_kwh": float(load.option("hour_buffer")),
+                    "hour_allows_kwh": s and s.hour_allows,
+                    "max_tier": load.option("max_tier"),
+                },
+            ),
+            LoadSensorDescription(
+                key="last_month",
+                object_id="kapasitetsledd_forrige_maned",
+                translation_key="last_month",
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                suggested_display_precision=2,
+                value=lambda load: (m := load.last_month) and m["average"],
+                attributes=lambda load: dict(load.last_month or {}),
+            ),
+        ]
         items.append(
             LoadSensorDescription(
                 key="capacity",
@@ -619,5 +647,8 @@ class HeaterSensor(RotationEntity, SensorEntity):
             "group": h.group,
             "power_w": h.power,
             "rated_w": h.max_power,
+            "learned_w": h.learned_power,
             "extra": h.entity_id in self.controller.extras,
+            "on_today": h.on_today,
+            "controlled_on_today": h.extra_today,
         }

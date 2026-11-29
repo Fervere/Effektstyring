@@ -93,6 +93,7 @@ from .health import SensorHealth
 from .notify import Notifier
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import TariffStatus, evaluate, parse_numbers, peaks_from_statistics
+from .timeline import Timeline
 from .water import WaterHeater
 
 if TYPE_CHECKING:
@@ -200,6 +201,8 @@ class LoadController:
         self.water = WaterHeater(self)
         self.stats = WeekStats()
         self.notifier = Notifier(self)
+        self.timeline = Timeline()
+        self.last_month: dict[str, Any] | None = None
         self.hour_source: str | None = None
         self.hour_limit_used: float | None = None
         self.session_kwh = 0.0  # energi til bilen siden den ble koblet til
@@ -254,6 +257,8 @@ class LoadController:
             self._tier_month = stored.get("tier_month")
             self.comfort.restore(stored.get("comfort", {}))
             self.notifier.restore(stored.get("notifications", []))
+            self.timeline.restore(stored.get("timeline", []))
+            self.last_month = stored.get("last_month")
         self.comfort.start()
         if not self.active:
             return
@@ -370,6 +375,8 @@ class LoadController:
             "tier_month": self._tier_month,
             "comfort": self.comfort.as_dict(),
             "notifications": self.notifier.as_store(),
+            "timeline": self.timeline.as_list(),
+            "last_month": self.last_month,
         }
 
     def _save(self) -> None:
@@ -412,7 +419,20 @@ class LoadController:
             if self.hass.states.get(e)
         }
         status = self.tariff_status()
-        text = summary_text(self.stats.current, status.label if status else None, names)
+        # Dagens av/på telles med selv om døgnet ikke er over
+        data = {
+            **self.stats.current,
+            "heater_on": dict(self.stats.current.get("heater_on", {})),
+            "heater_max_day": dict(self.stats.current.get("heater_max_day", {})),
+        }
+        for heater in self.rotation.heaters.values():
+            e = heater.entity_id
+            data["heater_on"][e] = data["heater_on"].get(e, 0) + heater.on_today
+            data["heater_max_day"][e] = max(
+                data["heater_max_day"].get(e, 0), heater.on_today
+            )
+            data["extra_on"] = data.get("extra_on", 0) + heater.extra_today
+        text = summary_text(data, status.label if status else None, names)
         self._event("summary", **self.stats.current)
         self._send("📊 Ukesoppsummering", text)
 
@@ -1089,6 +1109,12 @@ class LoadController:
             return
         self._last_fail = None
         self.charger_failed = False
+        if amps > 0 and not self.charger_amps:
+            self.timeline.add(
+                "charge_start", f"Lading startet: {amps} A", reason=self.reason
+            )
+        elif amps == 0 and self.charger_amps:
+            self.timeline.add("charge_stop", "Lading stoppet", reason=self.reason)
         if amps > (current or 0):
             self._last_raise = now
         self.charger_amps = amps
@@ -1178,12 +1204,47 @@ class LoadController:
         self._last_completed = key
         day = dt_util.as_local(start).date()
         month = day.strftime("%Y-%m")
+        self._close_month(month)
         self.daily_peaks = {
             d: v for d, v in self.daily_peaks.items() if d.startswith(month)
         }
         iso = day.isoformat()
         self.daily_peaks[iso] = round(max(self.daily_peaks.get(iso, 0.0), energy), 3)
         self.stats.peak(energy)
+
+    def _close_month(self, month: str) -> None:
+        """Ny måned: ta vare på sluttresultatet for den forrige."""
+        older = sorted({d[:7] for d in self.daily_peaks if d[:7] < month})
+        if not older:
+            return
+        last = older[-1]
+        peaks = {d: v for d, v in self.daily_peaks.items() if d.startswith(last)}
+        status = evaluate(
+            peaks,
+            0.0,
+            f"{last}-99",
+            parse_numbers(self.option(OPT_TIERS)),
+            parse_numbers(self.option(OPT_TIER_PRICES)),
+        )
+        top = sorted(peaks.items(), key=lambda p: p[1], reverse=True)[:3]
+        self.last_month = {
+            "month": last,
+            "average": status.average,
+            "tier": status.label,
+            "cost": status.cost,
+            "days": len(peaks),
+            "top_days": [{"date": d, "kwh": v} for d, v in top],
+        }
+        self._save()
+
+    @property
+    def tier_limit(self) -> float | None:
+        """Trinngrensen timesgrensen holder seg innenfor (kWh), None = ingen."""
+        status = self.tariff_status()
+        if status is None:
+            return None
+        tiers = parse_numbers(self.option(OPT_TIERS))
+        return tiers[status.target_tier] if status.target_tier < len(tiers) else None
 
     @property
     def top_peaks(self) -> list[tuple[str, float]]:
@@ -1313,6 +1374,38 @@ class LoadController:
             EVENT_LOAD,
             {"config_entry_id": self.entry.entry_id, "type": kind, **data},
         )
+        if text := self._timeline_text(kind, data):
+            self.timeline.add(kind, text)
+
+    def name(self, entity_id: str) -> str:
+        """Visningsnavn."""
+        state = self.hass.states.get(entity_id)
+        return state.name if state else entity_id
+
+    def names(self, entity_ids: Any) -> str:
+        """Kommaseparerte navn, eller «ingen»."""
+        return ", ".join(self.name(e) for e in entity_ids or []) or "ingen"
+
+    def _timeline_text(self, kind: str, data: dict[str, Any]) -> str | None:
+        if kind == "shed":
+            return f"Trinn {data.get('level')}: koblet ut {self.names(data.get('entities'))}"
+        if kind == "restore":
+            return f"Trinn {data.get('level')} inn igjen: {self.names(data.get('entities'))}"
+        if kind == "emergency":
+            return f"Nødstopp: {data.get('amps', 0):.1f} A, alt koblet ut"
+        if kind == "sensor_fault":
+            return "Måling borte: bilen stoppet"
+        if kind == "sensor_ok":
+            return "Måling tilbake"
+        if kind == "tier":
+            return f"Nytt kapasitetstrinn: {data.get('tier')}"
+        if kind == "setback":
+            if data.get("active"):
+                return f"Nattsenk: {self.names(data.get('entities'))} senket"
+            return f"Nattsenk slutt: {self.names(data.get('entities'))}"
+        if kind == "comfort":
+            return f"Komfortplan: {self.name(data.get('entity', ''))} til {data.get('temperature')}°"
+        return None
 
     def _send(self, title: str, message: str, priority: str | None = None) -> None:
         """Logg på siden og varsle valgte mottakere."""

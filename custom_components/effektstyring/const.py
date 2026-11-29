@@ -131,6 +131,7 @@ OPT_TIER_PRICES = "tier_prices"
 OPT_HEATER_MODE = "heater_mode"  # "groups" eller "list"
 HEATER_MODES = ["groups", "list"]
 OPT_LIST_BUDGET = "list_budget_w"
+OPT_HEATER_RATED = "heater_rated"  # {ovn: W}, 0 = lær
 OPT_LIST_SWAP = "list_swap"  # "setpoint" eller "deviation"
 LIST_SWAPS = ["setpoint", "deviation"]
 OPT_LIST_SWAP_DIFF = "list_swap_diff"
@@ -169,6 +170,7 @@ DEFAULTS.update(
         OPT_MAX_TIER: "auto",
         OPT_HEATER_MODE: "groups",
         OPT_LIST_BUDGET: 2000.0,
+        OPT_HEATER_RATED: {},
         OPT_LIST_SWAP: "setpoint",
         OPT_LIST_SWAP_DIFF: 1.0,
         OPT_DEPARTURE: "07:00",

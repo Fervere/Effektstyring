@@ -379,7 +379,8 @@
         "name": "Aktiv gruppe",
         "state": {
           "a": "Gruppe A",
-          "b": "Gruppe B"
+          "b": "Gruppe B",
+          "list": "Liste"
         }
       },
       "next_rotation": {
@@ -532,6 +533,12 @@
       },
       "last_notification": {
         "name": "Siste varsel"
+      },
+      "tier_limit": {
+        "name": "Trinngrense"
+      },
+      "last_month": {
+        "name": "Kapasitetsledd forrige måned"
       }
     },
     "binary_sensor": {
@@ -650,6 +657,9 @@
       },
       "hour_buffer": {
         "name": "Buffer timesgrense"
+      },
+      "heater_rated": {
+        "name": "Merkeeffekt {heater}"
       }
     },
     "time": {

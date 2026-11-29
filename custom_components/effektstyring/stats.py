@@ -10,6 +10,7 @@ from homeassistant.util import dt as dt_util
 STRUGGLE_DEVIATION = -1.0  # minst 1° under settpunkt ...
 STRUGGLE_SHARE = 0.8  # ... mens ovnen trekker minst 80 % av merkeeffekten
 STRUGGLE_FLAG_HOURS = 3.0  # flagges i oppsummeringen over dette per uke
+SWITCH_FLAG_DAY = 12  # slått på flere ganger enn dette i ett døgn: flagges
 
 
 def week_key(now: datetime) -> str:
@@ -37,6 +38,9 @@ class WeekStats:
             "peak_hour_kwh": 0.0,
             "tier_changes": 0,
             "struggle_hours": {},
+            "heater_on": {},  # ganger slått på i uka per ovn
+            "heater_max_day": {},  # flest ganger i ett døgn per ovn
+            "extra_on": 0,  # ganger styringen slo på en ekstra ovn / fra listen
         }
 
     def roll(self, now: datetime) -> bool:
@@ -61,6 +65,19 @@ class WeekStats:
         self.current["peak_hour_kwh"] = round(
             max(self.current.get("peak_hour_kwh", 0.0), kwh), 3
         )
+
+    def heater_day(self, heater: str, on: int, extra: int) -> None:
+        """Ett døgn med av/på for en ovn."""
+        totals = self.current.setdefault("heater_on", {})
+        totals[heater] = totals.get(heater, 0) + on
+        most = self.current.setdefault("heater_max_day", {})
+        most[heater] = max(most.get(heater, 0), on)
+        self.current["extra_on"] = self.current.get("extra_on", 0) + extra
+
+    def switching(self, data: dict[str, Any] | None = None) -> list[str]:
+        """Ovner som slås av og på for ofte."""
+        most = (data or self.current).get("heater_max_day", {})
+        return sorted(h for h, v in most.items() if v > SWITCH_FLAG_DAY)
 
     def struggle(self, heater: str, seconds: float) -> None:
         """Ovn som varmer for fullt uten å nå settpunktet."""
@@ -108,4 +125,16 @@ def summary_text(
     if flagged:
         worst = ", ".join(f"{names.get(h, h)} ({hours[h]:.1f} t)" for h in flagged)
         lines.append(f"Klarer ikke settpunktet: {worst}")
+    if data.get("extra_on"):
+        lines.append(f"Ovner slått på av styringen: {data['extra_on']} ganger")
+    most = data.get("heater_max_day", {})
+    often = sorted(
+        (h for h, v in most.items() if v > SWITCH_FLAG_DAY), key=lambda h: -most[h]
+    )
+    if often:
+        text = ", ".join(f"{names.get(h, h)} ({most[h]} på ett døgn)" for h in often)
+        lines.append(
+            f"Slås av og på ofte: {text}. Vurder høyere «Trenger varme under» "
+            "eller færre bytter."
+        )
     return "\n".join(lines)

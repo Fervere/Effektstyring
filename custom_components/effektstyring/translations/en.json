@@ -379,7 +379,8 @@
         "name": "Active group",
         "state": {
           "a": "Group A",
-          "b": "Group B"
+          "b": "Group B",
+          "list": "List"
         }
       },
       "next_rotation": {
@@ -532,6 +533,12 @@
       },
       "last_notification": {
         "name": "Last notification"
+      },
+      "tier_limit": {
+        "name": "Tier limit"
+      },
+      "last_month": {
+        "name": "Capacity tariff last month"
       }
     },
     "binary_sensor": {
@@ -650,6 +657,9 @@
       },
       "hour_buffer": {
         "name": "Hourly limit buffer"
+      },
+      "heater_rated": {
+        "name": "Rated power {heater}"
       }
     },
     "time": {

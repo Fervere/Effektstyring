@@ -99,6 +99,12 @@
       },
       "last_notification": {
         "default": "mdi:bell-outline"
+      },
+      "tier_limit": {
+        "default": "mdi:format-vertical-align-top"
+      },
+      "last_month": {
+        "default": "mdi:calendar-month-outline"
       }
     },
     "number": {
@@ -122,6 +128,9 @@
       },
       "hour_buffer": {
         "default": "mdi:arrow-collapse-down"
+      },
+      "heater_rated": {
+        "default": "mdi:flash"
       }
     },
     "binary_sensor": {

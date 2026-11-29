@@ -165,7 +165,12 @@ class HeaterList:
             done.append(heater)
             used -= self.rated(heater)
         if done:
-            await self._set([h.entity_id for h in done], False, now)
+            reached = [h.entity_id for h in done if (h.deviation or 0) >= WARM_ABOVE]
+            if reached:
+                await self._set(reached, False, now, "nådd settpunktet")
+            over = [h.entity_id for h in done if h.entity_id not in reached]
+            if over:
+                await self._set(over, False, now, "over effektgrensen")
             self.last_action = "off"
             return
 
@@ -214,10 +219,17 @@ class HeaterList:
             and used - self.rated(warmest) + rated <= budget
         ):
             # Den kaldeste slås på i neste steg
-            await self._set([warmest.entity_id], False, now)
+            await self._set(
+                [warmest.entity_id],
+                False,
+                now,
+                f"byttet med {r.load.name(coldest.entity_id) if r.load else coldest.entity_id}",
+            )
             self.last_action = "swap"
 
-    async def _set(self, entity_ids: list[str], on: bool, now: datetime) -> None:
+    async def _set(
+        self, entity_ids: list[str], on: bool, now: datetime, reason: str = ""
+    ) -> None:
         r = self.rotation
         service = SERVICE_TURN_ON if on else SERVICE_TURN_OFF
         async with r._lock:
@@ -225,6 +237,15 @@ class HeaterList:
         for entity_id in entity_ids:
             if entity_id not in failed:
                 self._changed[entity_id] = now
+                heater = r.heaters[entity_id]
+                name = r.load.name(entity_id) if r.load is not None else entity_id
+                dev = heater.deviation
+                dev_text = f"avvik {dev:+.1f}°" if dev is not None else "ukjent avvik"
+                if on:
+                    text = f"{name} på ({dev_text})"
+                else:
+                    text = f"{name} av ({reason or dev_text})"
+                r.note_switch(entity_id, on, text, "heater_on" if on else "heater_off")
         if on and r.load is not None:
             r.load.note_switch_on()
         r.refresh()

@@ -258,6 +258,10 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "temperature": heater.temperature,
                 "setpoint": heater.setpoint,
                 "power": heater.power,
+                "learned_power": heater.learned_power,
+                "manual_power": heater.manual_power,
+                "on_today": heater.on_today,
+                "controlled_today": heater.extra_today,
             }
         )
     status = load.tariff_status()
@@ -375,6 +379,9 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "struggling": load.stats.struggling(),
         },
         "settings": _settings(hass, entry),
+        "timeline": load.timeline.as_list(),
+        "last_month": load.last_month,
+        "tier_limit": load.tier_limit if status is not None else None,
         "notifications": {
             "items": load.notifier.as_list(),
             "unread": load.notifier.unread,
