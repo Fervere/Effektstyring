@@ -28,6 +28,7 @@ KINDS = {
     "tier": "tariff",
     "setback": "comfort",
     "comfort": "comfort",
+    "tuning": "car",
 }
 
 

@@ -138,7 +138,13 @@ OPT_LIST_SWAP_DIFF = "list_swap_diff"
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
 OPT_AUTO_HOUR = "auto_hour_limit"  # gammel bryter, flyttet til OPT_HOUR_MODE
 OPT_CHARGE_STABLE = "charge_stable_kwh"  # stabiliseringsbuffer for timen
-OPT_BASE_AVG = "base_avg_min"  # minutter snitt for husforbruket
+OPT_BASE_AVG = "base_avg_min"
+OPT_STABLE_AUTO = "charge_stable_auto"
+OPT_BUFFER_AUTO = "hour_buffer_auto"
+OPT_STEP_AUTO = "car_step_auto"
+OPT_ADJUST_TARGET = (
+    "charge_adjust_target"  # justeringer per time  # minutter snitt for husforbruket
+)
 OPT_HOUR_MODE = "hour_mode"  # "off", "fixed" eller "tier"
 HOUR_MODES = ["off", "fixed", "tier"]
 
@@ -174,6 +180,10 @@ DEFAULTS.update(
         OPT_HOUR_MODE: "off",
         OPT_CHARGE_STABLE: 1.0,
         OPT_BASE_AVG: 2.0,
+        OPT_STABLE_AUTO: True,
+        OPT_BUFFER_AUTO: True,
+        OPT_STEP_AUTO: True,
+        OPT_ADJUST_TARGET: 6.0,
         OPT_MAX_TIER: "auto",
         OPT_HEATER_MODE: "groups",
         OPT_LIST_BUDGET: 2000.0,

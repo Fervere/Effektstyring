@@ -672,3 +672,28 @@ async def test_lagging_meters_do_not_overshoot(hass, load_entry, easee, freezer)
     assert load.settling
     # Huset ville sett ut som 4000 - 6 A = 2620 W; snittet holder det på 4000
     assert load.base == pytest.approx(4000, abs=50)
+
+
+async def test_tuning_learns_from_completed_hour(hass, load_entry, easee, freezer):
+    load = load_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        load_entry,
+        options={**load_entry.options, "hour_mode": "fixed", "hour_limit": 8.0},
+    )
+    freezer.move_to("2026-12-02 10:00:05+01:00")
+    await wait(hass, freezer, 60, 2000, amps(easee))
+    # Simuler mange justeringer i timen
+    now = dt_util.utcnow()
+    for i in range(10):
+        load.charge_stats.add(now, 20, 19 if i % 2 else 20)
+    # Måleren endrer seg litt hele tiden (som en ekte HAN-måler)
+    for i in range(62):
+        await wait(hass, freezer, 60, 2000 + i % 2, amps(easee))
+    assert load.tuner.stable == 1.2
+    assert load.stable_kwh == 1.2
+    assert any(i["kind"] == "tuning" for i in load.timeline.as_list())
+    # Automatikk av: innstillingen brukes
+    hass.config_entries.async_update_entry(
+        load_entry, options={**load_entry.options, "charge_stable_auto": False}
+    )
+    assert load.stable_kwh == 1.0

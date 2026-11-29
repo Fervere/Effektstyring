@@ -348,8 +348,16 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "target_label": status.target_label,
             "hour_source": load.hour_source,
             "hour_limit": load.hour_limit_used,
-            "buffer": load.option("hour_buffer"),
+            "buffer": load.hour_buffer_kwh,
         },
+        "tuning": {
+            **load.tuner.summary(),
+            "stable_now": load.stable_kwh,
+            "buffer_now": load.hour_buffer_kwh,
+            "step_now": load.car_step,
+        }
+        if load.charger
+        else None,
         "charge_stats": {
             **load.charge_stats.summary(dt_util.utcnow()),
             "log": load.charge_stats.as_list(),

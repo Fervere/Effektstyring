@@ -275,6 +275,21 @@ Bilen er regulatoren, men den skal ikke flytte seg for hver lille topp:
 time og i dag, søyler per time for siste døgn, hvor ofte en endring ble holdt igjen og hvorfor, og en logg med fra → til,
 årsak, husets forbruk og timeestimatet. `sensor.effektstyring_ladejusteringer` har det samme.
 
+### Automatisk justering
+
+Tre verdier lærer integrasjonen selv etter hver hele time der bilen har ladet i minst 30 minutter med timesgrense
+(timer med nødstopp eller målefeil telles ikke):
+
+| Verdi | Opp når | Ned når | Grenser |
+|---|---|---|---|
+| Stabiliseringsbuffer | Flere justeringer enn **Mål for justeringer per time** (standard 6): +0,2 kWh | Halvparten av målet eller færre, og ubrukt plass i timen: −0,1 kWh | 0,3–3 kWh |
+| Minste endring | Over målet og de fleste justeringene var små: +1 A | En tredjedel av målet eller færre: −1 A | 1–4 A |
+| Buffer timesgrense | Timen gikk over grensen: +0,2 kWh | Et døgn uten at det skjedde: −0,05 kWh | 0,2–1,5 kWh |
+
+Hver har en bryter «… automatisk» (på som standard). Av: tallet du har satt brukes. Det som er lært og hvorfor står
+under **Automatisk justering** i Ladestatistikk og i tidslinjen. Sikring, maks strøm og nødstopp justeres aldri
+automatisk.
+
 **Steg 6 – bereder og varmepumpe (valgfritt):** berederens bryter, effektsensor og temperatursensor,
 varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 

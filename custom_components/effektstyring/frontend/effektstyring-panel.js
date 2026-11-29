@@ -1004,7 +1004,15 @@ class EffektstyringPanel extends HTMLElement {
         ),
       ],
       tariff: [tariffNote],
-      car: [this._numberInput(e.entities.min_soc, "Lad uansett under (smart)", "%")],
+      limits: [
+        e.tuning && settings.values.hour_mode !== "off"
+          ? `<p class="muted small set-note">Nå: buffer ${fmt(e.tuning.buffer_now, 2, "kWh")}${settings.values.hour_buffer_auto ? " (automatisk)" : ""} · stabilisering ${fmt(e.tuning.stable_now, 2, "kWh")}${settings.values.charge_stable_auto ? " (automatisk)" : ""}. Automatisk lærer av hver time med lading, se Ladestatistikk.</p>`
+          : "",
+      ],
+      car: [
+        this._numberInput(e.entities.min_soc, "Lad uansett under (smart)", "%"),
+        e.tuning && settings.values.car_step_auto ? `<p class="muted small set-note">Minste endring nå: ${fmt(e.tuning.step_now, 0, "A")} (automatisk)</p>` : "",
+      ],
       comfort: [this._toggle(e.entities.comfort, "Komfortplan for varmepumpen"), this._toggle(e.entities.setback, "Nattsenk under lading")],
       notify: [e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : ""],
     };
@@ -1018,7 +1026,11 @@ class EffektstyringPanel extends HTMLElement {
         (key === "list_swap_diff" && settings.values.list_swap !== "deviation") ||
         (key === "hour_limit" && hourMode !== "fixed") ||
         (key === "max_tier" && hourMode !== "tier") ||
-        (key === "hour_buffer" && hourMode === "off");
+        (key === "hour_buffer" && (hourMode === "off" || settings.values.hour_buffer_auto)) ||
+        (key === "hour_buffer_auto" && hourMode === "off") ||
+        (["charge_stable_auto", "charge_adjust_target"].includes(key) && hourMode === "off") ||
+        (key === "charge_stable_kwh" && (hourMode === "off" || settings.values.charge_stable_auto)) ||
+        (key === "car_step" && settings.values.car_step_auto);
       const fields = sec.fields
         .filter((f) => !hidden(f.key))
         .map((f) => this._optField(sec.name, f, settings.values[f.key], settings))
@@ -1089,6 +1101,7 @@ class EffektstyringPanel extends HTMLElement {
           held ? `<ul class="cs-held">${held}</ul>` : `<div class="nodata">Ingen endringer holdt igjen i dag</div>`
         }</section>
       </div>
+      ${this._tuningCard(e)}
       <section class="card"><header><ha-icon icon="mdi:format-list-bulleted"></ha-icon><h2>Logg</h2><span class="muted">${(st.log || []).length} siste</span><span class="spacer"></span><div class="segmented small">${chips}</div></header>
         ${
           rows
@@ -1097,6 +1110,30 @@ class EffektstyringPanel extends HTMLElement {
         }
       </section>
     </div>`;
+  }
+
+  _tuningCard(e) {
+    const t = e.tuning;
+    if (!t) return "";
+    const v = e.settings?.values || {};
+    const auto = (key) => (v[key] ? "automatisk" : "fast");
+    const names = { stable: "Stabiliseringsbuffer", buffer: "Buffer timesgrense", step: "Minste endring" };
+    const rows = (t.log || [])
+      .slice(0, 30)
+      .map(
+        (i) => `<li><time>${new Date(i.time).toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(new Date(i.time))}</time><span><b>${esc(names[i.kind] || i.kind)}</b> ${fmt(i.from, i.unit === "A" ? 0 : 2)} → ${fmt(i.to, i.unit === "A" ? 0 : 2, i.unit)}</span><small class="muted">${esc(i.why)}</small></li>`
+      )
+      .join("");
+    return `<section class="card"><header><ha-icon icon="mdi:tune-variant"></ha-icon><h2>Automatisk justering</h2><span class="muted">lærer av hver time med lading</span></header>
+      <div class="cs-tiles">
+        <div class="cs-tile"><span>Stabiliseringsbuffer</span><b>${fmt(t.stable_now, 2, "kWh")}</b><small>${auto("charge_stable_auto")}</small></div>
+        <div class="cs-tile"><span>Buffer timesgrense</span><b>${fmt(t.buffer_now, 2, "kWh")}</b><small>${auto("hour_buffer_auto")}</small></div>
+        <div class="cs-tile"><span>Minste endring</span><b>${fmt(t.step_now, 0, "A")}</b><small>${auto("car_step_auto")}</small></div>
+        <div class="cs-tile"><span>Timer over grensen</span><b>${fmt(t.hours_over, 0)}</b><small>siste uke</small></div>
+        <div class="cs-tile"><span>Justeringer per time</span><b>${t.avg_adjustments === null ? "–" : fmt(t.avg_adjustments, 1)}</b><small>snitt, ${t.hours_counted} timer · mål ${fmt(v.charge_adjust_target, 0)}</small></div>
+      </div>
+      ${rows ? `<ul class="tune-log">${rows}</ul>` : `<div class="nodata">Ingenting lært ennå. Det skjer etter hver hele time der bilen har ladet i minst 30 minutter med timesgrense.</div>`}
+    </section>`;
   }
 
   _bell(e) {
@@ -1336,17 +1373,24 @@ class EffektstyringPanel extends HTMLElement {
     const number = (key, label, unit, step) =>
       `<label>${label}<span class="input"><input type="number" inputmode="decimal" data-change="opt" data-type="number" data-key="${key}" value="${esc(v[key] ?? "")}" step="${step}" min="0"><em>${unit}</em></span></label>`;
     const tierField = e.settings.sections.flatMap((s) => s.fields).find((f) => f.key === "max_tier");
+    const buffer = e.tuning?.buffer_now ?? v.hour_buffer ?? 0;
     const holds =
       mode === "tier" && e.tier_limit
-        ? `holder timen under ${fmt(e.tier_limit - (v.hour_buffer || 0), 2, "kWh")}`
+        ? `holder timen under ${fmt(e.tier_limit - buffer, 2, "kWh")}`
         : mode === "fixed" && v.hour_limit > 0
-          ? `holder timen under ${fmt(v.hour_limit - (v.hour_buffer || 0), 2, "kWh")}`
+          ? `holder timen under ${fmt(v.hour_limit - buffer, 2, "kWh")}`
           : "";
     return `<div class="controls tier-controls">
       ${select("hour_mode", names, mode)}
       ${mode === "fixed" ? number("hour_limit", "Grense", "kWh", 0.1) : ""}
       ${mode === "tier" && tierField ? select("max_tier", tierField.labels, v.max_tier ?? "auto") : ""}
-      ${mode !== "off" ? number("hour_buffer", "Buffer", "kWh", 0.1) : ""}
+      ${
+        mode === "off"
+          ? ""
+          : v.hour_buffer_auto && e.tuning
+            ? `<label>Buffer<span class="auto-val">${fmt(e.tuning.buffer_now, 2, "kWh")} <small>auto</small></span></label>`
+            : number("hour_buffer", "Buffer", "kWh", 0.1)
+      }
       ${holds ? `<span class="muted small">${holds}</span>` : ""}
       ${mode === "tier" && t && t.days < 3 ? `<span class="muted small">venter på 3 døgn med data</span>` : ""}
     </div>`;
@@ -1719,6 +1763,12 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .empty { font-size: 14px; padding: 16px 0; }
 .set-note { margin: 0; line-height: 1.4; }
 .cs-page { display: grid; gap: 16px; }
+.auto-val { display: inline-flex; align-items: baseline; gap: 4px; padding: 6px 0; font-size: 14px; }
+.auto-val small { color: var(--es-muted); font-size: 11px; }
+.tune-log { list-style: none; margin: 12px 0 0; padding: 0; }
+.tune-log li { display: grid; grid-template-columns: 110px 1fr; gap: 2px 12px; padding: 6px 0; border-bottom: 1px solid var(--es-line); font-size: 13px; }
+.tune-log li small { grid-column: 2; }
+.tune-log time { color: var(--es-muted); font-variant-numeric: tabular-nums; }
 .cs-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
 .cs-tile { display: grid; gap: 2px; }
 .cs-tile span { color: var(--es-muted); font-size: 13px; }

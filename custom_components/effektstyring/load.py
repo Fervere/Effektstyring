@@ -67,8 +67,10 @@ from .const import (
     DOMAIN,
     EVENT_LOAD,
     NOMINAL_VOLTAGE,
+    OPT_ADJUST_TARGET,
     OPT_BASE_AVG,
     OPT_BATTERY_KWH,
+    OPT_BUFFER_AUTO,
     OPT_CAR_MAX,
     OPT_CAR_MIN,
     OPT_CAR_STEP,
@@ -87,6 +89,8 @@ from .const import (
     OPT_MIN_SOC,
     OPT_RESTORE_DELAY,
     OPT_SHED_DELAY,
+    OPT_STABLE_AUTO,
+    OPT_STEP_AUTO,
     OPT_TARGET_SOC,
     OPT_TIER_PRICES,
     OPT_TIERS,
@@ -98,6 +102,7 @@ from .notify import Notifier
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import TariffStatus, evaluate, parse_numbers, peaks_from_statistics
 from .timeline import Timeline
+from .tuning import AutoTuner
 from .water import WaterHeater
 
 if TYPE_CHECKING:
@@ -244,6 +249,10 @@ class LoadController:
         self.hour_estimate: float | None = None
         self.instant_allowed: float | None = None
         self._last_cmd_at: datetime | None = None
+        self.tuner = AutoTuner()
+        self._hour_charge_s = 0.0
+        self._hour_disturbed = False
+        self._hour_limit_seen: float | None = None
         self._cmd_from_w = 0.0  # bilens effekt da kommandoen ble sendt
         self._cmd_delta_w = 0.0  # endringen i W
         self._base_samples: deque[tuple[datetime, float]] = deque()
@@ -289,6 +298,7 @@ class LoadController:
             self.notifier.restore(stored.get("notifications", []))
             self.timeline.restore(stored.get("timeline", []))
             self.charge_stats.restore(stored.get("charge_stats"))
+            self.tuner.restore(stored.get("tuning"))
             self.last_month = stored.get("last_month")
         self.comfort.start()
         if not self.active:
@@ -408,6 +418,7 @@ class LoadController:
             "notifications": self.notifier.as_store(),
             "timeline": self.timeline.as_list(),
             "charge_stats": self.charge_stats.as_store(),
+            "tuning": self.tuner.as_store(),
             "last_month": self.last_month,
         }
 
@@ -607,12 +618,14 @@ class LoadController:
             hour_limit = status.hour_allows
             self.hour_source = "tier"
         self.hour_limit_used = hour_limit if self.hour_source else None
+        if self.hour_limit_used:
+            self._hour_limit_seen = self.hour_limit_used
         hour = self.rotation.hour
         if hour_limit > 0 and hour.hour_start is not None:
             this_hour = now.replace(minute=0, second=0, microsecond=0)
             used = hour.energy if hour.hour_start == this_hour else 0.0
             left = (this_hour + timedelta(hours=1) - now).total_seconds()
-            buffer = float(self.option(OPT_HOUR_BUFFER))
+            buffer = self.hour_buffer_kwh
             remaining = max(hour_limit - buffer - used, 0.0)
             # Minst 10 min i nevneren: grensen hopper ikke opp mot slutten av timen
             limits.append(remaining * 3_600_000 / max(left, HOUR_MIN_LEFT))
@@ -630,6 +643,7 @@ class LoadController:
             if (now - self._missing_since).total_seconds() >= SENSOR_TIMEOUT:
                 if not self.fault:
                     self.fault = True
+                    self._hour_disturbed = True
                     self._event("sensor_fault")
                     self._send(
                         "⚠️ Effektstyring uten måling",
@@ -770,6 +784,7 @@ class LoadController:
 
     async def _emergency(self, now: datetime, amps: float, base: float) -> None:
         """Over sikringen: bilen stopper og alle trinn kobles ut med en gang."""
+        self._hour_disturbed = True
         self._over_since = self._under_since = self._room_since = None
         if self.charger:
             self.reason = "emergency"
@@ -1154,8 +1169,8 @@ class LoadController:
         this_hour = now.replace(minute=0, second=0, microsecond=0)
         used = hour.energy if hour.hour_start == this_hour else 0.0
         left_h = max((this_hour + timedelta(hours=1) - now).total_seconds(), 1) / 3600
-        usable = limit - float(self.option(OPT_HOUR_BUFFER))
-        band = float(self.option(OPT_CHARGE_STABLE))
+        usable = limit - self.hour_buffer_kwh
+        band = self.stable_kwh
         if left_h < 1 / 6:
             band /= 2  # siste 10 min: strammere
         house = (self.base_avg_w if self.base_avg_w is not None else base) + reserve
@@ -1243,7 +1258,7 @@ class LoadController:
         ):
             self.charge_stats.hold(now, "pause")
             return  # Easee har bedt oss vente (429)
-        step = float(self.option(OPT_CAR_STEP))
+        step = float(self.car_step)
         if current is not None and not force:
             if amps > current:
                 # Litt under det som er ledig, så små svingninger ikke gir nye kall
@@ -1448,6 +1463,59 @@ class LoadController:
         iso = day.isoformat()
         self.daily_peaks[iso] = round(max(self.daily_peaks.get(iso, 0.0), energy), 3)
         self.stats.peak(energy)
+        self._tune_hour(start, energy)
+
+    def _tune_hour(self, start: datetime, energy: float) -> None:
+        """Lær av timen som er over, og nullstill tellingen for den nye."""
+        end = start + timedelta(hours=1)
+        adjustments = [
+            a
+            for a in self.charge_stats.log
+            if (t := dt_util.parse_datetime(a["time"])) and start <= t < end
+        ]
+        changes = self.tuner.close_hour(
+            start,
+            energy=energy,
+            limit=self._hour_limit_seen,
+            adjustments=adjustments,
+            charge_seconds=self._hour_charge_s,
+            disturbed=self._hour_disturbed,
+            target=float(self.option(OPT_ADJUST_TARGET)),
+            stable=self.stable_kwh,
+            buffer=self.hour_buffer_kwh,
+            step=self.car_step,
+            auto={
+                "stable": bool(self.option(OPT_STABLE_AUTO)),
+                "buffer": bool(self.option(OPT_BUFFER_AUTO)),
+                "step": bool(self.option(OPT_STEP_AUTO)),
+            },
+        )
+        for text in changes:
+            self.timeline.add("tuning", text)
+        self._hour_charge_s = 0.0
+        self._hour_disturbed = False
+        self._hour_limit_seen = None
+
+    @property
+    def stable_kwh(self) -> float:
+        """Stabiliseringsbuffer: lært eller satt."""
+        if self.option(OPT_STABLE_AUTO) and self.tuner.stable is not None:
+            return self.tuner.stable
+        return float(self.option(OPT_CHARGE_STABLE))
+
+    @property
+    def hour_buffer_kwh(self) -> float:
+        """Buffer under timesgrensen: lært eller satt."""
+        if self.option(OPT_BUFFER_AUTO) and self.tuner.buffer is not None:
+            return self.tuner.buffer
+        return float(self.option(OPT_HOUR_BUFFER))
+
+    @property
+    def car_step(self) -> int:
+        """Minste endring i ladestrøm: lært eller satt."""
+        if self.option(OPT_STEP_AUTO) and self.tuner.step is not None:
+            return self.tuner.step
+        return int(float(self.option(OPT_CAR_STEP)))
 
     def _close_month(self, month: str) -> None:
         """Ny måned: ta vare på sluttresultatet for den forrige."""
@@ -1589,6 +1657,7 @@ class LoadController:
         if not 0 < seconds <= 300:
             return
         if car_w > CAR_CHARGING_W:
+            self._hour_charge_s += seconds
             kwh = car_w * seconds / 3_600_000
             self.session_kwh += kwh
             self.stats.add("car_kwh", kwh)

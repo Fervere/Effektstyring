@@ -418,7 +418,7 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 attributes=lambda load: {
                     "tier": (s := load.tariff_status()) and s.target_label,
                     "current_tier": s and s.label,
-                    "buffer_kwh": float(load.option("hour_buffer")),
+                    "buffer_kwh": load.hour_buffer_kwh,
                     "hour_allows_kwh": s and s.hour_allows,
                     "max_tier": load.option("max_tier"),
                 },
