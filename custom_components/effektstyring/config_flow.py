@@ -1,0 +1,590 @@
+"""Oppsett i brukergrensesnittet."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.const import CONF_NAME
+from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
+from homeassistant.helpers import selector
+import voluptuous as vol
+
+from .const import (
+    CONF_BLOCKERS,
+    CONF_CHARGER,
+    CONF_CHARGER_CAP,
+    CONF_CHARGER_POWER,
+    CONF_CHARGER_STATUS,
+    CONF_COMFORT,
+    CONF_CURRENT,
+    CONF_FUSE,
+    CONF_GROUP_A,
+    CONF_GROUP_B,
+    CONF_HEATER_POWER,
+    CONF_HOUSE_POWER,
+    CONF_LABEL_LOW,
+    CONF_LABEL_MEDIUM,
+    CONF_POWER_A,
+    CONF_POWER_B,
+    CONF_PRICE,
+    CONF_SETBACK_ENTITIES,
+    CONF_SOC,
+    CONF_VOLTAGE,
+    CONF_WATER_HEATER,
+    CONF_WATER_POWER,
+    CONF_WATER_TEMP,
+    CONF_WORKDAY,
+    DEFAULT_FUSE,
+    DEFAULTS,
+    DOMAIN,
+    INTERVALS,
+    NOTIFY_PRIORITIES,
+    OPT_ALARM_DELAY,
+    OPT_BATTERY_KWH,
+    OPT_CAR_MAX,
+    OPT_CAR_MIN,
+    OPT_CAR_STEP,
+    OPT_CHEAP_END,
+    OPT_CHEAP_START,
+    OPT_COLD_LIMIT,
+    OPT_COMFORT_TEMPS,
+    OPT_COMFORT_TIMES,
+    OPT_HOUR_BUFFER,
+    OPT_HOUR_LIMIT,
+    OPT_INTERVAL,
+    OPT_MARGIN,
+    OPT_MAX_CURRENT,
+    OPT_MAX_POWER,
+    OPT_NEED,
+    OPT_NOTIFY,
+    OPT_NOTIFY_ALARM,
+    OPT_NOTIFY_ALL,
+    OPT_NOTIFY_SCRIPT,
+    OPT_NOTIFY_TTS,
+    OPT_NOTIFY_WARNING,
+    OPT_PAUSE,
+    OPT_RESTORE_DELAY,
+    OPT_SCRIPT_ENABLED,
+    OPT_SCRIPT_MIN,
+    OPT_SETBACK_DEG,
+    OPT_SETBACK_KWH,
+    OPT_SETBACK_UNTIL,
+    OPT_SHED_DELAY,
+    OPT_TIER_PRICES,
+    OPT_TIERS,
+    OPT_WARM_LIMIT,
+    OPT_WATER_FINISH_W,
+    OPT_WATER_HOURS,
+    OPT_WATER_MAX_TEMP,
+    OPT_WATER_MIN_TEMP,
+    OPT_WATER_MODE,
+    OPT_WATER_OFF_WINDOWS,
+    OPT_WATER_ORDER,
+    OPT_WATER_POWER,
+    OPT_WATER_YIELD,
+)
+from .controller import find_power_sensor
+from .notify import notify_services
+
+
+def _entities(domain: str | list[str], **kwargs: Any) -> selector.EntitySelector:
+    return selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=domain, **kwargs)
+    )
+
+
+def _heaters(exclude: list[str]) -> selector.EntitySelector:
+    return _entities("climate", multiple=True, exclude_entities=sorted(exclude))
+
+
+# Overstyring av gruppeeffekten. Uten den brukes summen av ovnenes sensorer.
+GROUP_POWER_SCHEMA = {
+    vol.Optional(CONF_POWER_A): _entities(
+        "sensor", device_class="power", multiple=True
+    ),
+    vol.Optional(CONF_POWER_B): _entities(
+        "sensor", device_class="power", multiple=True
+    ),
+}
+
+SENSOR_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_HOUSE_POWER): _entities("sensor", device_class="power"),
+        vol.Optional(CONF_BLOCKERS): _entities(
+            ["input_boolean", "binary_sensor", "switch"], multiple=True
+        ),
+    }
+)
+
+
+LOAD_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_CURRENT): _entities("sensor", device_class="current"),
+        vol.Optional(CONF_VOLTAGE): _entities("sensor", device_class="voltage"),
+        vol.Required(CONF_FUSE, default=DEFAULT_FUSE): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=10,
+                max=125,
+                step=1,
+                unit_of_measurement="A",
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        ),
+        vol.Optional(CONF_LABEL_LOW): selector.LabelSelector(),
+        vol.Optional(CONF_LABEL_MEDIUM): selector.LabelSelector(),
+    }
+)
+
+CHARGER_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_CHARGER): selector.DeviceSelector(
+            selector.DeviceSelectorConfig(integration="easee")
+        ),
+        vol.Optional(CONF_CHARGER_STATUS): _entities("sensor"),
+        vol.Optional(CONF_CHARGER_POWER): _entities("sensor", device_class="power"),
+        vol.Optional(CONF_SOC): _entities("sensor", device_class="battery"),
+        vol.Optional(CONF_WORKDAY): _entities("binary_sensor"),
+        vol.Optional(CONF_CHARGER_CAP): _entities(["sensor", "input_number", "number"]),
+        vol.Optional(CONF_PRICE): _entities("sensor"),
+    }
+)
+
+
+EXTRAS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_WATER_HEATER): _entities(
+            ["switch", "input_boolean", "water_heater", "climate"]
+        ),
+        vol.Optional(CONF_WATER_POWER): _entities("sensor", device_class="power"),
+        vol.Optional(CONF_WATER_TEMP): _entities("sensor", device_class="temperature"),
+        vol.Optional(CONF_COMFORT): _entities("climate"),
+        vol.Optional(CONF_SETBACK_ENTITIES): _entities("climate", multiple=True),
+    }
+)
+
+
+def _validate_load(data: dict[str, Any]) -> dict[str, str]:
+    """Lader krever måling, status og effekt."""
+    if not data.get(CONF_CHARGER):
+        return {}
+    if not (data.get(CONF_CURRENT) or data.get(CONF_HOUSE_POWER)):
+        return {"base": "charger_needs_meter"}
+    if not (data.get(CONF_CHARGER_STATUS) and data.get(CONF_CHARGER_POWER)):
+        return {"base": "charger_incomplete"}
+    return {}
+
+
+def _number(minimum: float, maximum: float, step: float, unit: str) -> Any:
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=minimum,
+            max=maximum,
+            step=step,
+            unit_of_measurement=unit,
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+
+
+class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Veiviser: velg ovner, deretter sensorer og sperrer."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        """Samle data mellom stegene."""
+        self._data: dict[str, Any] = {}
+        self._title = "Effektstyring"
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Innstillinger."""
+        return EffektstyringOptionsFlow()
+
+    def _own_entry_id(self) -> str | None:
+        if self.source == "reconfigure":
+            return self._get_reconfigure_entry().entry_id
+        return None
+
+    def _used_elsewhere(self) -> set[str]:
+        """Ovner som allerede er i en annen oppføring."""
+        used: set[str] = set()
+        for entry in self._async_current_entries():
+            if entry.entry_id != self._own_entry_id():
+                used |= {*entry.data[CONF_GROUP_A], *entry.data[CONF_GROUP_B]}
+        return used
+
+    def _validate_group(
+        self, heaters: list[str], other: list[str] | None = None
+    ) -> dict[str, str]:
+        group = set(heaters or [])
+        if not group:
+            return {"base": "empty_group"}
+        if other and group & set(other):
+            return {"base": "overlap"}
+        if group & self._used_elsewhere():
+            return {"base": "heater_in_use"}
+        return {}
+
+    async def async_step_group_b(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Gruppe B: ovnene i gruppe A vises ikke."""
+        group_a = list(self._data[CONF_GROUP_A])
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = self._validate_group(user_input.get(CONF_GROUP_B), group_a)
+            if not errors:
+                self._data[CONF_GROUP_B] = user_input[CONF_GROUP_B]
+                if self.source == "reconfigure":
+                    return await self.async_step_heater_power()
+                return await self.async_step_sensors()
+        current = user_input or {
+            CONF_GROUP_B: [
+                h for h in self._data.get(CONF_GROUP_B) or [] if h not in group_a
+            ]
+        }
+        schema = vol.Schema(
+            {vol.Required(CONF_GROUP_B): _heaters([*group_a, *self._used_elsewhere()])}
+        )
+        return self.async_show_form(
+            step_id="group_b",
+            data_schema=self.add_suggested_values_to_schema(schema, current),
+            errors=errors,
+        )
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Steg 1: navn og gruppe A."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = self._validate_group(user_input.get(CONF_GROUP_A))
+            if not errors:
+                self._title = user_input.pop(CONF_NAME).strip() or self._title
+                self._data = {**self._data, **user_input}
+                return await self.async_step_group_b()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default=self._title): str,
+                vol.Required(CONF_GROUP_A): _heaters(list(self._used_elsewhere())),
+            }
+        )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
+            errors=errors,
+        )
+
+    async def async_step_sensors(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Steg 2: effektsensorer og sperrer (valgfritt)."""
+        if user_input is not None:
+            self._data.update(user_input)
+            return await self.async_step_heater_power()
+        return self.async_show_form(step_id="sensors", data_schema=SENSOR_SCHEMA)
+
+    def _power_schema(self, heaters: list[str]) -> vol.Schema:
+        return vol.Schema(
+            {
+                vol.Optional(heater): _entities("sensor", device_class="power")
+                for heater in heaters
+            }
+        )
+
+    def _power_suggestions(
+        self, heaters: list[str], current: dict[str, str]
+    ) -> dict[str, str]:
+        found = {}
+        for heater in heaters:
+            if sensor := current.get(heater) or find_power_sensor(self.hass, heater):
+                found[heater] = sensor
+        return found
+
+    async def async_step_heater_power(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Effektsensor per ovn (forslag fra samme enhet)."""
+        heaters = [*self._data[CONF_GROUP_A], *self._data[CONF_GROUP_B]]
+        current = self._data.get(CONF_HEATER_POWER) or {}
+        found = self._power_suggestions(heaters, current)
+        reconfigure = self.source == "reconfigure"
+        # Første oppsett: spør bare om ovnene der sensoren ikke ble funnet
+        ask = heaters if reconfigure else [h for h in heaters if h not in found]
+        if user_input is None and not ask:
+            user_input = {}
+        if user_input is not None:
+            chosen = {} if reconfigure else dict(found)
+            chosen.update({k: v for k, v in user_input.items() if k in heaters and v})
+            self._data[CONF_HEATER_POWER] = chosen
+            if reconfigure:
+                return self.async_update_and_abort(
+                    self._get_reconfigure_entry(), data=self._data
+                )
+            return await self.async_step_load()
+        return self.async_show_form(
+            step_id="heater_power",
+            data_schema=self.add_suggested_values_to_schema(
+                self._power_schema(ask), found
+            ),
+            description_placeholders={
+                "found": ", ".join(self._name(h) for h in heaters if h in found) or "–"
+            },
+        )
+
+    def _name(self, entity_id: str) -> str:
+        state = self.hass.states.get(entity_id)
+        return state.name if state else entity_id
+
+    async def async_step_load(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Steg 3: sikring og prioriterte laster."""
+        if user_input is not None:
+            self._data.update(user_input)
+            return await self.async_step_charger()
+        return self.async_show_form(step_id="load", data_schema=LOAD_SCHEMA)
+
+    async def async_step_charger(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Steg 4: billader (valgfritt)."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate_load({**self._data, **user_input})
+            if not errors:
+                self._data.update(user_input)
+                return await self.async_step_extras()
+        return self.async_show_form(
+            step_id="charger",
+            data_schema=self.add_suggested_values_to_schema(
+                CHARGER_SCHEMA, user_input or {}
+            ),
+            errors=errors,
+        )
+
+    async def async_step_extras(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Steg 6: bereder og varmepumpe (valgfritt)."""
+        if user_input is not None:
+            return self.async_create_entry(
+                title=self._title,
+                data={**self._data, **user_input},
+                options=dict(DEFAULTS),
+            )
+        return self.async_show_form(step_id="extras", data_schema=EXTRAS_SCHEMA)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Endre ovner, sensorer og sperrer."""
+        entry = self._get_reconfigure_entry()
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_GROUP_A): _heaters(list(self._used_elsewhere())),
+                **SENSOR_SCHEMA.schema,
+                **GROUP_POWER_SCHEMA,
+                **LOAD_SCHEMA.schema,
+                **CHARGER_SCHEMA.schema,
+                **EXTRAS_SCHEMA.schema,
+            }
+        )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = self._validate_group(
+                user_input.get(CONF_GROUP_A)
+            ) or _validate_load(user_input)
+            if not errors:
+                # Videre til gruppe B og effektsensorer per ovn; lagres der
+                self._data = {
+                    **user_input,
+                    CONF_GROUP_B: entry.data.get(CONF_GROUP_B) or [],
+                    CONF_HEATER_POWER: entry.data.get(CONF_HEATER_POWER) or {},
+                }
+                return await self.async_step_group_b()
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or entry.data
+            ),
+            errors=errors,
+        )
+
+
+def _time() -> Any:
+    return selector.TimeSelector()
+
+
+def _text() -> Any:
+    return selector.TextSelector()
+
+
+OPTION_SECTIONS: dict[str, dict[str, Any]] = {
+    "rotation": {
+        OPT_INTERVAL: selector.SelectSelector(
+            selector.SelectSelectorConfig(options=INTERVALS, translation_key="interval")
+        ),
+        OPT_PAUSE: _number(0, 300, 1, "s"),
+        OPT_NEED: _number(0, 3, 0.1, "°"),
+        OPT_COLD_LIMIT: _number(0, 15, 0.1, "°"),
+        OPT_WARM_LIMIT: _number(0, 15, 0.1, "°"),
+        OPT_ALARM_DELAY: _number(0, 720, 1, "min"),
+    },
+    "limits": {
+        OPT_MAX_CURRENT: _number(10, 125, 1, "A"),
+        OPT_MAX_POWER: _number(0, 50000, 100, "W"),
+        OPT_HOUR_LIMIT: _number(0, 100, 0.1, "kWh"),
+        OPT_HOUR_BUFFER: _number(0, 5, 0.1, "kWh"),
+        OPT_SHED_DELAY: _number(0, 300, 1, "s"),
+        OPT_RESTORE_DELAY: _number(1, 120, 1, "min"),
+        OPT_MARGIN: _number(0, 10000, 100, "W"),
+    },
+    "tariff": {
+        OPT_TIERS: _text(),
+        OPT_TIER_PRICES: _text(),
+    },
+    "car": {
+        OPT_CAR_MIN: _number(6, 16, 1, "A"),
+        OPT_CAR_MAX: _number(6, 32, 1, "A"),
+        OPT_CAR_STEP: _number(1, 10, 1, "A"),
+        OPT_CHEAP_START: _number(0, 23, 1, "h"),
+        OPT_CHEAP_END: _number(0, 23, 1, "h"),
+        OPT_BATTERY_KWH: _number(10, 200, 1, "kWh"),
+    },
+    "water": {
+        OPT_WATER_MODE: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=["auto", "schedule"], translation_key="water_mode"
+            )
+        ),
+        OPT_WATER_OFF_WINDOWS: _text(),
+        OPT_WATER_ORDER: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=["last", "first"], translation_key="water_order"
+            )
+        ),
+        OPT_WATER_YIELD: selector.BooleanSelector(),
+        OPT_WATER_FINISH_W: _number(0, 500, 5, "W"),
+        OPT_WATER_HOURS: _number(0, 24, 0.5, "h"),
+        OPT_WATER_MIN_TEMP: _number(30, 80, 1, "°C"),
+        OPT_WATER_MAX_TEMP: _number(40, 90, 1, "°C"),
+        OPT_WATER_POWER: _number(500, 6000, 100, "W"),
+    },
+    "comfort": {
+        **{
+            key: (_time() if key.endswith("time") else _number(5, 30, 0.5, "°C"))
+            for pair in zip(OPT_COMFORT_TIMES, OPT_COMFORT_TEMPS, strict=True)
+            for key in pair
+        },
+        OPT_SETBACK_DEG: _number(0.5, 6, 0.5, "°"),
+        OPT_SETBACK_KWH: _number(1, 80, 1, "kWh"),
+        OPT_SETBACK_UNTIL: _time(),
+    },
+    "notify": {
+        # Mottakerlistene fylles med tjenestene som finnes (se _notify_fields)
+        vol.Optional(OPT_NOTIFY_ALL): None,
+        vol.Optional(OPT_NOTIFY_WARNING): None,
+        vol.Optional(OPT_NOTIFY_ALARM): None,
+        vol.Required(OPT_SCRIPT_ENABLED): selector.BooleanSelector(),
+        vol.Optional(OPT_NOTIFY_SCRIPT): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="script")
+        ),
+        vol.Required(OPT_SCRIPT_MIN): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=NOTIFY_PRIORITIES, translation_key="notify_priority"
+            )
+        ),
+        vol.Required(OPT_NOTIFY_TTS): selector.BooleanSelector(),
+    },
+}
+NOTIFY_LISTS = (OPT_NOTIFY_ALL, OPT_NOTIFY_WARNING, OPT_NOTIFY_ALARM)
+
+
+def _notify_list(value: Any) -> list[str]:
+    """Liste med notify-tjenester uten «notify.» foran."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = value.replace(";", ",").split(",")
+    return [str(v).strip().removeprefix("notify.") for v in value if str(v).strip()]
+
+
+def _receiver_selector(choices: list[str]) -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=choices,
+            multiple=True,
+            custom_value=True,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
+class EffektstyringOptionsFlow(OptionsFlow):
+    """Innstillinger i sammenleggbare seksjoner."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Vis innstillinger."""
+        if user_input is not None:
+            flat: dict[str, Any] = {}
+            for key, value in user_input.items():
+                if isinstance(value, dict):
+                    flat.update(value)
+                else:
+                    flat[key] = value
+            # Tømte valgfrie felt skal fjernes, ikke beholde gammel verdi
+            for fields in OPTION_SECTIONS.values():
+                for key in fields:
+                    if isinstance(key, vol.Optional) and str(key) not in flat:
+                        flat[str(key)] = ""
+            for key in NOTIFY_LISTS:
+                flat[key] = _notify_list(flat.get(key))
+            flat[OPT_NOTIFY] = ""  # gammel enkeltmottaker er flyttet til listene
+            for key in (OPT_SETBACK_UNTIL, *OPT_COMFORT_TIMES):
+                if isinstance(flat.get(key), str):
+                    flat[key] = flat[key][:5]
+            # Behold verdier som styres fra entiteter (lademodus o.l.)
+            return self.async_create_entry(data={**self.config_entry.options, **flat})
+        current = {**DEFAULTS, **self.config_entry.options}
+        # Overgang: én gammel notify-tjeneste blir mottaker av alle varsler
+        if legacy := _notify_list(current.get(OPT_NOTIFY)):
+            current[OPT_NOTIFY_ALL] = list(
+                dict.fromkeys([*_notify_list(current.get(OPT_NOTIFY_ALL)), *legacy])
+            )
+        chosen = [n for k in NOTIFY_LISTS for n in _notify_list(current.get(k))]
+        choices = sorted({*notify_services(self.hass), *chosen})
+        schema: dict[Any, Any] = {}
+        suggested: dict[str, dict[str, Any]] = {}
+        for name, fields in OPTION_SECTIONS.items():
+            inner = {}
+            for key, field in fields.items():
+                raw = str(key)
+                marker = key if isinstance(key, vol.Marker) else vol.Required(raw)
+                inner[marker] = _receiver_selector(choices) if field is None else field
+            schema[vol.Required(name)] = section(
+                vol.Schema(inner), {"collapsed": name not in ("limits",)}
+            )
+            suggested[name] = {
+                str(k): current.get(str(k))
+                for k in fields
+                if current.get(str(k)) not in (None, "", [])
+            }
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(schema), suggested
+            ),
+        )

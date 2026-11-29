@@ -1,0 +1,161 @@
+{
+  "entity": {
+    "sensor": {
+      "status": {
+        "default": "mdi:autorenew",
+        "state": {
+          "blocked": "mdi:hand-back-left",
+          "disabled": "mdi:pause-circle",
+          "switching": "mdi:swap-horizontal"
+        }
+      },
+      "active_group": {
+        "default": "mdi:alpha-a-circle",
+        "state": {
+          "b": "mdi:alpha-b-circle"
+        }
+      },
+      "rotations_today": {
+        "default": "mdi:counter"
+      },
+      "deviation_count": {
+        "default": "mdi:thermometer-alert"
+      },
+      "heater_share": {
+        "default": "mdi:chart-pie"
+      },
+      "hour_energy": {
+        "default": "mdi:lightning-bolt"
+      },
+      "hour_projected": {
+        "default": "mdi:chart-timeline-variant"
+      },
+      "allowed_power": {
+        "default": "mdi:gauge"
+      },
+      "free_power": {
+        "default": "mdi:gauge-empty"
+      },
+      "load_level": {
+        "default": "mdi:stairs-down",
+        "state": {
+          "0": "mdi:check-circle-outline"
+        }
+      },
+      "capacity": {
+        "default": "mdi:transmission-tower"
+      },
+      "charger_current": {
+        "default": "mdi:ev-plug-type2"
+      },
+      "charge_status": {
+        "default": "mdi:ev-station",
+        "state": {
+          "charging": "mdi:battery-charging",
+          "waiting": "mdi:clock-outline",
+          "emergency": "mdi:alert-octagon",
+          "sensor_fault": "mdi:alert"
+        }
+      },
+      "heater_budget": {
+        "default": "mdi:radiator"
+      },
+      "extra_heaters": {
+        "default": "mdi:radiator-disabled"
+      },
+      "capacity_tier": {
+        "default": "mdi:stairs"
+      },
+      "capacity_cost": {
+        "default": "mdi:cash"
+      },
+      "hour_allows": {
+        "default": "mdi:timer-sand-complete"
+      },
+      "week_stats": {
+        "default": "mdi:chart-box-outline"
+      },
+      "water_status": {
+        "default": "mdi:water-boiler",
+        "state": {
+          "shed": "mdi:water-boiler-off",
+          "waiting": "mdi:water-boiler-auto"
+        }
+      },
+      "water_hours": {
+        "default": "mdi:clock-outline"
+      },
+      "charge_plan": {
+        "default": "mdi:calendar-clock"
+      },
+      "charge_finish": {
+        "default": "mdi:battery-clock"
+      },
+      "charge_kwh_left": {
+        "default": "mdi:battery-arrow-up"
+      },
+      "charge_cost": {
+        "default": "mdi:cash-fast"
+      },
+      "last_notification": {
+        "default": "mdi:bell-outline"
+      }
+    },
+    "number": {
+      "max_current": {
+        "default": "mdi:current-ac"
+      },
+      "max_power": {
+        "default": "mdi:flash-alert"
+      },
+      "hour_limit": {
+        "default": "mdi:timer-sand"
+      },
+      "car_max_amps": {
+        "default": "mdi:ev-plug-type2"
+      },
+      "min_soc": {
+        "default": "mdi:battery-alert"
+      },
+      "target_soc": {
+        "default": "mdi:battery-charging-80"
+      }
+    },
+    "binary_sensor": {
+      "load_active": {
+        "default": "mdi:stairs-down",
+        "state": {
+          "off": "mdi:check"
+        }
+      }
+    },
+    "switch": {
+      "auto_hour": {
+        "default": "mdi:auto-mode"
+      },
+      "comfort": {
+        "default": "mdi:home-thermometer"
+      },
+      "setback": {
+        "default": "mdi:weather-night"
+      },
+      "notify_script": {
+        "default": "mdi:script-text-outline",
+        "state": {
+          "off": "mdi:script-outline"
+        }
+      }
+    }
+  },
+  "services": {
+    "rotate_now": {
+      "service": "mdi:swap-horizontal"
+    },
+    "set_active_group": {
+      "service": "mdi:radiator"
+    },
+    "generate_dashboard": {
+      "service": "mdi:view-dashboard"
+    }
+  }
+}

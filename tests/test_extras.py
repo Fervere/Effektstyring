@@ -1,0 +1,774 @@
+"""Tester for bereder, kapasitetsledd, ladeplan, komfortplan og statistikk."""
+
+from datetime import timedelta
+
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+
+from custom_components.effektstyring.const import DEFAULTS, DOMAIN
+from custom_components.effektstyring.tariff import evaluate, parse_numbers
+
+from .conftest import A, B
+from .test_load import V, meter, state
+
+P = "effektstyring"
+TIERS = [2, 5, 10, 15, 20]
+PRICES = [170, 290, 465, 715, 965, 1215]
+
+
+# ------------------------------------------------------------------ kapasitetsledd
+
+
+def test_parse_numbers():
+    assert parse_numbers("2, 5;10,x") == [2, 5, 10]
+
+
+def test_tariff_free_up_to_third_highest():
+    status = evaluate(
+        {"2026-12-01": 6, "2026-12-02": 5, "2026-12-03": 4},
+        0,
+        "2026-12-04",
+        TIERS,
+        PRICES,
+    )
+    assert status.label == "2–5 kWh"
+    assert status.cost == 290
+    assert status.hour_allows == pytest.approx(4, abs=0.01)
+    assert "tredje høyeste" in status.reason
+
+
+def test_tariff_room_inside_higher_tier():
+    status = evaluate(
+        {"2026-12-01": 6, "2026-12-02": 5, "2026-12-03": 4.5},
+        0,
+        "2026-12-04",
+        TIERS,
+        PRICES,
+    )
+    assert status.label == "5–10 kWh"
+    assert status.hour_allows == pytest.approx(19, abs=0.01)  # (6+5+x)/3 <= 10
+    assert status.next_cost == 715
+
+
+def test_tariff_top_tier_is_unlimited():
+    status = evaluate(
+        {"2026-12-01": 30, "2026-12-02": 25, "2026-12-03": 22},
+        0,
+        "2026-12-04",
+        TIERS,
+        PRICES,
+    )
+    assert status.label == "over 20 kWh"
+    assert status.hour_allows >= 50
+
+
+# ------------------------------------------------------------------ oppsett
+
+
+@pytest.fixture
+async def full_entry(hass, calls, easee, freezer):
+    """Med bereder, varmepumpe og nattsenk."""
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    freezer.move_to("2026-12-02 23:00:05+01:00")
+    log = calls
+
+    async def switch(call):
+        log.append((f"input_boolean.{call.service}", call.data["entity_id"]))
+        ids = call.data["entity_id"]
+        for entity_id in [ids] if isinstance(ids, str) else ids:
+            hass.states.async_set(
+                entity_id, "on" if call.service == "turn_on" else "off"
+            )
+
+    async def set_temperature(call):
+        log.append(
+            ("set_temperature", call.data["entity_id"], call.data["temperature"])
+        )
+        ids = call.data["entity_id"]
+        for entity_id in [ids] if isinstance(ids, str) else ids:
+            old = hass.states.get(entity_id)
+            hass.states.async_set(
+                entity_id,
+                old.state,
+                {**old.attributes, "temperature": call.data["temperature"]},
+            )
+
+    hass.services.async_register("input_boolean", "turn_on", switch)
+    hass.services.async_register("input_boolean", "turn_off", switch)
+    hass.services.async_register("climate", "set_temperature", set_temperature)
+    hass.states.async_set("input_boolean.bereder", "off")
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    hass.states.async_set(
+        "climate.vp", "heat", {"temperature": 22, "current_temperature": 21}
+    )
+    hass.states.async_set("sensor.lader_status", "charging")
+    hass.states.async_set("sensor.soc", "50", {"unit_of_measurement": "%"})
+    hass.states.async_set("binary_sensor.arbeidsdag", "on")
+    await meter(hass, 3000)
+    config = MockConfigEntry(
+        domain=DOMAIN,
+        title="Effektstyring",
+        data={
+            "group_a": A,
+            "group_b": B,
+            "house_power": "sensor.hus",
+            "current_sensor": "sensor.l1",
+            "fuse_amps": 50,
+            "charger_device": "lader123",
+            "charger_status": "sensor.lader_status",
+            "charger_power": "sensor.lader_effekt",
+            "soc_sensor": "sensor.soc",
+            "workday_sensor": "binary_sensor.arbeidsdag",
+            "water_heater": "input_boolean.bereder",
+            "water_power": "sensor.bereder_w",
+            "comfort_entity": "climate.vp",
+            "setback_entities": ["climate.vp"],
+        },
+        options={
+            **DEFAULTS,
+            "pause": 0,
+            "charge_mode": "on",
+            "hour_limit": 0,
+            "setback_enabled": True,
+            "notify_service": "notify.test",
+        },
+    )
+    messages = []
+
+    async def notify(call):
+        messages.append(call.data)
+
+    hass.services.async_register("notify", "test", notify)
+    config.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config.entry_id)
+    await hass.async_block_till_done()
+    config.messages = messages
+    return config
+
+
+async def tick(hass, freezer, seconds=10, base=3000, car=0):
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await meter(hass, base, car)
+
+
+# ------------------------------------------------------------------ bereder
+
+
+async def test_water_heater_needed_goes_before_car(hass, full_entry):
+    # Ingen driftstid ennå i døgnet, billig time: må varme selv om bilen lader
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "needed"
+
+
+async def test_water_heater_needed_late_in_day(hass, full_entry, calls, freezer):
+    load = full_entry.runtime_data.load
+    freezer.move_to("2026-12-03 09:30:00+01:00")  # dyrt, 2,5 t igjen av døgnet
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    load.water.runtime = 0
+    await tick(hass, freezer)
+    assert load.water.needed(freezer_now(load)) is True
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "needed"
+
+
+def freezer_now(load):
+    from homeassistant.util import dt as dt_util
+
+    return dt_util.utcnow()
+
+
+# ------------------------------------------------------------------ ladeplan
+
+
+async def test_departure_plan_spreads_over_cheap_hours(
+    hass, full_entry, easee, freezer
+):
+    load = full_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "charge_mode": "plan", "target_soc": 80},
+    )
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 70)
+    # 30 % av 78 kWh / 0,9 = 26 kWh over 23:00-06:00 (7 t) * 1,1 = 4086 W = 18 A
+    assert load.plan["need_kwh"] == pytest.approx(26.0, abs=0.1)
+    assert load.plan["amps"] == 18
+    assert easee[-1]["current_p1"] == 18
+    assert state(hass, f"sensor.{P}_ladestatus") == "planned"
+    # Litt høyere batterinivå: planen endres ikke for 1 A
+    hass.states.async_set("sensor.soc", "51", {"unit_of_measurement": "%"})
+    await tick(hass, freezer, 70)
+    assert easee[-1]["current_p1"] == 18
+
+
+async def test_departure_plan_waits_in_expensive_hours(
+    hass, full_entry, easee, freezer
+):
+    freezer.move_to("2026-12-03 15:00:00+01:00")
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "charge_mode": "plan"}
+    )
+    await hass.async_block_till_done()
+    await tick(hass, freezer)
+    assert state(hass, f"sensor.{P}_ladestatus") == "waiting"
+
+
+# ------------------------------------------------------------------ komfort og nattsenk
+
+
+async def test_setback_while_car_charges_then_restore(hass, full_entry, calls, freezer):
+    await tick(hass, freezer, 10, 3000, 31)
+    assert state(hass, f"binary_sensor.{P}_nattsenk") == "on"
+    assert hass.states.get("climate.vp").attributes["temperature"] == 20
+    # 7130 W i 85 min = 10,1 kWh
+    for _ in range(85 * 6):
+        await tick(hass, freezer, 10, 3000, 31)
+    assert state(hass, f"binary_sensor.{P}_nattsenk") == "off"
+    assert hass.states.get("climate.vp").attributes["temperature"] == 22
+    # Bare én gang per natt
+    await tick(hass, freezer, 10, 3000, 31)
+    assert hass.states.get("climate.vp").attributes["temperature"] == 22
+
+
+async def test_setback_respects_manual_change(hass, full_entry, calls, freezer):
+    await tick(hass, freezer, 10, 3000, 31)
+    old = hass.states.get("climate.vp")
+    hass.states.async_set(
+        "climate.vp", old.state, {**old.attributes, "temperature": 23}
+    )
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {"entity_id": f"switch.{P}_nattsenk_under_lading"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.vp").attributes["temperature"] == 23
+
+
+async def test_comfort_schedule(hass, full_entry, calls, freezer):
+    freezer.move_to("2026-12-03 04:59:58+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    calls.clear()
+    freezer.move_to("2026-12-03 05:00:00.6+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert ("set_temperature", "climate.vp", 22.0) in calls
+    freezer.move_to("2026-12-03 08:00:00.6+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.vp").attributes["temperature"] == 20
+
+
+# ------------------------------------------------------------------ statistikk og varsler
+
+
+async def test_summary_button_and_stats(hass, full_entry, freezer):
+    await tick(hass, freezer, 10, 3000, 31)
+    await tick(hass, freezer, 60, 3000, 31)
+    await hass.services.async_call(
+        "button", "press", {"entity_id": f"button.{P}_send_oppsummering"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    summary = [m for m in full_entry.messages if "Ukesoppsummering" in m["title"]]
+    assert summary and "Billading" in summary[-1]["message"]
+    stats = hass.states.get(f"sensor.{P}_ukestatistikk").attributes
+    assert stats["car_kwh"] > 0.1
+
+
+async def test_hour_allows_sensor_and_auto_limit(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.daily_peaks = {"2026-12-01": 6, "2026-12-02": 5, "2026-12-03": 4.5}
+    freezer.move_to("2026-12-04 12:00:05+01:00")
+    await tick(hass, freezer)
+    assert state(hass, f"sensor.{P}_kapasitetstrinn") == "5–10 kWh"
+    assert float(state(hass, f"sensor.{P}_timen_taler")) == pytest.approx(19, abs=0.01)
+    assert "tåler" in hass.states.get(f"sensor.{P}_timen_taler").attributes["reason"]
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": f"switch.{P}_automatisk_timesgrense"},
+        blocking=True,
+    )
+    await tick(hass, freezer)
+    # 19 kWh - 0,5 buffer over resten av timen gir mer enn 45 A: strømmen styrer
+    assert float(state(hass, f"sensor.{P}_tillatt_effekt")) == pytest.approx(
+        45 * V, rel=0.01
+    )
+
+
+async def test_dashboard_with_everything(hass, full_entry):
+    import yaml
+
+    response = await hass.services.async_call(
+        DOMAIN, "generate_dashboard", {}, blocking=True, return_response=True
+    )
+    found: list[str] = []
+
+    def walk(node, key=None):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, k)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, key)
+        elif key in ("entity", "entities") and isinstance(node, str):
+            found.append(node)
+
+    config = yaml.safe_load(response["yaml"])
+    walk(config)
+    titles = [
+        c["heading"]
+        for s in config["views"][0]["sections"]
+        for c in s["cards"]
+        if c.get("type") == "heading"
+    ]
+    assert {"Kapasitetsledd", "Varmtvannsbereder", "Komfort", "Billading"} <= set(
+        titles
+    )
+    assert f"time.{P}_avreise" in found
+    assert not [e for e in found if hass.states.get(e) is None]
+
+
+def test_tariff_early_month_divides_by_three():
+    status = evaluate({}, 0, "2026-12-01", TIERS, PRICES)
+    assert status.days == 0
+    assert status.hour_allows == pytest.approx(6, abs=0.01)  # (x + 0 + 0) / 3 <= 2
+    assert "venter" in status.reason
+
+
+async def test_auto_hour_limit_waits_for_three_days(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "auto_hour_limit": True}
+    )
+    load.daily_peaks = {}
+    freezer.move_to("2026-12-01 12:00:05+01:00")
+    await tick(hass, freezer)
+    assert load.level == 0
+    assert load.allowed == pytest.approx(45 * V, rel=0.01)
+
+
+async def test_setback_restored_when_setpoint_returns(hass, full_entry, freezer):
+    await tick(hass, freezer, 10, 3000, 31)
+    assert hass.states.get("climate.vp").attributes["temperature"] == 20
+    # Av og skjuler settpunktet mens senkingen avsluttes
+    hass.states.async_set("climate.vp", "off", {"current_temperature": 21})
+    for _ in range(85 * 6):
+        await tick(hass, freezer, 10, 3000, 31)
+    comfort = full_entry.runtime_data.load.comfort
+    assert comfort.active is False
+    assert "climate.vp" in comfort.lowered  # venter på å kunne settes tilbake
+    hass.states.async_set(
+        "climate.vp", "heat", {"temperature": 20, "current_temperature": 21}
+    )
+    await tick(hass, freezer, 10, 3000, 31)
+    assert hass.states.get("climate.vp").attributes["temperature"] == 22
+    assert not comfort.lowered
+
+
+async def test_meter_fault_turns_water_heater_off(hass, full_entry, freezer):
+    assert state(hass, "input_boolean.bereder") == "on"
+    for entity_id in ("sensor.hus", "sensor.l1"):
+        hass.states.async_set(entity_id, "unavailable")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert state(hass, "input_boolean.bereder") == "off"
+
+
+async def test_plan_with_bad_departure_falls_back(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "departure": "25:99"}
+    )
+    await hass.async_block_till_done()
+    assert dt_util.as_local(load._departure(dt_util.utcnow())).hour == 7
+
+
+async def schedule_mode(hass, entry):
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "water_mode": "schedule"}
+    )
+    await hass.async_block_till_done()
+
+
+async def test_water_schedule_finishes_heating_before_off(
+    hass, full_entry, calls, freezer
+):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await schedule_mode(hass, full_entry)
+    freezer.move_to("2026-12-03 16:59:00+01:00")  # torsdag
+    hass.states.async_set("input_boolean.bereder", "on")
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    await tick(hass, freezer, 70)  # 17:00:10
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "finishing"
+    hass.states.async_set("sensor.bereder_w", "30", {"unit_of_measurement": "W"})
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert state(hass, f"sensor.{P}_bereder_status") == "scheduled_off"
+
+
+async def test_water_schedule_gives_up_waiting_after_an_hour(hass, full_entry, freezer):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await schedule_mode(hass, full_entry)
+    freezer.move_to("2026-12-03 17:00:05+01:00")
+    hass.states.async_set("input_boolean.bereder", "on")
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "on"
+    for _ in range(61):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+
+
+async def test_water_schedule_on_at_night_and_weekend(hass, full_entry, freezer):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await schedule_mode(hass, full_entry)
+    hass.states.async_set("input_boolean.bereder", "off")
+    freezer.move_to("2026-12-03 22:00:30+01:00")
+    await tick(hass, freezer, 301)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "scheduled_on"
+    # Fridag: på også i av-perioden
+    hass.states.async_set("binary_sensor.arbeidsdag", "off")
+    hass.states.async_set("input_boolean.bereder", "off")
+    freezer.move_to("2026-12-05 18:00:00+01:00")
+    await tick(hass, freezer, 301)
+    assert state(hass, "input_boolean.bereder") == "on"
+
+
+async def test_water_schedule_windows_parse(hass, full_entry):
+    water = full_entry.runtime_data.load.water
+    assert water.off_windows() == [(180, 300), (1020, 1320)]
+
+
+async def test_water_auto_waits_for_thermostat_before_off(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.water.runtime = 5 * 3600  # minste driftstid nådd
+    freezer.move_to("2026-12-03 09:00:00+01:00")  # dyr time: ingen grunn til å varme
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.states.async_set("input_boolean.bereder", "on")
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    await tick(hass, freezer, 301)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "finishing"
+    hass.states.async_set("sensor.bereder_w", "12", {"unit_of_measurement": "W"})
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "off"
+
+
+async def test_water_heater_runs_in_cheap_hour_with_room(
+    hass, full_entry, calls, freezer
+):
+    load = full_entry.runtime_data.load
+    load.water.runtime = 5 * 3600  # minste driftstid er nådd
+    await hass.services.async_call(
+        "input_boolean",
+        "turn_off",
+        {"entity_id": "input_boolean.bereder"},
+        blocking=True,
+    )
+    freezer.tick(timedelta(seconds=301))
+    # «Lad nå» og bilen vil ha mer enn det er plass til: bilen går foran
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert state(hass, f"sensor.{P}_bereder_status") == "yield_car"
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await tick(hass, freezer, 310)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "opportunity"
+
+
+async def test_water_heater_shed_after_heaters(hass, full_entry, calls, freezer):
+    load = full_entry.runtime_data.load
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "on"
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    calls.clear()
+    for _ in range(4):
+        await tick(hass, freezer, 5, 11000)  # over grensen, under sikringen
+    assert load.level == 1  # lav prioritet først
+    assert state(hass, "input_boolean.bereder") == "on"
+    for _ in range(8):
+        await tick(hass, freezer, 5, 11000)
+    assert load.level == 3  # berederen sist
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert load.order == ["low", "medium", "water"]
+
+
+async def test_water_order_first_can_be_chosen(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "water_order": "first"}
+    )
+    await tick(hass, freezer)
+    assert load.order == ["water", "low", "medium"]
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    for _ in range(4):
+        await tick(hass, freezer, 5, 11000)
+    assert load.level == 1
+    assert state(hass, "input_boolean.bereder") == "off"
+
+
+async def test_water_order_change_waits_for_normal_load(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    for _ in range(4):
+        await tick(hass, freezer, 5, 11000)
+    assert load.level == 1
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "water_order": "first"}
+    )
+    await tick(hass, freezer, 5, 11000)
+    assert load.order[0] == "low"  # uendret mens noe er ute
+
+
+async def test_water_yields_to_car_until_done(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.water.runtime = 5 * 3600
+    hass.states.async_set("sensor.bereder_w", "30", {"unit_of_measurement": "W"})
+    # «Lad nå» og bilen får ikke nok: 9000 W hus gir bare 5 A
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "charge_mode": "on"}
+    )
+    for _ in range(3):
+        await tick(hass, freezer, 10, 8200, 6)
+    assert load.reason == "limited"
+    assert load.water.yielding
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert state(hass, f"sensor.{P}_bereder_status") == "yield_car"
+    # Bilen kobles fra: berederen kan komme tilbake
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await tick(hass, freezer, 310, 3000)
+    await tick(hass, freezer, 70, 3000)
+    assert not load.water.yielding
+    assert state(hass, "input_boolean.bereder") == "on"
+
+
+async def test_water_does_not_switch_on_with_others(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.water.runtime = 5 * 3600
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.states.async_set("input_boolean.bereder", "off")
+    freezer.tick(timedelta(seconds=301))
+    load.note_switch_on()  # f.eks. en ovnsgruppe akkurat slått på
+    await tick(hass, freezer, 5)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert state(hass, f"sensor.{P}_bereder_status") == "staggered"
+    await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "on"
+    # Rotasjonen venter til berederen har gått et minutt
+    assert 50 < load.stagger_wait() <= 60
+
+
+async def test_water_waits_for_room_near_limit(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.water.runtime = 5 * 3600
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.states.async_set("input_boolean.bereder", "off")
+    freezer.tick(timedelta(seconds=301))
+    # 10350 - 7500 = 2850 W: plass til 2000 W, men ikke til 1500 W margin
+    await tick(hass, freezer, 70, 7500)
+    assert state(hass, "input_boolean.bereder") == "off"
+    await tick(hass, freezer, 70, 6000)
+    assert state(hass, "input_boolean.bereder") == "on"
+
+
+async def test_rotation_waits_after_water_turn_on(hass, full_entry, calls, freezer):
+    rotation = full_entry.runtime_data
+    rotation.load.note_switch_on(water=True)
+    waited = []
+    original = rotation._pause
+
+    async def pause(seconds=None):
+        waited.append(seconds)
+        await original(0)
+
+    rotation._pause = pause
+    await rotation.async_switch_to("b")
+    assert waited[0] is None and waited[1] > 50
+
+
+# ------------------------------------------------------------------ sensoralarm
+
+
+async def test_sensor_alarm_after_grace_and_recovery(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.health._started = dt_util.utcnow() - timedelta(hours=1)
+    hass.states.async_set("sensor.soc", "unavailable")
+    await tick(hass, freezer, 60)
+    assert state(hass, f"binary_sensor.{P}_sensoralarm") == "off"  # under 5 min
+    for _ in range(5):
+        await tick(hass, freezer, 60)
+    alarm = hass.states.get(f"binary_sensor.{P}_sensoralarm")
+    assert alarm.state == "on"
+    assert alarm.attributes["missing"] == ["sensor.soc"]
+    assert "Batterinivå" in alarm.attributes["details"][0]["role"]
+    assert any("Sensor mangler" in m["title"] for m in full_entry.messages)
+    hass.states.async_set("sensor.soc", "55", {"unit_of_measurement": "%"})
+    await tick(hass, freezer, 15)
+    assert state(hass, f"binary_sensor.{P}_sensoralarm") == "off"
+    assert any("Sensor tilbake" in m["title"] for m in full_entry.messages)
+
+
+async def test_meter_alarm_after_30_seconds_when_one_remains(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.health._started = dt_util.utcnow() - timedelta(hours=1)
+    for _ in range(4):
+        freezer.tick(timedelta(seconds=10))
+        hass.states.async_set("sensor.l1", "unavailable")
+        hass.states.async_set("sensor.hus", "3000", {"unit_of_measurement": "W"})
+        hass.states.async_set("sensor.lader_effekt", "0", {"unit_of_measurement": "W"})
+        await hass.async_block_till_done()
+    alarm = hass.states.get(f"binary_sensor.{P}_sensoralarm")
+    assert alarm.state == "on"
+    assert "effekt ÷ spenning" in alarm.attributes["details"][0]["consequence"]
+    assert not load.fault  # husets effekt holder for å styre
+
+
+async def test_water_temp_missing_falls_back_to_hours(hass, full_entry, freezer):
+    water = full_entry.runtime_data.load.water
+    water.temp_source = "sensor.vanntemp"
+    hass.states.async_set("sensor.vanntemp", "unavailable")
+    water.runtime = 0
+    assert water.needed(dt_util.utcnow()) is True  # billig time og for få timer
+
+
+async def test_water_power_missing_waits_before_off(hass, full_entry, freezer):
+    water = full_entry.runtime_data.load.water
+    hass.states.async_set("sensor.bereder_w", "unavailable")
+    assert state(hass, "input_boolean.bereder") == "on"
+    now = dt_util.utcnow()
+    assert await water._soft_off(now) is False
+    assert await water._soft_off(now + timedelta(minutes=61)) is True
+
+
+# ------------------------------------------------------------------ varsling
+
+
+async def test_notification_script_is_optional_receiver(hass, full_entry, freezer):
+    got = []
+
+    async def script(call):
+        got.append(dict(call.data))
+
+    hass.services.async_register("script", "turn_on", script)
+    hass.states.async_set("script.min_varsling", "off")
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "notify_script": "script.min_varsling"},
+    )
+    await hass.async_block_till_done()
+    load = full_entry.runtime_data.load
+    full_entry.messages.clear()
+    load._send("🚨 Sikring truet", "56 A.")
+    load._send("🔥 Trinn 1: laster koblet ut", "Stue.")
+    load._send("✅ Normal last", "Trinn 1 inn.")
+    await hass.async_block_till_done()
+    assert [g["variables"]["prioritet"] for g in got] == ["alarm", "advarsel", "info"]
+    assert [g["variables"]["priority"] for g in got] == ["alarm", "warning", "info"]
+    alarm = got[0]["variables"]
+    assert got[0]["entity_id"] == "script.min_varsling"
+    assert alarm["varsle_tts"] is True and alarm["tts"] is True
+    assert alarm["tts_melding"] == alarm["tts_message"] == "Sikring truet. 56 A."
+    assert alarm["title"] == "🚨 Sikring truet"
+    assert got[1]["variables"]["varsle_tts"] is False
+    # Skriptet er en ekstra mottaker: den gamle tjenesten får fortsatt alt
+    assert len(full_entry.messages) == 3
+
+    # Slått av med bryteren: skriptet får ingenting, siden har fortsatt loggen
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {"entity_id": f"switch.{P}_bruk_varslingsskript"},
+        blocking=True,
+    )
+    got.clear()
+    load._send("🚨 Sikring truet", "57 A.")
+    await hass.async_block_till_done()
+    assert got == []
+    assert load.notifier.latest["message"] == "57 A."
+
+    # Laveste prioritet for skriptet
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={
+            **full_entry.options,
+            "notify_script_enabled": True,
+            "notify_script_min": "advarsel",
+        },
+    )
+    load._send("✅ Normal last", "Inn.")
+    load._send("⚠️ Sensor mangler", "Lader.")
+    await hass.async_block_till_done()
+    assert [g["variables"]["prioritet"] for g in got] == ["advarsel"]
+
+
+async def test_notification_receivers_by_priority(hass, full_entry):
+    got: dict[str, list] = {"a": [], "b": [], "mobile_app_c": []}
+    for name, items in got.items():
+
+        async def handler(call, items=items):
+            items.append(dict(call.data))
+
+        hass.services.async_register("notify", name, handler)
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={
+            **full_entry.options,
+            "notify_service": "",
+            "notify_all": ["a"],
+            "notify_warning": ["notify.b"],
+            "notify_alarm": ["mobile_app_c", "mangler"],
+        },
+    )
+    load = full_entry.runtime_data.load
+    full_entry.messages.clear()
+    load._send("✅ Lading ferdig", "80 %.")
+    load._send("⚠️ Sensor mangler", "Lader.")
+    load._send("🚨 Nødstopp", "Over sikringen.")
+    await hass.async_block_till_done()
+    assert [m["title"] for m in got["a"]] == [
+        "✅ Lading ferdig",
+        "⚠️ Sensor mangler",
+        "🚨 Nødstopp",
+    ]
+    assert [m["title"] for m in got["b"]] == ["⚠️ Sensor mangler", "🚨 Nødstopp"]
+    assert [m["title"] for m in got["mobile_app_c"]] == ["🚨 Nødstopp"]
+    assert got["mobile_app_c"][0]["data"]["priority"] == "high"
+    assert "data" not in got["a"][0]
+    assert full_entry.messages == []  # gammel tjeneste brukes ikke når listene er satt
+
+
+async def test_notification_log_on_page(hass, full_entry):
+    from custom_components.effektstyring.panel import _entry_info
+
+    load = full_entry.runtime_data.load
+    for i in range(55):
+        load._send("✅ Test", f"nr {i}")
+    await hass.async_block_till_done()
+    sensor = hass.states.get(f"sensor.{P}_siste_varsel")
+    assert sensor.state == "✅ Test"
+    assert sensor.attributes["message"] == "nr 54"
+    info = _entry_info(hass, full_entry)["notifications"]
+    assert len(info["items"]) == 50 and info["items"][0]["message"] == "nr 54"
+    assert info["unread"] == 50
+    load.notifier.mark_read()
+    assert load.notifier.unread == 0
+    # Lagres og hentes igjen
+    stored = load._as_dict()["notifications"]
+    load.notifier.restore(stored)
+    assert load.notifier.as_list()[0]["message"] == "nr 54"
+    load._send("ℹ️ Ny", "x")
+    assert load.notifier.latest["id"] > max(i["id"] for i in stored)

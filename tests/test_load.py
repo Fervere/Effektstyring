@@ -1,0 +1,536 @@
+"""Tester for laststyring, sikringsvern og billading."""
+
+import asyncio
+from datetime import timedelta
+
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import label_registry as lr
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
+import yaml
+
+from custom_components.effektstyring.const import DEFAULTS, DOMAIN
+
+from .conftest import A, B, set_heater
+
+P = "effektstyring"
+V = 230
+
+
+@pytest.fixture
+async def load_entry(hass, calls, easee, freezer):
+    """Rotasjon med sikring, etiketter og lader."""
+    freezer.move_to("2026-12-02 12:00:05+00:00")
+    registry = er.async_get(hass)
+    labels = lr.async_get(hass)
+    low = labels.async_create("prioritet_lav").label_id
+    medium = labels.async_create("prioritet_medium").label_id
+    for entity_id, label in (
+        ("climate.stue", low),
+        ("climate.gang", low),
+        ("climate.kjokken", medium),
+    ):
+        old = hass.states.get(entity_id)
+        hass.states.async_remove(entity_id)
+        item = registry.async_get_or_create(
+            "climate", "test", entity_id, suggested_object_id=entity_id.split(".")[1]
+        )
+        assert item.entity_id == entity_id
+        registry.async_update_entity(entity_id, labels={label})
+        hass.states.async_set(entity_id, old.state, old.attributes)
+    hass.states.async_set("sensor.lader_status", "charging")
+    hass.states.async_set("sensor.soc", "60", {"unit_of_measurement": "%"})
+    hass.states.async_set("binary_sensor.arbeidsdag", "on")
+    await meter(hass, 3000)
+    config = MockConfigEntry(
+        domain=DOMAIN,
+        title="Effektstyring",
+        data={
+            "group_a": A,
+            "group_b": B,
+            "house_power": "sensor.hus",
+            "current_sensor": "sensor.l1",
+            "fuse_amps": 50,
+            "label_low": low,
+            "label_medium": medium,
+            "charger_device": "lader123",
+            "charger_status": "sensor.lader_status",
+            "charger_power": "sensor.lader_effekt",
+            "soc_sensor": "sensor.soc",
+            "workday_sensor": "binary_sensor.arbeidsdag",
+        },
+        options={**DEFAULTS, "pause": 0, "charge_mode": "on", "hour_limit": 0},
+    )
+    config.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config.entry_id)
+    await hass.async_block_till_done()
+    return config
+
+
+async def meter(hass, base: float, car_amps: float = 0) -> None:
+    """Sett måler: hus uten bil + bilens strøm."""
+    car = car_amps * V
+    total = base + car
+    hass.states.async_set("sensor.lader_effekt", str(car), {"unit_of_measurement": "W"})
+    hass.states.async_set("sensor.hus", str(total), {"unit_of_measurement": "W"})
+    hass.states.async_set(
+        "sensor.l1", str(round(total / V, 2)), {"unit_of_measurement": "A"}
+    )
+    await hass.async_block_till_done()
+
+
+async def wait(hass, freezer, seconds: float, base: float, car_amps: float = 0):
+    """La tiden gå med jevne målinger (måleren oppdateres hvert 5. sekund)."""
+    left = seconds
+    while left > 0:
+        step = min(5, left)
+        freezer.tick(timedelta(seconds=step))
+        async_fire_time_changed(hass)
+        await meter(hass, base, car_amps)
+        left -= step
+
+
+def state(hass, entity_id):
+    found = hass.states.get(entity_id)
+    assert found is not None, f"mangler {entity_id}"
+    return found.state
+
+
+def amps(easee) -> int:
+    return easee[-1]["current_p1"]
+
+
+async def test_car_gets_headroom(hass, load_entry, easee):
+    # 45 A * 230 V = 10350 W, hus 3000 W -> (10350 - 3000) / 230 = 31
+    assert easee[-1] == {"device_id": "lader123", "current_p1": 31, "time_to_live": 0}
+    assert state(hass, f"sensor.{P}_ladestatus") == "limited"
+    assert float(state(hass, f"sensor.{P}_tillatt_effekt")) == 10350
+
+
+async def test_decrease_now_increase_slowly(hass, load_entry, easee, freezer):
+    # Vannkoker mens bilen lader for fullt: 52,7 A, over sikringen men under 55 A
+    await meter(hass, 5000, 31)
+    # (10350 - 5000) / 230 = 23. Målerne oppdateres hver for seg, så et
+    # mellomtrinn kan gi en litt lavere verdi.
+    assert amps(easee) <= 23
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    await wait(hass, freezer, 30, 3000, amps(easee))
+    assert amps(easee) < 31  # venter før økning
+    await wait(hass, freezer, 35, 3000, amps(easee))
+    assert amps(easee) == 31
+
+
+async def test_over_fuse_sheds_without_delay(hass, load_entry, easee, calls):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await meter(hass, 11200)  # 48,7 A
+    calls.clear()
+    hass.states.async_set("sensor.l1", "50.5", {"unit_of_measurement": "A"})
+    await hass.async_block_till_done()
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    assert calls == [("turn_off", "climate.stue")]
+
+
+async def test_emergency_over_fuse(hass, load_entry, easee):
+    events = async_capture_events(hass, "effektstyring_load")
+    await meter(hass, 11000, 31)  # 18130 W = 78 A
+    assert amps(easee) == 0
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
+    assert state(hass, "climate.stue") == "off"
+    assert state(hass, "climate.kjokken") == "off"
+    assert state(hass, f"sensor.{P}_ladestatus") == "emergency"
+    assert "emergency" in [e.data["type"] for e in events]
+
+
+async def test_car_first_then_heaters_in_order(hass, load_entry, easee, freezer, calls):
+    # Bilen tar støyten: ingen ovner kobles ut så lenge den kan gå ned
+    await meter(hass, 8900)
+    assert amps(easee) == 6
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    # Huset alene over grensen (47,8 A, under sikringen): bil av, så trinn
+    calls.clear()
+    await meter(hass, 11000)
+    assert amps(easee) == 0
+    assert not calls
+    await wait(hass, freezer, 15, 11000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    assert calls == [("turn_off", "climate.stue")]
+    await wait(hass, freezer, 20, 10500)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
+    assert calls[-1] == ("turn_off", "climate.kjokken")
+    assert load_entry.runtime_data.load.drop[1] == 500
+
+
+async def test_rotation_respects_shedding_in_both_groups(
+    hass, load_entry, easee, freezer, calls
+):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 20, 11000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    await wait(hass, freezer, 20, 9000)  # stue frigjorde 2000 W
+    calls.clear()
+    # Bytte til gruppe B: gang har også lav prioritet og skal ikke på
+    await hass.services.async_call(
+        "button", "press", {"entity_id": f"button.{P}_bytt_na"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert ("turn_on", "climate.gang") not in calls
+    assert state(hass, "climate.gang") == "off"
+    assert not load_entry.runtime_data.command_failures
+    # Rom igjen i 10 min: trinn 1 inn, men bare ovner i aktiv gruppe (B)
+    calls.clear()
+    await wait(hass, freezer, 620, 2000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    assert ("turn_on", "climate.gang") in calls
+    assert ("turn_on", "climate.stue") not in calls
+    assert state(hass, "climate.stue") == "off"
+
+
+async def test_restore_needs_room_for_the_load(hass, load_entry, easee, freezer):
+    # Uten automatisk rotasjon kobles det inn som var på før utkoblingen
+    await load_entry.runtime_data.async_set_enabled(False)
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 20, 11000)
+    await wait(hass, freezer, 20, 9000)  # trinn 1 frigjorde 2000 W
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    assert load_entry.runtime_data.load.drop[1] == 2000
+    # 9000 + 1500 margin > 10350: blir stående ute
+    await wait(hass, freezer, 2000, 9000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    # 7500 + 2000 + 1500 > 10350: plass til margin, men ikke til lasten
+    await wait(hass, freezer, 900, 7500)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    await wait(hass, freezer, 620, 6000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    assert state(hass, "climate.stue") == "heat"
+
+
+async def test_car_leaves_room_for_shed_heaters(hass, load_entry, easee, freezer):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 20, 11000)
+    await wait(hass, freezer, 20, 9000)
+    hass.states.async_set("sensor.lader_status", "charging")
+    await wait(hass, freezer, 70, 6000)
+    # (10350 - 6000 - 2000 reservert) / 230 = 10
+    assert amps(easee) == 10
+
+
+async def test_overestimated_drop_does_not_block_forever(
+    hass, load_entry, easee, freezer
+):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 20, 11000)
+    await wait(hass, freezer, 20, 3000)  # noe annet slo seg av samtidig
+    load = load_entry.runtime_data.load
+    assert load.drop[1] == round(10350 * 0.6)
+    await wait(hass, freezer, 900, 8000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    await wait(hass, freezer, 1000, 8000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+
+
+async def test_restore_button(hass, load_entry, easee):
+    await meter(hass, 11000, 31)
+    assert state(hass, "climate.stue") == "off"
+    await meter(hass, 2000)
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": f"button.{P}_gjenopprett_laster"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    assert state(hass, "climate.stue") == "heat"
+    assert state(hass, "climate.kjokken") == "heat"
+    assert state(hass, "climate.gang") == "off"
+
+
+async def test_sensor_loss_stops_car(hass, load_entry, easee, freezer):
+    assert amps(easee) == 31
+    for entity_id in ("sensor.hus", "sensor.l1"):
+        hass.states.async_set(entity_id, "unavailable")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert amps(easee) == 0
+    assert state(hass, f"binary_sensor.{P}_malefeil") == "on"
+    assert state(hass, f"sensor.{P}_ladestatus") == "sensor_fault"
+    await meter(hass, 3000)
+    assert state(hass, f"binary_sensor.{P}_malefeil") == "off"
+
+
+async def test_stale_meter_counts_as_lost(hass, load_entry, easee, freezer):
+    freezer.tick(timedelta(seconds=200))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert amps(easee) == 0
+
+
+async def test_failed_charger_command_is_retried(hass, load_entry, easee, freezer):
+    async def broken(call):
+        raise RuntimeError("Easee-skyen svarer ikke")
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", broken)
+    await meter(hass, 9000, 31)
+    assert load_entry.runtime_data.load.charger_failed
+    assert load_entry.runtime_data.load.charger_amps == 31
+
+    async def ok(call):
+        easee.append(dict(call.data))
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", ok)
+    await wait(hass, freezer, 15, 9000, 31)
+    assert amps(easee) == 5 or amps(easee) == 0
+    assert not load_entry.runtime_data.load.charger_failed
+
+
+@pytest.mark.parametrize(
+    ("when", "workday", "soc", "status", "expected"),
+    [
+        ("2026-12-02 12:00:00+01:00", "on", "60", "charging", "waiting"),
+        ("2026-12-02 12:00:00+01:00", "on", "10", "charging", "limited"),
+        ("2026-12-02 12:00:00+01:00", "on", "unavailable", "charging", "waiting"),
+        ("2026-12-02 12:00:00+01:00", "off", "60", "charging", "limited"),
+        ("2026-12-02 23:00:00+01:00", "on", "60", "charging", "limited"),
+        ("2026-12-02 05:00:00+01:00", "on", "60", "charging", "limited"),
+        ("2026-12-02 23:00:00+01:00", "on", "60", "disconnected", "disconnected"),
+    ],
+)
+async def test_smart_rules(
+    hass, load_entry, easee, freezer, when, workday, soc, status, expected
+):
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    freezer.move_to(when)
+    hass.states.async_set("binary_sensor.arbeidsdag", workday)
+    hass.states.async_set("sensor.soc", soc)
+    hass.states.async_set("sensor.lader_status", status)
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": f"select.{P}_lademodus", "option": "smart"},
+        blocking=True,
+    )
+    await meter(hass, 3000)
+    assert state(hass, f"sensor.{P}_ladestatus") == expected
+    assert (amps(easee) > 0) is (expected == "limited")
+
+
+async def test_mode_off(hass, load_entry, easee):
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": f"select.{P}_lademodus", "option": "off"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert amps(easee) == 0
+    assert state(hass, f"sensor.{P}_ladestatus") == "off"
+
+
+async def test_power_limit_number(hass, load_entry, easee):
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": f"number.{P}_effektgrense", "value": 5000},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert float(state(hass, f"sensor.{P}_tillatt_effekt")) == 5000
+    assert amps(easee) == 8  # (5000 - 3000) / 230
+
+
+async def test_hour_limit_budget(hass, load_entry, easee, freezer):
+    hass.config_entries.async_update_entry(
+        load_entry, options={**load_entry.options, "hour_limit": 3.0}
+    )
+    await hass.async_block_till_done()
+    # 3 kWh fordelt på resten av timen ~ 3000 W; huset bruker 3000 W alene
+    assert float(state(hass, f"sensor.{P}_tillatt_effekt")) < 3100
+    assert amps(easee) == 0
+    assert state(hass, f"sensor.{P}_ladestatus") == "no_capacity"
+
+
+async def test_capacity_from_daily_peaks(hass, load_entry):
+    load = load_entry.runtime_data.load
+    hour = load_entry.runtime_data.hour
+    base = dt_util.parse_datetime("2026-12-01T10:00:00+00:00")
+    for day, kwh in ((0, 4.0), (0, 6.0), (1, 5.0), (2, 2.0), (3, 7.0)):
+        hour.completed = (base + timedelta(days=day, hours=kwh), kwh, False)
+        load._record_peaks()
+    assert load.capacity == pytest.approx((7 + 6 + 5) / 3)
+    assert [d for d, _ in load.top_peaks] == ["2026-12-04", "2026-12-01", "2026-12-02"]
+
+
+async def test_state_survives_reload(hass, load_entry, easee):
+    await meter(hass, 11000, 31)
+    assert await hass.config_entries.async_reload(load_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
+    # Ovnene holdes ute også etter omstart
+    set_heater(hass, "climate.stue", "off")
+    await hass.services.async_call(
+        "button", "press", {"entity_id": f"button.{P}_alle_pa"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert state(hass, "climate.stue") == "off"
+
+
+async def test_dashboard_with_load(hass, load_entry):
+    response = await hass.services.async_call(
+        DOMAIN, "generate_dashboard", {}, blocking=True, return_response=True
+    )
+    found: list[str] = []
+
+    def walk(node, key=None):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, k)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, key)
+        elif key in ("entity", "entities") and isinstance(node, str):
+            found.append(node)
+
+    walk(yaml.safe_load(response["yaml"]))
+    assert f"select.{P}_lademodus" in found
+    assert f"number.{P}_effektgrense" in found
+    assert not [e for e in found if hass.states.get(e) is None]
+
+
+async def test_whole_label_is_kept_off(hass, load_entry, easee, freezer, calls):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 20, 11000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    # Noe annet slår på en lav ovn i hvilende gruppe
+    set_heater(hass, "climate.gang", "heat")
+    calls.clear()
+    await wait(hass, freezer, 10, 9000)
+    assert ("turn_off", "climate.gang") in calls
+    assert state(hass, "climate.gang") == "off"
+
+
+async def test_heaters_shed_when_car_ignores_command(hass, load_entry, easee, freezer):
+    async def ignored(call):
+        raise RuntimeError("Easee-skyen svarer ikke")
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", ignored)
+    # Bilen blir stående på 31 A: 52,7 A totalt, huset alene langt under
+    await wait(hass, freezer, 15, 5000, 31)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    await wait(hass, freezer, 15, 5000, 31)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") != "0"
+
+
+async def test_heaters_shed_when_total_stays_over_limit(
+    hass, load_entry, easee, freezer
+):
+    async def ignored(call):
+        raise RuntimeError("Easee-skyen svarer ikke")
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", ignored)
+    await wait(hass, freezer, 100, 4000, 31)  # 48,4 A: over 45 A, under 50 A
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    await wait(hass, freezer, 30, 4000, 31)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+
+
+async def test_restore_during_rotation_pause_uses_incoming_group(
+    hass, load_entry, easee, freezer
+):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 20, 11000)
+    assert state(hass, "climate.stue") == "off"
+    hass.config_entries.async_update_entry(
+        load_entry, options={**load_entry.options, "pause": 300}
+    )
+    await hass.async_block_till_done()
+    rotation = load_entry.runtime_data
+    task = hass.async_create_task(rotation.async_switch_to("b"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert rotation.rotating
+    await load_entry.runtime_data.load.async_restore_all()
+    assert state(hass, "climate.stue") == "off"  # gruppe A er på vei ut
+    assert state(hass, "climate.gang") == "heat"
+    rotation._stopping.set()
+    assert await task is True
+    assert state(hass, "climate.stue") == "off"
+
+
+async def test_heat_returns_after_long_meter_fault(hass, load_entry, easee, freezer):
+    await meter(hass, 11000, 31)
+    assert state(hass, "climate.stue") == "off"
+    for entity_id in ("sensor.hus", "sensor.l1"):
+        hass.states.async_set(entity_id, "unavailable")
+    await hass.async_block_till_done()
+    for _ in range(185):
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    assert state(hass, "climate.stue") == "heat"
+    assert amps(easee) == 0
+
+
+async def test_hour_budget_resets_at_new_hour(hass, load_entry, freezer):
+    load = load_entry.runtime_data.load
+    hour = load_entry.runtime_data.hour
+    hass.config_entries.async_update_entry(
+        load_entry, options={**load_entry.options, "hour_limit": 3.0}
+    )
+    await hass.async_block_till_done()
+    hour.energy = 2.9  # nesten brukt opp
+    now = hour.hour_start + timedelta(hours=1, seconds=5)  # ny time, ikke oppdatert
+    # 3 kWh minus 0,5 kWh buffer, fordelt på resten av den nye timen
+    assert load._allowed(now, V) == pytest.approx(min(45 * V, 2.5 * 3_600_000 / 3595))
+
+
+async def test_fastest_highest_reading_wins(hass, load_entry, easee, calls):
+    """Strømmen (A) kommer hvert 6. s, effekten (W) hvert 3. s: den høyeste gjelder."""
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await meter(hass, 3000)
+    calls.clear()
+    # Effekten har steget til 13 kW (56,5 A), strømsensoren viser fortsatt 13 A
+    hass.states.async_set("sensor.hus", "13000", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    load = load_entry.runtime_data.load
+    assert load.amps == pytest.approx(13000 / V)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
+    # Og motsatt: strømmen er nyest og høyest
+    await meter(hass, 3000)
+    hass.states.async_set("sensor.l1", "56", {"unit_of_measurement": "A"})
+    await hass.async_block_till_done()
+    assert load.amps == 56
+
+
+@pytest.mark.parametrize(
+    ("soc", "commanded", "expected"),
+    [
+        ("80", 31, "full"),
+        ("79", 31, "limited"),
+        ("79", 0, "full"),
+        ("77", 0, "limited"),
+    ],
+)
+async def test_target_soc_with_restart_margin(
+    hass, load_entry, easee, freezer, soc, commanded, expected
+):
+    load = load_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        load_entry, options={**load_entry.options, "target_soc": 80}
+    )
+    await hass.async_block_till_done()
+    load.charger_amps = commanded
+    hass.states.async_set("sensor.soc", soc, {"unit_of_measurement": "%"})
+    await hass.async_block_till_done()
+    assert load._rules()[1] in (expected, "charging")
+    assert (load._rules()[0] == 0) is (expected == "full")

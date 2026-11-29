@@ -1,0 +1,1255 @@
+"""Laststyring: sikringsvern, effektmål og billader.
+
+Bilen er regulatoren: den får effekten som er til overs under grensen.
+Klarer ikke bilen å ta ned nok (den står i 0 A eller lader ikke), kobles
+laster med etiketten «lav» ut, deretter «medium». Utkoblingen gjelder alle
+laster med etiketten, uansett hvilken rotasjonsgruppe som er aktiv.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import datetime, timedelta
+import logging
+import math
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_UNIT_OF_MEASUREMENT,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfElectricCurrent,
+    UnitOfElectricPotential,
+    UnitOfPower,
+)
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_state_report_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import (
+    BaseUnitConverter,
+    ElectricCurrentConverter,
+    ElectricPotentialConverter,
+    PowerConverter,
+)
+
+from .comfort import ComfortController
+from .const import (
+    CONF_CHARGER,
+    CONF_CHARGER_CAP,
+    CONF_CHARGER_POWER,
+    CONF_CHARGER_STATUS,
+    CONF_CURRENT,
+    CONF_FUSE,
+    CONF_LABEL_LOW,
+    CONF_LABEL_MEDIUM,
+    CONF_PRICE,
+    CONF_SOC,
+    CONF_VOLTAGE,
+    CONF_WORKDAY,
+    DEFAULT_FUSE,
+    DEFAULTS,
+    DOMAIN,
+    EVENT_LOAD,
+    NOMINAL_VOLTAGE,
+    OPT_AUTO_HOUR,
+    OPT_BATTERY_KWH,
+    OPT_CAR_MAX,
+    OPT_CAR_MIN,
+    OPT_CAR_STEP,
+    OPT_CHARGE_MODE,
+    OPT_CHEAP_END,
+    OPT_CHEAP_START,
+    OPT_DEPARTURE,
+    OPT_HOUR_BUFFER,
+    OPT_HOUR_LIMIT,
+    OPT_MARGIN,
+    OPT_MAX_CURRENT,
+    OPT_MAX_POWER,
+    OPT_MIN_SOC,
+    OPT_RESTORE_DELAY,
+    OPT_SHED_DELAY,
+    OPT_TARGET_SOC,
+    OPT_TIER_PRICES,
+    OPT_TIERS,
+    OPT_WATER_ORDER,
+)
+from .controller import _number
+from .health import SensorHealth
+from .notify import Notifier
+from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
+from .tariff import TariffStatus, evaluate, parse_numbers
+from .water import WaterHeater
+
+if TYPE_CHECKING:
+    from .controller import RotationController
+
+_LOGGER = logging.getLogger(__name__)
+
+
+_MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+SHED_DOMAINS = {"climate", "switch", "input_boolean", "water_heater", "fan", "light"}
+MAX_LEVEL = 3  # lav, medium og bereder i valgt rekkefølge
+STAGGER = 60  # s mellom store innkoblinger (myk innkobling)
+DROP_CAP = 0.6  # frigjort effekt per trinn regnes aldri høyere enn dette
+FUSE_HOLD = 20  # s over sikringen uten at bilen tar ned: ovner ut
+CAR_GRACE = 120  # s over grensen totalt uten at bilen tar ned: ovner ut
+FAULT_RESTORE = 1800  # s uten måling før utkoblede ovner slås på igjen
+ENFORCE_EVERY = 60  # s før en ny avslag-kommando til samme last
+HOUR_MIN_LEFT = 600
+PLAN_MARGIN = 1.1  # 10 % ekstra i planen
+PLAN_EFFICIENCY = 0.9  # tap i lader og batteri
+PLAN_HYSTERESIS = 2  # A før planen endres
+CAR_CHARGING_W = 1000  # over dette lader bilen
+SUMMARY_WEEKDAY = 6  # søndag
+SUMMARY_HOUR = 19
+SOC_RESTART = 2  # % under målet før ladingen starter igjen
+EMERGENCY_FACTOR = 1.1  # 55 A på en 50 A sikring: alt kuttes straks
+TICK = 10  # sekunder mellom kontroller uten nye målinger
+SENSOR_TIMEOUT = 30  # sekunder uten måling før billading stoppes
+STALE_AFTER = 120  # måling uten oppdatering regnes som borte
+SHED_SETTLE = 15  # sekunder mellom utkoblingstrinn
+RAISE_HOLD = 60  # sekunder mellom hver økning av ladestrømmen
+RETRY_AFTER = 30  # sekunder før ny kommando etter feil mot laderen
+RETRY_FORCED = 5  # ved nødstopp og målefeil
+CHARGER_TIMEOUT = 15
+EASEE_SERVICE = "set_circuit_dynamic_limit"
+
+REASONS = [
+    "no_charger",
+    "off",
+    "disconnected",
+    "waiting",
+    "cap_missing",
+    "no_capacity",
+    "limited",
+    "charging",
+    "planned",
+    "full",
+    "sensor_fault",
+    "emergency",
+]
+
+
+class LoadController:
+    """Holder lasten under grensene."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, rotation: RotationController
+    ) -> None:
+        """Les oppsett."""
+        self.hass = hass
+        self.entry = entry
+        self.rotation = rotation
+        data = entry.data
+        self.current_source: str | None = data.get(CONF_CURRENT)
+        self.voltage_source: str | None = data.get(CONF_VOLTAGE)
+        self.fuse = float(data.get(CONF_FUSE) or DEFAULT_FUSE)
+        self.labels: list[str | None] = [
+            data.get(CONF_LABEL_LOW),
+            data.get(CONF_LABEL_MEDIUM),
+        ]
+        self.charger: str | None = data.get(CONF_CHARGER)
+        self.charger_status: str | None = data.get(CONF_CHARGER_STATUS)
+        self.charger_power_source: str | None = data.get(CONF_CHARGER_POWER)
+        self.soc_source: str | None = data.get(CONF_SOC)
+        self.workday_source: str | None = data.get(CONF_WORKDAY)
+        self.cap_source: str | None = data.get(CONF_CHARGER_CAP)
+        self.price_source: str | None = data.get(CONF_PRICE)
+
+        self.level = 0
+        self.snapshot: dict[int, list[str]] = {}  # laster som var på ved utkobling
+        self.drop: dict[int, float] = {}  # målt effekt frigjort per trinn (W)
+        self.charger_amps: int | None = None  # siste kommando, None = ukjent
+        self.charger_wanted = 0
+        self.charger_failed = False
+        self.reason = "no_charger" if not self.charger else "off"
+        self.fault = False
+        self.amps: float | None = None
+        self.house: float | None = None
+        self.base: float | None = None
+        self.allowed: float | None = None
+        self.voltage = NOMINAL_VOLTAGE
+        self.daily_peaks: dict[str, float] = {}
+
+        self._missing_since: datetime | None = None
+        self._over_since: datetime | None = None
+        self._under_since: datetime | None = None
+        self._room_since: datetime | None = None
+        self._total_over_since: datetime | None = None
+        self._enforced: dict[str, datetime] = {}
+        self._charger_task: asyncio.Task | None = None
+        self._last_health: datetime | None = None
+        self._order_first = entry.options.get(OPT_WATER_ORDER, "last") == "first"
+        self._last_switch_on: datetime | None = None
+        self._water_on_at: datetime | None = None
+        self.water = WaterHeater(self)
+        self.stats = WeekStats()
+        self.notifier = Notifier(self)
+        self.session_kwh = 0.0  # energi til bilen siden den ble koblet til
+        self.plan: dict[str, Any] = {}
+        self._plan_amps: int | None = None
+        self._tier: int | None = None
+        self._tier_month: str | None = None
+        self._warned_hour: str | None = None
+        self._last_energy: datetime | None = None
+        self.comfort = ComfortController(self)
+        self.health = SensorHealth(self)
+        self.car_w = 0.0
+        self._last_shed: datetime | None = None
+        self._last_raise: datetime | None = None
+        self._last_fail: datetime | None = None
+        self._drop_check: tuple[int, float] | None = None
+        self._last_completed: str | None = None
+        self._lock = asyncio.Lock()
+        self._task: asyncio.Task | None = None
+        self._pending = False
+        self._stopping = False
+        self._listeners: list[Callable[[], None]] = []
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._store: Store[dict[str, Any]] = Store(
+            hass, 1, f"{DOMAIN}.{entry.entry_id}.load"
+        )
+
+    # ------------------------------------------------------------------ oppsett
+
+    @property
+    def active(self) -> bool:
+        """Laststyring krever en strøm- eller effektmåling."""
+        return bool(self.current_source or self.rotation.house_source)
+
+    def option(self, key: str) -> Any:
+        """Innstilling med standardverdi."""
+        return self.entry.options.get(key, DEFAULTS[key])
+
+    async def async_start(self) -> None:
+        """Gjenopprett og start."""
+        if stored := await self._store.async_load():
+            self.level = min(int(stored.get("level", 0)), MAX_LEVEL)
+            self._order_first = stored.get("order_first", self._order_first)
+            self.snapshot = {int(k): v for k, v in stored.get("snapshot", {}).items()}
+            self.drop = {int(k): v for k, v in stored.get("drop", {}).items()}
+            self.daily_peaks = stored.get("daily_peaks", {})
+            self._last_completed = stored.get("last_completed")
+            self.water.restore(stored.get("water", {}))
+            self.stats.restore(stored.get("stats", {}))
+            self.session_kwh = stored.get("session_kwh", 0.0)
+            self._tier = stored.get("tier")
+            self._tier_month = stored.get("tier_month")
+            self.comfort.restore(stored.get("comfort", {}))
+            self.notifier.restore(stored.get("notifications", []))
+        self.comfort.start()
+        if not self.active:
+            return
+        watched = [
+            source
+            for source in (
+                self.current_source,
+                self.voltage_source,
+                self.rotation.house_source,
+                self.charger_status,
+                self.charger_power_source,
+                self.soc_source,
+                self.workday_source,
+                self.cap_source,
+            )
+            if source
+        ]
+        self._unsubs.append(
+            async_track_state_change_event(self.hass, watched, self._handle_state)
+        )
+        # Måleren rapporterer ofte samme verdi; hver avlesning skal vurderes
+        meters = [s for s in (self.current_source, self.rotation.house_source) if s]
+        self._unsubs.append(
+            async_track_state_report_event(self.hass, meters, self._handle_state)
+        )
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._handle_tick, timedelta(seconds=TICK)
+            )
+        )
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_summary, hour=SUMMARY_HOUR, minute=0, second=0
+            )
+        )
+        self.request()
+
+    async def async_stop(self) -> None:
+        """Stopp og lagre. Lasten blir stående som den er."""
+        self._stopping = True
+        self.comfort.stop()
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        for task in (self._task, self._charger_task):
+            if task is not None and not task.done():
+                await task
+        await self._store.async_save(self._as_dict())
+
+    def _as_dict(self) -> dict[str, Any]:
+        return {
+            "level": self.level,
+            "snapshot": {str(k): v for k, v in self.snapshot.items()},
+            "drop": {str(k): v for k, v in self.drop.items()},
+            "daily_peaks": self.daily_peaks,
+            "last_completed": self._last_completed,
+            "water": self.water.as_dict(),
+            "stats": self.stats.as_dict(),
+            "session_kwh": self.session_kwh,
+            "tier": self._tier,
+            "order_first": self._order_first,
+            "tier_month": self._tier_month,
+            "comfort": self.comfort.as_dict(),
+            "notifications": self.notifier.as_store(),
+        }
+
+    def _save(self) -> None:
+        self._store.async_delay_save(self._as_dict, 10)
+
+    @callback
+    def async_add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Registrer entitet."""
+        self._listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._listeners.remove(listener)
+
+        return remove
+
+    @callback
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    @callback
+    def _handle_state(self, _event: Event) -> None:
+        self.request()
+
+    @callback
+    def _handle_tick(self, _now: datetime) -> None:
+        self.request()
+
+    @callback
+    def _handle_summary(self, now: datetime) -> None:
+        if dt_util.as_local(now).weekday() == SUMMARY_WEEKDAY:
+            self.send_summary()
+
+    def send_summary(self) -> None:
+        """Send ukesoppsummering for uka så langt."""
+        names = {
+            e: self.hass.states.get(e).name
+            for e in self.rotation.heaters
+            if self.hass.states.get(e)
+        }
+        status = self.tariff_status()
+        text = summary_text(self.stats.current, status.label if status else None, names)
+        self._event("summary", **self.stats.current)
+        self._send("📊 Ukesoppsummering", text)
+
+    @callback
+    def request(self) -> None:
+        """Be om ny vurdering. Samles hvis en allerede pågår."""
+        if self._stopping or not self.active:
+            return
+        if self._task is not None and not self._task.done():
+            self._pending = True
+            return
+        self._task = self.entry.async_create_task(
+            self.hass, self._run(), f"{DOMAIN} laststyring"
+        )
+
+    async def _run(self) -> None:
+        while True:
+            self._pending = False
+            try:
+                async with self._lock:
+                    await self._step()
+            except Exception:
+                _LOGGER.exception("Laststyringen feilet")
+            if not self._pending or self._stopping:
+                return
+
+    # ------------------------------------------------------------------ måling
+
+    def _read(
+        self,
+        entity_id: str,
+        now: datetime,
+        converter: type[BaseUnitConverter] | None = None,
+        unit: str | None = None,
+    ) -> float | None:
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in _MISSING:
+            return None
+        if (now - state.last_reported).total_seconds() > STALE_AFTER:
+            return None
+        value = _number(state.state)
+        if value is None or converter is None:
+            return value
+        source_unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT, unit)
+        if source_unit not in converter.VALID_UNITS:
+            return None
+        return converter.convert(value, source_unit, unit)
+
+    def _measure(self, now: datetime) -> tuple[float, float, float] | None:
+        """Strøm (A), effekt (W) og spenning (V)."""
+        voltage = NOMINAL_VOLTAGE
+        if self.voltage_source:
+            value = self._read(
+                self.voltage_source,
+                now,
+                ElectricPotentialConverter,
+                UnitOfElectricPotential.VOLT,
+            )
+            if value is not None and 180 <= value <= 260:
+                voltage = value
+        amps = (
+            self._read(
+                self.current_source,
+                now,
+                ElectricCurrentConverter,
+                UnitOfElectricCurrent.AMPERE,
+            )
+            if self.current_source
+            else None
+        )
+        house = (
+            self._read(
+                self.rotation.house_source, now, PowerConverter, UnitOfPower.WATT
+            )
+            if self.rotation.house_source
+            else None
+        )
+        if amps is None and house is None:
+            return None
+        if house is None:
+            house = amps * voltage
+        # Den høyeste av de to målingene gjelder mot sikringen
+        amps = house / voltage if amps is None else max(amps, house / voltage)
+        return amps, house, voltage
+
+    def _charger_power(self, now: datetime) -> float:
+        if not self.charger_power_source:
+            return 0.0
+        value = self._read(
+            self.charger_power_source, now, PowerConverter, UnitOfPower.WATT
+        )
+        # Ukjent: regn som 0, da blir bilen strupet i stedet for ovnene
+        return max(value or 0.0, 0.0)
+
+    def _allowed(self, now: datetime, voltage: float) -> float:
+        """Laveste av strømgrense, effektgrense og det timen tåler."""
+        limits = [float(self.option(OPT_MAX_CURRENT)) * voltage]
+        if (max_power := float(self.option(OPT_MAX_POWER))) > 0:
+            limits.append(max_power)
+        hour_limit = float(self.option(OPT_HOUR_LIMIT))
+        if (
+            self.option(OPT_AUTO_HOUR)
+            and (status := self.tariff_status())
+            and status.days >= 3
+        ):
+            hour_limit = status.hour_allows
+        hour = self.rotation.hour
+        if hour_limit > 0 and hour.hour_start is not None:
+            this_hour = now.replace(minute=0, second=0, microsecond=0)
+            used = hour.energy if hour.hour_start == this_hour else 0.0
+            left = (this_hour + timedelta(hours=1) - now).total_seconds()
+            buffer = float(self.option(OPT_HOUR_BUFFER))
+            remaining = max(hour_limit - buffer - used, 0.0)
+            # Minst 10 min i nevneren: grensen hopper ikke opp mot slutten av timen
+            limits.append(remaining * 3_600_000 / max(left, HOUR_MIN_LEFT))
+        return min(limits)
+
+    # ------------------------------------------------------------------ styring
+
+    async def _step(self) -> None:
+        now = dt_util.utcnow()
+        self._record_peaks()
+        self._check_health(now)
+        measured = self._measure(now)
+        if measured is None:
+            self._missing_since = self._missing_since or now
+            if (now - self._missing_since).total_seconds() >= SENSOR_TIMEOUT:
+                if not self.fault:
+                    self.fault = True
+                    self._event("sensor_fault")
+                    self._send(
+                        "⚠️ Effektstyring uten måling",
+                        "Strømmåleren svarer ikke. Billadingen er stoppet.",
+                    )
+                self.reason = "sensor_fault" if self.charger else self.reason
+                await self._set_charger(0, force=True)
+                # Uten måling: berederen av, så varmen kan komme tilbake trygt
+                # Ikke akutt: vent til termostaten har brutt (skåner releet)
+                if (
+                    self.water.configured
+                    and self.water.is_on
+                    and await self.water._soft_off(now)
+                ):
+                    self.water.reason = "shed"
+                if self.comfort.configured:
+                    await self.comfort.async_step(now, 0.0)
+                # Uten måling i lang tid: bilen står, så varmen får komme tilbake
+                if (
+                    self.level > 0
+                    and (now - self._missing_since).total_seconds() >= FAULT_RESTORE
+                ):
+                    while self.level > 0:
+                        await self._restore(self.level)
+                    self._send(
+                        "⚠️ Ovner koblet inn uten måling",
+                        "Måleren har vært borte i 30 minutter. Billading er fortsatt stoppet.",
+                    )
+            self._notify()
+            self._save()
+            return
+        self._missing_since = None
+        if self.fault:
+            self.fault = False
+            self._event("sensor_ok")
+            self._send("✅ Måling tilbake", "Effektstyringen styrer igjen.")
+
+        amps, house, voltage = measured
+        car_w = self._charger_power(now)
+        base = max(house - car_w, 0.0)
+        allowed = self._allowed(now, voltage)
+        self.amps, self.house, self.voltage = amps, house, voltage
+        self.base, self.allowed = base, allowed
+        self.car_w = car_w
+        self._count(now, car_w)
+
+        # Nød: godt over sikringen, eller huset alene er over den
+        if amps > self.fuse * EMERGENCY_FACTOR or base > self.fuse * voltage:
+            await self._emergency(now, amps, base)
+            self._notify()
+            self._save()
+            return
+        # Over sikringen: bilen ned straks og ingen ventetid før neste trinn
+        over_fuse = amps > self.fuse
+
+        self._update_order()
+        level_before = self.level
+        self._check_drop(now, base)
+        # Bilen følger ikke kommandoen (skyfeil, treg måling): da teller totalen
+        if house > allowed:
+            self._total_over_since = self._total_over_since or now
+        else:
+            self._total_over_since = None
+        total_wait = (
+            0.0
+            if self._total_over_since is None
+            else (now - self._total_over_since).total_seconds()
+        )
+        car_ignored = (over_fuse and total_wait >= FUSE_HOLD) or total_wait >= CAR_GRACE
+        if base > allowed or car_ignored:
+            self._under_since = None
+            self._over_since = self._over_since or now
+            waited = (now - self._over_since).total_seconds()
+            settled = (
+                self._last_shed is None
+                or (now - self._last_shed).total_seconds() >= SHED_SETTLE
+            )
+            if (
+                self.level < self.max_level
+                and (
+                    car_ignored
+                    or over_fuse
+                    or waited >= float(self.option(OPT_SHED_DELAY))
+                )
+                and settled
+            ):
+                await self._shed_next(now, base)
+                self._send(
+                    f"🔥 Trinn {self.level}: laster koblet ut",
+                    f"Forbruk {house:.0f} W, uten bil {base:.0f} W, grense {allowed:.0f} W. "
+                    f"Utkoblet: {', '.join(self.snapshot.get(self.level, [])) or 'ingen'}.",
+                )
+        else:
+            self._over_since = None
+
+        margin = float(self.option(OPT_MARGIN))
+        if self.level > 0 and base + margin <= allowed:
+            delay = float(self.option(OPT_RESTORE_DELAY)) * 60
+            self._room_since = self._room_since or now
+            if base + self.drop.get(self.level, 0.0) + margin <= allowed:
+                self._under_since = self._under_since or now
+            else:
+                self._under_since = None
+            fits = (
+                self._under_since is not None
+                and (now - self._under_since).total_seconds() >= delay
+            )
+            # Feilmålt frigjort effekt skal ikke holde laster ute for alltid
+            overdue = (now - self._room_since).total_seconds() >= 3 * delay
+            if fits or overdue:
+                if overdue and not fits:
+                    self.drop.pop(self.level, None)
+                await self._restore(self.level)
+                self._under_since = self._room_since = None
+                self._send(
+                    "✅ Normal last", f"Trinn {self.level + 1} koblet inn igjen."
+                )
+        else:
+            self._under_since = self._room_since = None
+
+        restored_now = self.level < level_before
+        await self._enforce(now)
+        if self.water.configured and not restored_now:
+            wanted, _ = self._rules()
+            await self.water.async_step(now, base, allowed, wanted * voltage)
+        self._check_tariff(now)
+
+        # Holder av plass til lastene som venter på å bli koblet inn igjen
+        reserve = sum(self.drop.get(lvl, margin) for lvl in range(1, self.level + 1))
+        target = self._car_target(base, allowed, voltage, reserve)
+        # Over sikringen går bilen ned straks; økninger venter som vanlig
+        decrease = target < (self.charger_amps or 0)
+        await self._set_charger(target, force=over_fuse and decrease)
+        if self.comfort.configured:
+            await self.comfort.async_step(now, car_w)
+        self._notify()
+        self._save()
+
+    async def _emergency(self, now: datetime, amps: float, base: float) -> None:
+        """Over sikringen: bilen stopper og alle trinn kobles ut med en gang."""
+        self._over_since = self._under_since = self._room_since = None
+        if self.charger:
+            self.reason = "emergency"
+        first = self.level < self.max_level
+        # Ovnene først: et hengende skykall til laderen skal ikke forsinke dem
+        while self.level < self.max_level:
+            await self._shed_next(now, base)
+        await self._enforce(now)
+        await self._set_charger(0, force=True)
+        if first:
+            self.stats.add("emergencies")
+            self._event("emergency", amps=amps)
+            self._send(
+                "🚨 Sikring truet",
+                f"{amps:.1f} A. Billading stoppet og alle prioriterte laster koblet ut.",
+            )
+
+    def _check_drop(self, now: datetime, base: float) -> None:
+        """Mål hvor mye et trinn faktisk frigjorde."""
+        if self._drop_check is None or self._last_shed is None:
+            return
+        if (now - self._last_shed).total_seconds() < SHED_SETTLE:
+            return
+        level, before = self._drop_check
+        self._drop_check = None
+        if level <= self.level and self.allowed is not None:
+            released = max(before - base, 0.0)
+            self.drop[level] = round(min(released, self.allowed * DROP_CAP))
+
+    # ------------------------------------------------------------------ laster
+
+    # ------------------------------------------------------------------ myk innkobling
+
+    def note_switch_on(self, now: datetime | None = None, water: bool = False) -> None:
+        """Noe stort ble slått på nå."""
+        now = now or dt_util.utcnow()
+        self._last_switch_on = now
+        if water:
+            self._water_on_at = now
+
+    def recent_switch_on(self, now: datetime | None = None) -> bool:
+        """Er noe slått på de siste STAGGER sekundene?"""
+        now = now or dt_util.utcnow()
+        last = self._last_switch_on
+        return last is not None and 0 <= (now - last).total_seconds() < STAGGER
+
+    def stagger_wait(self, now: datetime | None = None) -> float:
+        """Sekunder rotasjonen bør vente fordi berederen nettopp ble slått på."""
+        now = now or dt_util.utcnow()
+        if self._water_on_at is None:
+            return 0.0
+        passed = (now - self._water_on_at).total_seconds()
+        return max(0.0, STAGGER - passed) if passed >= 0 else 0.0
+
+    @property
+    def max_level(self) -> int:
+        """Antall trinn: lav, medium og bereder (hvis valgt)."""
+        return MAX_LEVEL if self.water.configured else 2
+
+    @property
+    def order(self) -> list[str]:
+        """Rekkefølgen trinnene kobles ut i."""
+        if not self.water.configured:
+            return ["low", "medium"]
+        if self._order_first:
+            return ["water", "low", "medium"]
+        return ["low", "medium", "water"]
+
+    @property
+    def water_level(self) -> int | None:
+        """Trinnet berederen ligger på."""
+        order = self.order
+        return order.index("water") + 1 if "water" in order else None
+
+    def _update_order(self) -> None:
+        # Ny rekkefølge tas i bruk først når ingenting er koblet ut
+        if self.level == 0:
+            self._order_first = self.option(OPT_WATER_ORDER) == "first"
+
+    def label_entities(self, level: int) -> list[str]:
+        """Styrbare entiteter for trinnet."""
+        if not 0 < level <= len(self.order):
+            return []
+        item = self.order[level - 1]
+        if item == "water":
+            return [self.water.entity_id] if self.water.configured else []
+        label = self.labels[0 if item == "low" else 1]
+        if not label:
+            return []
+        entities = er.async_get(self.hass)
+        found = [e.entity_id for e in er.async_entries_for_label(entities, label)]
+        for device in dr.async_entries_for_label(dr.async_get(self.hass), label):
+            found += [
+                e.entity_id
+                for e in er.async_entries_for_device(entities, device.id)
+                # Som når Home Assistant styrer en enhet: ikke innstillinger
+                if e.entity_category is None and e.hidden_by is None
+            ]
+        return sorted({e for e in found if e.split(".", 1)[0] in SHED_DOMAINS})
+
+    @property
+    def blocked_entities(self) -> set[str]:
+        """Laster som holdes ute nå."""
+        blocked: set[str] = set()
+        for level in range(1, self.level + 1):
+            blocked.update(self.label_entities(level))
+        return blocked
+
+    def _is_on(self, entity_id: str) -> bool:
+        state = self.hass.states.get(entity_id)
+        return state is not None and state.state not in (STATE_OFF, *_MISSING)
+
+    async def _switch(self, service: str, entity_ids: list[str]) -> None:
+        async def send(entity_id: str) -> None:
+            try:
+                async with asyncio.timeout(30):
+                    await self.hass.services.async_call(
+                        entity_id.split(".", 1)[0],
+                        service,
+                        {ATTR_ENTITY_ID: entity_id},
+                        blocking=True,
+                    )
+            except Exception as err:  # noqa: BLE001 - tredjeparts integrasjoner
+                _LOGGER.warning("%s på %s feilet: %s", service, entity_id, err)
+
+        await asyncio.gather(*(send(e) for e in entity_ids))
+
+    async def _enforce(self, now: datetime) -> None:
+        """Laster med utkoblet etikett som likevel er på, slås av igjen.
+
+        Gjelder ovner rotasjonen slo på samtidig, egne tidsplaner og manuell bruk.
+        """
+        if self.level == 0:
+            self._enforced.clear()
+            return
+        found: list[str] = []
+        for level in range(1, self.level + 1):
+            for entity_id in self.label_entities(level):
+                if not self._is_on(entity_id):
+                    continue
+                sent = self._enforced.get(entity_id)
+                if sent is not None and (now - sent).total_seconds() < ENFORCE_EVERY:
+                    continue
+                self._enforced[entity_id] = now
+                found.append(entity_id)
+                snapshot = self.snapshot.setdefault(level, [])
+                if entity_id not in snapshot and entity_id not in self.rotation.heaters:
+                    snapshot.append(entity_id)
+        if found:
+            await self._switch(SERVICE_TURN_OFF, found)
+            self._event("enforce", entities=found)
+
+    async def _shed_next(self, now: datetime, base: float) -> None:
+        level = self.level + 1
+        on = [e for e in self.label_entities(level) if self._is_on(e)]
+        self.snapshot[level] = on
+        self.level = level
+        self._last_shed = now
+        self._drop_check = (level, base)
+        if on:
+            await self._switch(SERVICE_TURN_OFF, on)
+        self.stats.add("sheds")
+        self._event("shed", level=level, entities=on)
+
+    async def _restore(self, level: int) -> None:
+        entities = set(self.snapshot.pop(level, []))
+        rotation = self.rotation
+        for entity_id in self.label_entities(level):
+            heater = rotation.heaters.get(entity_id)
+            if heater is not None and (rotation.enabled or rotation.rotating):
+                # Rotasjonen bestemmer: bare ovner i gruppen som skal være på.
+                # Under et bytte er det gruppen som er på vei inn.
+                group_on = rotation.switch_target or rotation.active_group
+                if heater.group == group_on or entity_id in rotation.extras:
+                    entities.add(entity_id)
+                else:
+                    entities.discard(entity_id)
+        self.level = level - 1
+        # Berederen bestemmer selv når den skal på (tidsplan, releet)
+        entities.discard(self.water.entity_id)
+        still_blocked = self.blocked_entities
+        on = sorted(e for e in entities if e not in still_blocked)
+        if on:
+            await self._switch(SERVICE_TURN_ON, on)
+            self.note_switch_on()
+        self._event("restore", level=level, entities=on)
+
+    async def async_restore_all(self) -> None:
+        """Koble inn alle trinn nå (manuell nullstilling)."""
+        async with self._lock:
+            while self.level > 0:
+                await self._restore(self.level)
+            self._over_since = self._under_since = self._room_since = None
+            self._last_shed = dt_util.utcnow()
+        self._notify()
+        self._save()
+        self.request()
+
+    # ------------------------------------------------------------------ bil
+
+    def _state(self, entity_id: str | None) -> str | None:
+        if not entity_id or (state := self.hass.states.get(entity_id)) is None:
+            return None
+        return state.state
+
+    def is_cheap_hour(self, now: datetime | None = None) -> bool:
+        """Billig periode: fridag eller innenfor tidsvinduet."""
+        local = dt_util.as_local(now or dt_util.utcnow())
+        # Ukjent arbeidsdag regnes som arbeidsdag (ingen dyr dagtidslading)
+        if self.workday_source and self._state(self.workday_source) == STATE_OFF:
+            return True
+        start = int(self.option(OPT_CHEAP_START))
+        end = int(self.option(OPT_CHEAP_END))
+        hour = local.hour
+        if start == end:
+            return True
+        if start > end:
+            return hour >= start or hour < end
+        return start <= hour < end
+
+    def _rules(self) -> tuple[float, str]:
+        """Hvor mye bilen vil ha før effektgrensen."""
+        if not self.charger:
+            return 0, "no_charger"
+        mode = self.option(OPT_CHARGE_MODE)
+        if mode == "off":
+            return 0, "off"
+        if self._state(self.charger_status) == "disconnected":
+            return 0, "disconnected"
+        soc_now = _number(self._state(self.soc_source))
+        target_soc = float(self.option(OPT_TARGET_SOC))
+        if soc_now is not None and target_soc < 100:
+            charging = bool(self.charger_amps)
+            if soc_now >= target_soc or (
+                not charging and soc_now > target_soc - SOC_RESTART
+            ):
+                return 0, "full"
+        if mode == "plan":
+            planned = self._plan_rule()
+            if planned is not None:
+                return planned
+            # Uten batterinivå: som smart
+            mode = "smart"
+        if mode == "smart" and not self.is_cheap_hour():
+            soc = _number(self._state(self.soc_source))
+            # Ukjent batterinivå: vent på billige timer
+            if soc is None or soc >= float(self.option(OPT_MIN_SOC)):
+                return 0, "waiting"
+        wanted = float(self.option(OPT_CAR_MAX))
+        if self.cap_source:
+            cap = _number(self._state(self.cap_source))
+            if cap is None:
+                return 0, "cap_missing"
+            wanted = min(wanted, cap)
+        return wanted, "charging"
+
+    def _departure(self, now: datetime) -> datetime:
+        """Neste avreise i lokal tid."""
+        local = dt_util.as_local(now)
+        try:
+            hour, minute = (
+                int(x) for x in str(self.option(OPT_DEPARTURE)).split(":")[:2]
+            )
+            departure = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        except ValueError:
+            departure = local.replace(hour=7, minute=0, second=0, microsecond=0)
+        if departure <= local:
+            departure += timedelta(days=1)
+        return departure
+
+    def _plan_rule(self) -> tuple[float, str] | None:
+        """Klar til avreise: jevn strøm over de billige timene som er igjen."""
+        soc = _number(self._state(self.soc_source))
+        if soc is None:
+            self.plan = {}
+            return None
+        now = dt_util.utcnow()
+        target = float(self.option(OPT_TARGET_SOC))
+        need_kwh = max(target - soc, 0) / 100 * float(self.option(OPT_BATTERY_KWH))
+        need_kwh /= PLAN_EFFICIENCY
+        departure = self._departure(now)
+        # Steg i UTC (riktig ved sommertid), delt på hele kvarter
+        end = dt_util.as_utc(departure)
+        cheap = 0.0
+        total = 0.0
+        moment = now
+        while moment < end:
+            boundary = moment.replace(second=0, microsecond=0) + timedelta(
+                minutes=15 - moment.minute % 15
+            )
+            length = (min(boundary, end) - moment).total_seconds()
+            total += length
+            if self.is_cheap_hour(moment):
+                cheap += length
+            moment = boundary
+        use_cheap = cheap >= 900
+        hours = (cheap if use_cheap else total) / 3600
+        self.plan = {
+            "departure": departure.isoformat(),
+            "need_kwh": round(need_kwh, 2),
+            "hours": round(hours, 2),
+            "only_cheap_hours": use_cheap,
+        }
+        if need_kwh <= 0:
+            self._plan_amps = None
+            return 0, "full"
+        if use_cheap and not self.is_cheap_hour():
+            return 0, "waiting"
+        voltage = self.voltage or NOMINAL_VOLTAGE
+        watts = need_kwh * 1000 / max(hours, 0.25) * PLAN_MARGIN
+        amps = max(math.ceil(watts / voltage), int(self.option(OPT_CAR_MIN)))
+        amps = min(amps, int(self.option(OPT_CAR_MAX)))
+        # Små endringer i planen gir ingen ny kommando
+        if (
+            self._plan_amps is not None
+            and abs(amps - self._plan_amps) < PLAN_HYSTERESIS
+        ):
+            amps = self._plan_amps
+        self._plan_amps = amps
+        self.plan["amps"] = amps
+        return amps, "planned"
+
+    def _car_target(
+        self, base: float, allowed: float, voltage: float, reserve: float
+    ) -> int:
+        wanted, reason = self._rules()
+        self.charger_wanted = int(wanted)
+        if wanted <= 0:
+            self.reason = reason
+            return 0
+        headroom = math.floor((allowed - base - reserve) / voltage)
+        target = min(wanted, headroom)
+        if target < float(self.option(OPT_CAR_MIN)):
+            self.reason = "no_capacity"
+            return 0
+        if target < wanted:
+            self.reason = "limited"
+        else:
+            self.reason = "planned" if reason == "planned" else "charging"
+        return int(target)
+
+    async def _set_charger(self, amps: float, force: bool = False) -> None:
+        """Send ny grense til Easee. Ned går straks, opp går gradvis."""
+        if not self.charger:
+            return
+        amps = int(amps)
+        if amps < float(self.option(OPT_CAR_MIN)):
+            amps = 0
+        amps = min(amps, int(self.option(OPT_CAR_MAX)))
+        current = self.charger_amps
+        if current == amps:
+            return
+        now = dt_util.utcnow()
+        step = float(self.option(OPT_CAR_STEP))
+        if current is not None and not force:
+            if amps > current:
+                if amps - current < step:
+                    return
+                if (
+                    self._last_raise is not None
+                    and (now - self._last_raise).total_seconds() < RAISE_HOLD
+                ):
+                    return
+            elif amps > 0 and current - amps < step:
+                return
+        retry = RETRY_FORCED if force else RETRY_AFTER
+        if (
+            self._last_fail is not None
+            and (now - self._last_fail).total_seconds() < retry
+        ):
+            return
+        # Ett kall om gangen, og styringen venter aldri på skyen
+        if self._charger_task is not None and not self._charger_task.done():
+            return
+        self._charger_task = self.entry.async_create_task(
+            self.hass, self._send_charger(amps, current), f"{DOMAIN} lader"
+        )
+
+    async def _send_charger(self, amps: int, current: int | None) -> None:
+        now = dt_util.utcnow()
+        try:
+            async with asyncio.timeout(CHARGER_TIMEOUT):
+                await self.hass.services.async_call(
+                    "easee",
+                    EASEE_SERVICE,
+                    {"device_id": self.charger, "current_p1": amps, "time_to_live": 0},
+                    blocking=True,
+                )
+        except Exception as err:  # noqa: BLE001 - skytjeneste
+            # Fra når kallet ga opp, så et hengende kall ikke gjentas med en gang
+            self._last_fail = dt_util.utcnow()
+            _LOGGER.warning("Kunne ikke sette ladestrøm til %s A: %s", amps, err)
+            if not self.charger_failed:
+                self.charger_failed = True
+                self._send(
+                    "⚠️ Laderen svarer ikke",
+                    f"Fikk ikke satt ladestrømmen til {amps} A. Prøver igjen.",
+                )
+            self.request()
+            return
+        self._last_fail = None
+        self.charger_failed = False
+        if amps > (current or 0):
+            self._last_raise = now
+        self.charger_amps = amps
+        self._notify()
+        # Forholdene kan ha endret seg mens kallet pågikk
+        self.request()
+
+    # ------------------------------------------------------------------ ladeinfo
+
+    @property
+    def soc(self) -> float | None:
+        """Bilens batterinivå."""
+        return _number(self._state(self.soc_source))
+
+    @property
+    def charge_kwh_left(self) -> float | None:
+        """kWh fra nettet til «Lad til» (med tap)."""
+        soc = self.soc
+        if soc is None:
+            return None
+        target = float(self.option(OPT_TARGET_SOC))
+        battery = float(self.option(OPT_BATTERY_KWH))
+        return round(max(target - soc, 0) / 100 * battery / PLAN_EFFICIENCY, 2)
+
+    @property
+    def charge_kw(self) -> float:
+        """Ladeeffekt nå (kW): målt, ellers satt strøm."""
+        if self.car_w > CAR_CHARGING_W:
+            return self.car_w / 1000
+        if self.charger_amps and self.reason in ("charging", "limited", "planned"):
+            return self.charger_amps * (self.voltage or NOMINAL_VOLTAGE) / 1000
+        return 0.0
+
+    @property
+    def charge_finish(self) -> datetime | None:
+        """Beregnet ferdig ladet, rundet til 5 min."""
+        left = self.charge_kwh_left
+        kw = self.charge_kw
+        if left is None or left <= 0 or kw <= 0:
+            return None
+        finish = dt_util.utcnow() + timedelta(hours=left / kw)
+        minutes = (finish.minute // 5 + 1) * 5
+        return finish.replace(minute=0, second=0, microsecond=0) + timedelta(
+            minutes=minutes
+        )
+
+    @property
+    def price(self) -> float | None:
+        """Strømpris nå (kr/kWh)."""
+        return _number(self._state(self.price_source))
+
+    @property
+    def charge_cost(self) -> float | None:
+        """Kostnad for resten av ladingen med prisen nå."""
+        left, price = self.charge_kwh_left, self.price
+        if left is None or price is None:
+            return None
+        return round(left * price, 1)
+
+    @property
+    def ready_by_departure(self) -> bool | None:
+        """Rekker bilen avreise med dagens tempo (planmodus)."""
+        if self.option(OPT_CHARGE_MODE) != "plan":
+            return None
+        left = self.charge_kwh_left
+        if left is None:
+            return None
+        if left <= 0:
+            return True
+        if not self.plan.get("hours"):
+            return False
+        amps = self.plan.get("amps") or 0
+        possible = amps * (self.voltage or NOMINAL_VOLTAGE) / 1000 * self.plan["hours"]
+        return possible >= left
+
+    # ------------------------------------------------------------------ kapasitetsledd
+
+    def _record_peaks(self) -> None:
+        """Lagre dagens høyeste time for kapasitetsleddet."""
+        completed = self.rotation.hour.completed
+        if completed is None:
+            return
+        start, energy, _ = completed
+        key = start.isoformat()
+        if key == self._last_completed:
+            return
+        self._last_completed = key
+        day = dt_util.as_local(start).date()
+        month = day.strftime("%Y-%m")
+        self.daily_peaks = {
+            d: v for d, v in self.daily_peaks.items() if d.startswith(month)
+        }
+        iso = day.isoformat()
+        self.daily_peaks[iso] = round(max(self.daily_peaks.get(iso, 0.0), energy), 3)
+        self.stats.peak(energy)
+
+    @property
+    def top_peaks(self) -> list[tuple[str, float]]:
+        """Månedens tre høyeste døgnmaks."""
+        month = dt_util.now().strftime("%Y-%m")
+        peaks = [(d, v) for d, v in self.daily_peaks.items() if d.startswith(month)]
+        return sorted(peaks, key=lambda p: p[1], reverse=True)[:3]
+
+    @property
+    def capacity(self) -> float | None:
+        """Snitt av de tre høyeste (grunnlaget for kapasitetsleddet)."""
+        top = self.top_peaks
+        return round(sum(v for _, v in top) / len(top), 3) if top else None
+
+    def tariff_status(self, now: datetime | None = None) -> TariffStatus | None:
+        """Trinn og hvor mye timen tåler. Krever husets effektsensor."""
+        if not self.rotation.house_source:
+            return None
+        now = now or dt_util.utcnow()
+        today = dt_util.as_local(now).date().isoformat()
+        month = today[:7]
+        peaks = {d: v for d, v in self.daily_peaks.items() if d.startswith(month)}
+        return evaluate(
+            peaks,
+            peaks.get(today, 0.0),
+            today,
+            parse_numbers(self.option(OPT_TIERS)),
+            parse_numbers(self.option(OPT_TIER_PRICES)),
+        )
+
+    def _check_tariff(self, now: datetime) -> None:
+        """Varsle ved nytt trinn og når timen ligger an til å gi nytt trinn."""
+        status = self.tariff_status(now)
+        if status is None:
+            return
+        month = dt_util.as_local(now).strftime("%Y-%m")
+        if month != self._tier_month:
+            self._tier_month = month
+            self._tier = None
+        if self._tier is not None and status.tier != self._tier:
+            self.stats.add("tier_changes")
+            self._event("tier", tier=status.label, reason=status.reason)
+            self._send("📈 Nytt kapasitetstrinn", status.reason)
+        self._tier = status.tier
+        projected = self.rotation.hour_projected
+        hour_key = dt_util.as_local(now).strftime("%Y-%m-%dT%H")
+        if (
+            projected is not None
+            and projected > status.hour_allows
+            and self._warned_hour != hour_key
+            and dt_util.as_local(now).minute >= 10
+        ):
+            self._warned_hour = hour_key
+            over = projected - status.hour_allows
+            self._send(
+                "⚠️ Timen gir nytt trinn",
+                f"Timen ligger an til {projected:.1f} kWh, {over:.1f} kWh over det "
+                f"den tåler. {status.reason}",
+            )
+
+    def _check_health(self, now: datetime) -> None:
+        """Varsle når valgte sensorer forsvinner og kommer tilbake."""
+        if self._last_health and (now - self._last_health).total_seconds() < 10:
+            return
+        self._last_health = now
+        new, back = self.health.check(now)
+        for missing in new:
+            self._event(
+                "sensor_missing",
+                entity_id=missing.entity_id,
+                role=missing.role,
+                consequence=missing.consequence,
+            )
+        if new:
+            lines = "\n".join(f"{m.role} ({m.entity_id}): {m.consequence}" for m in new)
+            self._send("⚠️ Sensor mangler", lines)
+        for entity_id in back:
+            self._event("sensor_back", entity_id=entity_id)
+        if back:
+            self._send("✅ Sensor tilbake", ", ".join(back))
+        if new or back:
+            self._notify()
+
+    def _count(self, now: datetime, car_w: float) -> None:
+        """Energi til bilen, driftstid og ovner som sliter."""
+        if self.stats.roll(now) and self.stats.previous:
+            self._event("week_closed", **self.stats.previous)
+        if self._state(self.charger_status) == "disconnected":
+            self.session_kwh = 0.0
+        last = self._last_energy
+        self._last_energy = now
+        if last is None:
+            return
+        seconds = (now - last).total_seconds()
+        if not 0 < seconds <= 300:
+            return
+        if car_w > CAR_CHARGING_W:
+            kwh = car_w * seconds / 3_600_000
+            self.session_kwh += kwh
+            self.stats.add("car_kwh", kwh)
+        if self.water.configured and self.water.running:
+            self.stats.add("water_hours", seconds / 3600)
+        for heater in self.rotation.heaters.values():
+            if (
+                heater.deviation is not None
+                and heater.deviation <= STRUGGLE_DEVIATION
+                and heater.power is not None
+                and heater.max_power
+                and heater.power >= heater.max_power * STRUGGLE_SHARE
+            ):
+                self.stats.struggle(heater.entity_id, seconds)
+
+    # ------------------------------------------------------------------ varsler
+
+    def _event(self, kind: str, **data: Any) -> None:
+        self.hass.bus.async_fire(
+            EVENT_LOAD,
+            {"config_entry_id": self.entry.entry_id, "type": kind, **data},
+        )
+
+    def _send(self, title: str, message: str, priority: str | None = None) -> None:
+        """Logg på siden og varsle valgte mottakere."""
+        self.notifier.send(title, message, priority)
+
+    @callback
+    def async_options_updated(self) -> None:
+        """Nye grenser gjelder straks."""
+        self.comfort.start()
+        self.request()

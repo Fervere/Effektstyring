@@ -1,0 +1,699 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Choose heaters: group A",
+        "data": {
+          "name": "Name",
+          "group_a": "Group A"
+        },
+        "data_description": {
+          "group_a": "Heaters in the first group."
+        }
+      },
+      "sensors": {
+        "title": "Sensors and blocking (optional)",
+        "data": {
+          "house_power": "Whole-house power",
+          "blockers": "Blocking entities"
+        },
+        "data_description": {
+          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
+          "blockers": "No switching while any of these is on."
+        }
+      },
+      "reconfigure": {
+        "title": "Change heaters and sensors",
+        "data": {
+          "group_a": "Group A",
+          "power_a": "Own power sensor group A (optional)",
+          "power_b": "Own power sensor group B (optional)",
+          "house_power": "Whole-house power",
+          "blockers": "Blocking entities",
+          "current_sensor": "Current (A)",
+          "voltage_sensor": "Voltage (optional)",
+          "fuse_amps": "Main fuse",
+          "label_low": "Low priority label",
+          "label_medium": "Medium priority label",
+          "charger_device": "Easee charger",
+          "charger_status": "Charger status",
+          "charger_power": "Charger power",
+          "soc_sensor": "Car battery level (optional)",
+          "workday_sensor": "Workday (optional)",
+          "charger_cap": "Extra charging cap (optional)",
+          "water_heater": "Water heater",
+          "water_power": "Water heater power",
+          "water_temp": "Water temperature",
+          "comfort_entity": "Heat pump (comfort schedule)",
+          "setback_entities": "Night setback while charging",
+          "price_sensor": "Electricity price (optional)"
+        },
+        "data_description": {
+          "group_a": "Heaters in the first group.",
+          "power_a": "Overrides the sum of the heaters' own sensors. Empty = sum of the heaters.",
+          "power_b": "Empty = sum of the heaters in the group.",
+          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
+          "blockers": "No switching while any of these is on.",
+          "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
+          "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
+          "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
+          "label_low": "Shed first. Applies to everything with the label, in both groups.",
+          "label_medium": "Shed after low.",
+          "charger_device": "The device from the Easee integration. Controlled via set_circuit_dynamic_limit (phase 1).",
+          "charger_status": "E.g. the charger status sensor.",
+          "charger_power": "Power drawn by the car.",
+          "soc_sensor": "E.g. the car's state of charge.",
+          "workday_sensor": "Days off are cheap all day.",
+          "charger_cap": "Sensor or number in amps. Never charges above it.",
+          "water_heater": "Switch, water_heater or climate. Shed before the heaters.",
+          "water_power": "Optional.",
+          "water_temp": "Optional. Without it the heater runs by hours.",
+          "comfort_entity": "Gets three temperatures per day.",
+          "setback_entities": "Preferably only the heat pump.",
+          "price_sensor": "Price per kWh. Gives the charging cost."
+        }
+      },
+      "load": {
+        "data": {
+          "current_sensor": "Current (A)",
+          "voltage_sensor": "Voltage (optional)",
+          "fuse_amps": "Main fuse",
+          "label_low": "Low priority label",
+          "label_medium": "Medium priority label"
+        },
+        "data_description": {
+          "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
+          "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
+          "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
+          "label_low": "Shed first. Applies to everything with the label, in both groups.",
+          "label_medium": "Shed after low."
+        },
+        "title": "Main fuse and prioritised loads"
+      },
+      "charger": {
+        "data": {
+          "charger_device": "Easee charger",
+          "charger_status": "Charger status",
+          "charger_power": "Charger power",
+          "soc_sensor": "Car battery level (optional)",
+          "workday_sensor": "Workday (optional)",
+          "charger_cap": "Extra charging cap (optional)",
+          "price_sensor": "Electricity price (optional)"
+        },
+        "data_description": {
+          "charger_device": "The device from the Easee integration. Controlled via set_circuit_dynamic_limit (phase 1).",
+          "charger_status": "E.g. the charger status sensor.",
+          "charger_power": "Power drawn by the car.",
+          "soc_sensor": "E.g. the car's state of charge.",
+          "workday_sensor": "Days off are cheap all day.",
+          "charger_cap": "Sensor or number in amps. Never charges above it.",
+          "price_sensor": "Price per kWh. Gives the charging cost."
+        },
+        "title": "EV charger (optional)"
+      },
+      "heater_power": {
+        "title": "Power sensor per heater",
+        "description": "Found automatically: {found}.\n\nPick a power sensor for the heaters below if they have one. Without one the rated power is used. You can add them later.",
+        "data": {}
+      },
+      "extras": {
+        "title": "Water heater and heat pump (optional)",
+        "data": {
+          "water_heater": "Water heater",
+          "water_power": "Water heater power",
+          "water_temp": "Water temperature",
+          "comfort_entity": "Heat pump (comfort schedule)",
+          "setback_entities": "Night setback while charging"
+        },
+        "data_description": {
+          "water_heater": "Switch, water_heater or climate. Shed before the heaters.",
+          "water_power": "Optional.",
+          "water_temp": "Optional. Without it the heater runs by hours.",
+          "comfort_entity": "Gets three temperatures per day.",
+          "setback_entities": "Preferably only the heat pump."
+        }
+      },
+      "group_b": {
+        "title": "Choose heaters: group B",
+        "description": "Heaters in group A are not listed.",
+        "data": {
+          "group_b": "Group B"
+        },
+        "data_description": {
+          "group_b": "Heaters that are on while group A is off."
+        }
+      }
+    },
+    "error": {
+      "empty_group": "The group needs at least one heater.",
+      "overlap": "A heater cannot be in both groups.",
+      "heater_in_use": "A heater is already used by another rotation.",
+      "charger_needs_meter": "Charger control needs a current or power meter.",
+      "charger_incomplete": "Also choose charger status and charger power."
+    },
+    "abort": {
+      "reconfigure_successful": "Configuration updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "sections": {
+          "rotation": {
+            "name": "Heaters and rotation",
+            "data": {
+              "interval": "Interval",
+              "pause": "Pause between off and on",
+              "need_heat": "Needs heat below",
+              "cold_limit": "Too-cold limit",
+              "warm_limit": "Too-warm limit",
+              "alarm_delay": "Delay before alarm"
+            },
+            "data_description": {
+              "interval": "Switching is aligned to the clock, e.g. :00, :15, :30 and :45.",
+              "pause": "Seconds.",
+              "need_heat": "Degrees below setpoint before a heater counts as cold.",
+              "cold_limit": "Degrees below setpoint. 0 disables.",
+              "warm_limit": "Degrees above setpoint. 0 disables.",
+              "alarm_delay": "The deviation must last this long. Keep it longer than the interval."
+            }
+          },
+          "limits": {
+            "name": "Limits and load control",
+            "data": {
+              "max_current": "Maximum current",
+              "max_power": "Power limit",
+              "hour_limit": "Hourly energy limit",
+              "hour_buffer": "Hourly limit buffer",
+              "shed_delay": "Delay before shedding",
+              "restore_delay": "Delay before restoring",
+              "restore_margin": "Restore margin"
+            },
+            "data_description": {
+              "max_current": "Load is kept below this. Leave margin to the fuse.",
+              "max_power": "W. 0 disables.",
+              "hour_limit": "kWh per hour. 0 disables.",
+              "hour_buffer": "kWh kept in reserve below the hourly limit.",
+              "shed_delay": "Seconds over the limit without the car before shedding.",
+              "restore_delay": "Minutes with enough room before restoring a step.",
+              "restore_margin": "Extra headroom in W."
+            }
+          },
+          "tariff": {
+            "name": "Capacity tariff",
+            "data": {
+              "tiers": "Tier limits (kWh)",
+              "tier_prices": "Tier prices (per month)"
+            },
+            "data_description": {
+              "tiers": "Comma separated, from your grid company.",
+              "tier_prices": "One more than the limits."
+            }
+          },
+          "car": {
+            "name": "EV charging",
+            "data": {
+              "car_min_amps": "Minimum charging current",
+              "car_max_amps": "Maximum charging current",
+              "car_step": "Minimum current change",
+              "cheap_start": "Cheap hours from",
+              "cheap_end": "Cheap hours until",
+              "battery_kwh": "Battery capacity"
+            },
+            "data_description": {
+              "car_min_amps": "Charging pauses below this.",
+              "car_step": "Fewer commands to the Easee cloud.",
+              "cheap_start": "Hour of day.",
+              "cheap_end": "Hour of day.",
+              "battery_kwh": "Used by the charging plan."
+            }
+          },
+          "water": {
+            "name": "Water heater",
+            "data": {
+              "water_mode": "Water heater control",
+              "water_order": "Water heater is shed",
+              "water_yield_car": "Car before water heater",
+              "water_off_windows": "Off periods (workdays)",
+              "water_finish_w": "Finished heating below",
+              "water_hours": "Minimum water heater hours",
+              "water_min_temp": "Minimum water temperature",
+              "water_max_temp": "Maximum water temperature",
+              "water_power_w": "Water heater power"
+            },
+            "data_description": {
+              "water_mode": "Automatic: by need and cheap hours. Schedule: off in the periods below on workdays, otherwise on.",
+              "water_order": "On overload: after the heaters or before them.",
+              "water_yield_car": "The water heater pauses while the car is limited in plan or charge-now mode.",
+              "water_off_windows": "E.g. 03:00-05:00,17:00-22:00. On all day on days off.",
+              "water_finish_w": "Waits until power is below this (max 1 hour) before switching off.",
+              "water_hours": "Hours per day without a temperature sensor.",
+              "water_min_temp": "Below this the heater must run.",
+              "water_max_temp": "Above this the heater is switched off.",
+              "water_power_w": "Used until it has been measured."
+            }
+          },
+          "comfort": {
+            "name": "Comfort schedule and night setback",
+            "data": {
+              "comfort_1_time": "Comfort 1: time",
+              "comfort_1_temp": "Comfort 1: temperature",
+              "comfort_2_time": "Comfort 2: time",
+              "comfort_2_temp": "Comfort 2: temperature",
+              "comfort_3_time": "Comfort 3: time",
+              "comfort_3_temp": "Comfort 3: temperature",
+              "setback_degrees": "Night setback",
+              "setback_kwh": "Setback until the car has got",
+              "setback_until": "Setback at the latest until"
+            },
+            "data_description": {
+              "setback_degrees": "Degrees subtracted while the car charges at night.",
+              "setback_kwh": "kWh before the temperature is restored.",
+              "setback_until": "Restored at the latest at this time."
+            }
+          },
+          "notify": {
+            "name": "Notifications",
+            "data": {
+              "notify_all": "All notifications to",
+              "notify_warning": "Warnings and alarms to",
+              "notify_alarm": "Only alarms to",
+              "notify_script_enabled": "Use notification script",
+              "notify_script": "Notification script (optional)",
+              "notify_script_min": "Script gets from",
+              "notify_tts_alarm": "Speakers on alarm"
+            },
+            "data_description": {
+              "notify_all": "Phones and other notify services that get everything, including info. All notifications are always shown on the Effektstyring page.",
+              "notify_warning": "Get warnings and alarms, not info.",
+              "notify_alarm": "Only alarms (emergency stop, meter lost). Sent with high priority to the mobile app.",
+              "notify_script_enabled": "Also send to the script below. Can be toggled from the page.",
+              "notify_script": "Extra receiver for your own script. Gets title, message, priority, tts_message and tts (plus Norwegian names).",
+              "notify_script_min": "Lowest priority sent to the script.",
+              "notify_tts_alarm": "Sends tts=true to the script only for alarms."
+            }
+          }
+        },
+        "data": {
+          "rotation": "Heaters and rotation",
+          "limits": "Limits and load control",
+          "tariff": "Capacity tariff",
+          "car": "EV charging",
+          "water": "Water heater",
+          "comfort": "Comfort schedule and night setback",
+          "notify": "Notifications"
+        }
+      }
+    }
+  },
+  "selector": {
+    "interval": {
+      "options": {
+        "5": "5 min",
+        "10": "10 min",
+        "15": "15 min",
+        "20": "20 min",
+        "30": "30 min",
+        "60": "60 min"
+      }
+    },
+    "group": {
+      "options": {
+        "a": "Group A",
+        "b": "Group B"
+      }
+    },
+    "water_order": {
+      "options": {
+        "last": "After the heaters",
+        "first": "Before the heaters"
+      }
+    },
+    "water_mode": {
+      "options": {
+        "auto": "Automatic",
+        "schedule": "Schedule"
+      }
+    },
+    "notify_priority": {
+      "options": {
+        "info": "All (info)",
+        "advarsel": "Warning and alarm",
+        "alarm": "Alarm only"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "running": "Running",
+          "switching": "Switching",
+          "blocked": "Blocked",
+          "disabled": "Disabled"
+        }
+      },
+      "active_group": {
+        "name": "Active group",
+        "state": {
+          "a": "Group A",
+          "b": "Group B"
+        }
+      },
+      "next_rotation": {
+        "name": "Next switch"
+      },
+      "last_rotation": {
+        "name": "Last switch"
+      },
+      "rotations_today": {
+        "name": "Switches today"
+      },
+      "deviation_count": {
+        "name": "Heaters with deviation"
+      },
+      "max_deviation": {
+        "name": "Largest deviation"
+      },
+      "heater_power": {
+        "name": "Heater power"
+      },
+      "heater_share": {
+        "name": "Heater share of consumption"
+      },
+      "hour_energy": {
+        "name": "Usage this hour"
+      },
+      "hour_projected": {
+        "name": "Projected usage this hour"
+      },
+      "heater_temperature": {
+        "name": "{heater} temperature"
+      },
+      "heater_setpoint": {
+        "name": "{heater} setpoint"
+      },
+      "heater_deviation": {
+        "name": "{heater} deviation"
+      },
+      "temperature_a": {
+        "name": "Group A temperature"
+      },
+      "deviation_a": {
+        "name": "Group A deviation"
+      },
+      "runtime_a": {
+        "name": "Group A runtime today"
+      },
+      "power_a": {
+        "name": "Group A power"
+      },
+      "energy_a": {
+        "name": "Group A energy today"
+      },
+      "temperature_b": {
+        "name": "Group B temperature"
+      },
+      "deviation_b": {
+        "name": "Group B deviation"
+      },
+      "runtime_b": {
+        "name": "Group B runtime today"
+      },
+      "power_b": {
+        "name": "Group B power"
+      },
+      "energy_b": {
+        "name": "Group B energy today"
+      },
+      "allowed_power": {
+        "name": "Allowed power"
+      },
+      "free_power": {
+        "name": "Free power"
+      },
+      "load_level": {
+        "name": "Load shedding step"
+      },
+      "capacity": {
+        "name": "Capacity tariff average"
+      },
+      "charger_current": {
+        "name": "Charging current"
+      },
+      "charge_status": {
+        "name": "Charging status",
+        "state": {
+          "no_charger": "No charger",
+          "off": "Off",
+          "disconnected": "Disconnected",
+          "waiting": "Waiting for cheap hours",
+          "cap_missing": "Cap unavailable",
+          "no_capacity": "No capacity",
+          "limited": "Limited",
+          "charging": "Charging",
+          "sensor_fault": "Meter fault",
+          "emergency": "Emergency stop",
+          "full": "Charged",
+          "planned": "Charging to plan"
+        }
+      },
+      "heater_budget": {
+        "name": "Heater budget"
+      },
+      "extra_heaters": {
+        "name": "Extra heaters on"
+      },
+      "capacity_tier": {
+        "name": "Capacity tier"
+      },
+      "capacity_cost": {
+        "name": "Capacity tariff cost"
+      },
+      "hour_allows": {
+        "name": "This hour allows"
+      },
+      "week_stats": {
+        "name": "Weekly statistics"
+      },
+      "water_status": {
+        "name": "Water heater",
+        "state": {
+          "staggered": "Waiting for soft start",
+          "yield_car": "Paused for charging",
+          "scheduled_on": "On by schedule",
+          "scheduled_off": "Off by schedule",
+          "finishing": "Finishing before off",
+          "off": "Off",
+          "needed": "Must heat",
+          "opportunity": "Heating in cheap hour",
+          "no_room": "No room",
+          "shed": "Shed",
+          "satisfied": "Hot enough",
+          "waiting": "Waiting"
+        }
+      },
+      "water_hours": {
+        "name": "Water heater hours today"
+      },
+      "charge_plan": {
+        "name": "Charging plan"
+      },
+      "charge_finish": {
+        "name": "Charging finished"
+      },
+      "charge_kwh_left": {
+        "name": "Charging kWh left"
+      },
+      "charge_cost": {
+        "name": "Charging cost"
+      },
+      "last_notification": {
+        "name": "Last notification"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem"
+      },
+      "heater_alarm": {
+        "name": "{heater} deviation alarm"
+      },
+      "peak_risk": {
+        "name": "Peak risk"
+      },
+      "measurement_fault": {
+        "name": "Meter fault"
+      },
+      "load_active": {
+        "name": "Load control active"
+      },
+      "sensor_alarm": {
+        "name": "Sensor alarm"
+      },
+      "setback_active": {
+        "name": "Night setback"
+      }
+    },
+    "switch": {
+      "enabled": {
+        "name": "Automatic rotation"
+      },
+      "demand": {
+        "name": "Demand control"
+      },
+      "water_yield": {
+        "name": "Car before water heater"
+      },
+      "auto_hour": {
+        "name": "Automatic hourly limit"
+      },
+      "comfort": {
+        "name": "Comfort schedule"
+      },
+      "setback": {
+        "name": "Night setback while charging"
+      },
+      "notify_script": {
+        "name": "Use notification script"
+      }
+    },
+    "select": {
+      "interval": {
+        "name": "Interval",
+        "state": {
+          "5": "5 min",
+          "10": "10 min",
+          "15": "15 min",
+          "20": "20 min",
+          "30": "30 min",
+          "60": "60 min"
+        }
+      },
+      "charge_mode": {
+        "name": "Charging mode",
+        "state": {
+          "off": "Off",
+          "smart": "Smart (cheap hours)",
+          "on": "Charge now",
+          "plan": "Ready by departure"
+        }
+      },
+      "water_order": {
+        "name": "Water heater shed order",
+        "state": {
+          "last": "After the heaters",
+          "first": "Before the heaters"
+        }
+      }
+    },
+    "button": {
+      "rotate": {
+        "name": "Switch now"
+      },
+      "all_on": {
+        "name": "Turn on all heaters"
+      },
+      "restore_loads": {
+        "name": "Restore loads"
+      },
+      "summary": {
+        "name": "Send weekly summary"
+      }
+    },
+    "number": {
+      "max_current": {
+        "name": "Maximum current"
+      },
+      "max_power": {
+        "name": "Power limit"
+      },
+      "hour_limit": {
+        "name": "Hourly limit"
+      },
+      "car_max_amps": {
+        "name": "Maximum charging current"
+      },
+      "min_soc": {
+        "name": "Always charge below"
+      },
+      "target_soc": {
+        "name": "Charge to"
+      }
+    },
+    "time": {
+      "departure": {
+        "name": "Departure"
+      }
+    }
+  },
+  "services": {
+    "rotate_now": {
+      "name": "Switch now",
+      "description": "Switches to the other group.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Rotation",
+          "description": "May be omitted if you only have one."
+        }
+      }
+    },
+    "set_active_group": {
+      "name": "Set active group",
+      "description": "Turns the chosen group on and the other off.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Rotation",
+          "description": "May be omitted if you only have one."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Group to turn on."
+        }
+      }
+    },
+    "generate_dashboard": {
+      "name": "Generate dashboard",
+      "description": "Returns dashboard YAML using your entities.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Rotation",
+          "description": "May be omitted if you only have one."
+        },
+        "apexcharts": {
+          "name": "ApexCharts",
+          "description": "Use apexcharts-card. Off uses built-in graphs."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "blocked": {
+      "message": "Switching is blocked by {entities}."
+    },
+    "entry_required": {
+      "message": "You have several rotations. Choose one."
+    },
+    "entry_not_found": {
+      "message": "No active rotation found."
+    }
+  },
+  "issues": {
+    "missing_heater_power": {
+      "title": "Heaters without power sensor ({title})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Power sensor for the heaters",
+            "description": "These heaters have no power sensor: {heaters}.\n\nPick a sensor for those that have one, or ignore this issue."
+          }
+        },
+        "abort": {
+          "not_loaded": "Effektstyring is not loaded."
+        }
+      }
+    }
+  }
+}

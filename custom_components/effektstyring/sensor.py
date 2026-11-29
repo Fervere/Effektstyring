@@ -1,0 +1,623 @@
+"""Sensorer."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfElectricCurrent,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfTime,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from . import RotationConfigEntry
+from .const import GROUPS
+from .controller import RotationController
+from .entity import LoadEntity, RotationEntity, heater_name
+from .load import REASONS, LoadController
+from .water import REASONS as WATER_REASONS
+
+
+def _tariff_attrs(load: LoadController) -> dict[str, Any]:
+    status = load.tariff_status()
+    if status is None:
+        return {}
+    return {
+        "average_kwh": status.average,
+        "to_next_kwh": status.to_next,
+        "next_cost": status.next_cost,
+        "reason": status.reason,
+        "auto_hour_limit": bool(load.option("auto_hour_limit")),
+    }
+
+
+@dataclass(frozen=True, kw_only=True)
+class RotationSensorDescription(SensorEntityDescription):
+    """Beskrivelse med verdifunksjon."""
+
+    object_id: str
+    value: Callable[[RotationController], Any]
+    attributes: Callable[[RotationController], dict[str, Any]] | None = None
+
+
+def _share(c: RotationController) -> float | None:
+    heaters, house = c.heater_power, c.house_power
+    if heaters is None or not house or house <= 0:
+        return None
+    return round(min(heaters / house * 100, 100), 1)
+
+
+def _max_deviation(c: RotationController) -> float | None:
+    values = [h.deviation for h in c.heaters.values() if h.deviation is not None]
+    return max(values, key=abs) if values else None
+
+
+def _descriptions(
+    c: RotationController, temperature_unit: str
+) -> list[RotationSensorDescription]:
+    items = [
+        RotationSensorDescription(
+            key="status",
+            object_id="status",
+            translation_key="status",
+            device_class=SensorDeviceClass.ENUM,
+            options=["running", "switching", "blocked", "disabled"],
+            value=lambda c: c.status,
+            attributes=lambda c: {
+                "blocked_by": c.active_blockers,
+                "command_failures": c.command_failures,
+                "unavailable": c.unavailable_heaters,
+            },
+        ),
+        RotationSensorDescription(
+            key="active_group",
+            object_id="aktiv_gruppe",
+            translation_key="active_group",
+            device_class=SensorDeviceClass.ENUM,
+            options=list(GROUPS),
+            value=lambda c: c.active_group,
+            attributes=lambda c: {"heaters": c.groups[c.active_group]},
+        ),
+        RotationSensorDescription(
+            key="next_rotation",
+            object_id="neste_bytte",
+            translation_key="next_rotation",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            value=lambda c: c.next_rotation,
+        ),
+        RotationSensorDescription(
+            key="last_rotation",
+            object_id="forrige_bytte",
+            translation_key="last_rotation",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            value=lambda c: c.last_rotation,
+        ),
+        RotationSensorDescription(
+            key="rotations_today",
+            object_id="bytter_i_dag",
+            translation_key="rotations_today",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            value=lambda c: c.rotations_today,
+        ),
+        RotationSensorDescription(
+            key="deviation_count",
+            object_id="ovner_med_avvik",
+            translation_key="deviation_count",
+            state_class=SensorStateClass.MEASUREMENT,
+            value=lambda c: len(c.alarms),
+            attributes=lambda c: {"heaters": [h.entity_id for h in c.alarms]},
+        ),
+        RotationSensorDescription(
+            key="max_deviation",
+            object_id="storste_avvik",
+            translation_key="max_deviation",
+            device_class=SensorDeviceClass.TEMPERATURE_DELTA,
+            native_unit_of_measurement=temperature_unit,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=1,
+            value=_max_deviation,
+        ),
+    ]
+    for group in GROUPS:
+        items += [
+            RotationSensorDescription(
+                key=f"temperature_{group}",
+                object_id=f"gruppe_{group}_temperatur",
+                translation_key=f"temperature_{group}",
+                device_class=SensorDeviceClass.TEMPERATURE,
+                native_unit_of_measurement=temperature_unit,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=1,
+                value=lambda c, g=group: c.group_average(g, "temperature"),
+            ),
+            RotationSensorDescription(
+                key=f"deviation_{group}",
+                object_id=f"gruppe_{group}_avvik",
+                translation_key=f"deviation_{group}",
+                device_class=SensorDeviceClass.TEMPERATURE_DELTA,
+                native_unit_of_measurement=temperature_unit,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=1,
+                value=lambda c, g=group: c.group_average(g, "deviation"),
+            ),
+            RotationSensorDescription(
+                key=f"runtime_{group}",
+                object_id=f"gruppe_{group}_driftstid",
+                translation_key=f"runtime_{group}",
+                device_class=SensorDeviceClass.DURATION,
+                native_unit_of_measurement=UnitOfTime.HOURS,
+                state_class=SensorStateClass.TOTAL_INCREASING,
+                suggested_display_precision=1,
+                value=lambda c, g=group: round(c.runtime_today[g] / 3600, 3),
+            ),
+        ]
+        if c.power_sources[group]:
+            items += [
+                RotationSensorDescription(
+                    key=f"power_{group}",
+                    object_id=f"gruppe_{group}_effekt",
+                    translation_key=f"power_{group}",
+                    device_class=SensorDeviceClass.POWER,
+                    native_unit_of_measurement=UnitOfPower.WATT,
+                    state_class=SensorStateClass.MEASUREMENT,
+                    suggested_display_precision=0,
+                    value=lambda c, g=group: c.group_power(g),
+                    attributes=lambda c, g=group: {
+                        "sources": c.power_sources[g],
+                        "missing": c.missing_power_sources(g),
+                    },
+                ),
+                RotationSensorDescription(
+                    key=f"energy_{group}",
+                    object_id=f"gruppe_{group}_energi",
+                    translation_key=f"energy_{group}",
+                    device_class=SensorDeviceClass.ENERGY,
+                    native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                    state_class=SensorStateClass.TOTAL_INCREASING,
+                    suggested_display_precision=2,
+                    value=lambda c, g=group: round(c.energy_today[g], 4),
+                ),
+            ]
+    if any(c.power_sources.values()):
+        items.append(
+            RotationSensorDescription(
+                key="heater_power",
+                object_id="ovner_effekt",
+                translation_key="heater_power",
+                device_class=SensorDeviceClass.POWER,
+                native_unit_of_measurement=UnitOfPower.WATT,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=0,
+                value=lambda c: c.heater_power,
+            )
+        )
+    if c.house_source:
+        if any(c.power_sources.values()):
+            items.append(
+                RotationSensorDescription(
+                    key="heater_share",
+                    object_id="ovner_andel",
+                    translation_key="heater_share",
+                    native_unit_of_measurement=PERCENTAGE,
+                    state_class=SensorStateClass.MEASUREMENT,
+                    value=_share,
+                )
+            )
+        # Ikke energy-klasse: verdiene er anslag og skal ikke i energidashbordet
+        items += [
+            RotationSensorDescription(
+                key="hour_energy",
+                object_id="timesforbruk",
+                translation_key="hour_energy",
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=2,
+                value=lambda c: (
+                    None if c.hour_energy is None else round(c.hour_energy, 3)
+                ),
+                attributes=lambda c: {"partly_estimated": c.hour.estimated},
+            ),
+            RotationSensorDescription(
+                key="hour_projected",
+                object_id="timesforbruk_estimat",
+                translation_key="hour_projected",
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=2,
+                value=lambda c: (
+                    None if c.hour_projected is None else round(c.hour_projected, 3)
+                ),
+            ),
+        ]
+    return items
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: RotationConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Opprett sensorer."""
+    controller = entry.runtime_data
+    unit = hass.config.units.temperature_unit
+    entities: list[SensorEntity] = [
+        RotationSensor(controller, description)
+        for description in _descriptions(controller, unit)
+    ]
+    for entity_id in controller.heaters:
+        entities += [
+            HeaterSensor(hass, controller, entity_id, field, unit)
+            for field in ("temperature", "setpoint", "deviation")
+        ]
+    if controller.demand.possible:
+        entities += [RotationSensor(controller, d) for d in _demand_descriptions()]
+    load = controller.load
+    entities.append(LoadSensor(controller, NOTIFICATION_SENSOR))
+    if load.active:
+        entities += [LoadSensor(controller, d) for d in _load_descriptions(load)]
+    async_add_entities(entities)
+
+
+def _demand_descriptions() -> list[RotationSensorDescription]:
+    return [
+        RotationSensorDescription(
+            key="heater_budget",
+            object_id="ovnsbudsjett",
+            translation_key="heater_budget",
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=0,
+            value=lambda c: c.demand.budget,
+            attributes=lambda c: {
+                "heater_power_w": round(c.demand.power),
+                "rated_w": {h.entity_id: h.max_power for h in c.heaters.values()},
+            },
+        ),
+        RotationSensorDescription(
+            key="extra_heaters",
+            object_id="ekstra_ovner",
+            translation_key="extra_heaters",
+            state_class=SensorStateClass.MEASUREMENT,
+            value=lambda c: len(c.extras),
+            attributes=lambda c: {
+                "heaters": sorted(c.extras),
+                "last_action": c.demand.last_action,
+            },
+        ),
+    ]
+
+
+@dataclass(frozen=True, kw_only=True)
+class LoadSensorDescription(SensorEntityDescription):
+    """Sensor for laststyringen."""
+
+    object_id: str
+    value: Callable[[LoadController], Any]
+    attributes: Callable[[LoadController], dict[str, Any]] | None = None
+
+
+NOTIFICATION_SENSOR = LoadSensorDescription(
+    key="last_notification",
+    object_id="siste_varsel",
+    translation_key="last_notification",
+    value=lambda load: (n := load.notifier.latest) and n["title"][:255],
+    attributes=lambda load: {
+        "message": (n := load.notifier.latest) and n["message"],
+        "priority": n and n["priority"],
+        "time": n and n["time"],
+        "unread": load.notifier.unread,
+    },
+)
+
+
+def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
+    power = {
+        "device_class": SensorDeviceClass.POWER,
+        "native_unit_of_measurement": UnitOfPower.WATT,
+        "state_class": SensorStateClass.MEASUREMENT,
+        "suggested_display_precision": 0,
+    }
+    items = [
+        LoadSensorDescription(
+            key="allowed_power",
+            object_id="tillatt_effekt",
+            translation_key="allowed_power",
+            value=lambda load: None if load.allowed is None else round(load.allowed),
+            **power,
+        ),
+        LoadSensorDescription(
+            key="free_power",
+            object_id="ledig_effekt",
+            translation_key="free_power",
+            value=lambda load: (
+                None
+                if load.allowed is None or load.house is None
+                else round(load.allowed - load.house)
+            ),
+            **power,
+        ),
+        LoadSensorDescription(
+            key="load_level",
+            object_id="laststyring_trinn",
+            translation_key="load_level",
+            state_class=SensorStateClass.MEASUREMENT,
+            value=lambda load: load.level,
+            attributes=lambda load: {
+                "blocked": sorted(load.blocked_entities),
+                "low": load.label_entities(1),
+                "medium": load.label_entities(2),
+                "released_w": dict(load.drop),
+            },
+        ),
+    ]
+    if load.rotation.house_source:
+        items += [
+            LoadSensorDescription(
+                key="capacity_tier",
+                object_id="kapasitetstrinn",
+                translation_key="capacity_tier",
+                value=lambda load: (s := load.tariff_status()) and s.label,
+                attributes=lambda load: _tariff_attrs(load),
+            ),
+            LoadSensorDescription(
+                key="capacity_cost",
+                object_id="kapasitetsledd_kostnad",
+                translation_key="capacity_cost",
+                native_unit_of_measurement="kr",
+                value=lambda load: (s := load.tariff_status()) and s.cost,
+            ),
+            LoadSensorDescription(
+                key="hour_allows",
+                object_id="timen_taler",
+                translation_key="hour_allows",
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=2,
+                value=lambda load: (s := load.tariff_status()) and s.hour_allows,
+                attributes=lambda load: _tariff_attrs(load),
+            ),
+            LoadSensorDescription(
+                key="week_stats",
+                object_id="ukestatistikk",
+                translation_key="week_stats",
+                state_class=SensorStateClass.MEASUREMENT,
+                value=lambda load: load.stats.current.get("sheds", 0),
+                attributes=lambda load: {
+                    "week": load.stats.week,
+                    **load.stats.current,
+                    "struggling": load.stats.struggling(),
+                    "previous_week": load.stats.previous,
+                },
+            ),
+        ]
+        items.append(
+            LoadSensorDescription(
+                key="capacity",
+                object_id="kapasitetsledd",
+                translation_key="capacity",
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=2,
+                value=lambda load: load.capacity,
+                attributes=lambda load: {
+                    "top_days": [{"date": d, "kwh": v} for d, v in load.top_peaks]
+                },
+            )
+        )
+    if load.water.configured:
+        items += [
+            LoadSensorDescription(
+                key="water_status",
+                object_id="bereder_status",
+                translation_key="water_status",
+                device_class=SensorDeviceClass.ENUM,
+                options=WATER_REASONS,
+                value=lambda load: load.water.reason,
+                attributes=lambda load: {
+                    "temperature": load.water.temperature,
+                    "rated_w": load.water.rated,
+                    "running": load.water.running,
+                },
+            ),
+            LoadSensorDescription(
+                key="water_hours",
+                object_id="bereder_timer",
+                translation_key="water_hours",
+                device_class=SensorDeviceClass.DURATION,
+                native_unit_of_measurement=UnitOfTime.HOURS,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=1,
+                value=lambda load: load.water.hours_today,
+            ),
+        ]
+    if load.charger:
+        items += [
+            LoadSensorDescription(
+                key="charge_finish",
+                object_id="ferdig_ladet",
+                translation_key="charge_finish",
+                device_class=SensorDeviceClass.TIMESTAMP,
+                value=lambda load: load.charge_finish,
+                attributes=lambda load: {
+                    "charge_kw": round(load.charge_kw, 2),
+                    "ready_by_departure": load.ready_by_departure,
+                },
+            ),
+            LoadSensorDescription(
+                key="charge_kwh_left",
+                object_id="lading_kwh_igjen",
+                translation_key="charge_kwh_left",
+                device_class=SensorDeviceClass.ENERGY,
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                suggested_display_precision=1,
+                value=lambda load: load.charge_kwh_left,
+            ),
+            LoadSensorDescription(
+                key="charge_cost",
+                object_id="lading_kostnad",
+                translation_key="charge_cost",
+                native_unit_of_measurement="kr",
+                suggested_display_precision=0,
+                value=lambda load: load.charge_cost,
+                attributes=lambda load: {"price": load.price},
+            ),
+            LoadSensorDescription(
+                key="charge_plan",
+                object_id="ladeplan",
+                translation_key="charge_plan",
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                suggested_display_precision=1,
+                value=lambda load: load.plan.get("need_kwh"),
+                attributes=lambda load: {
+                    **load.plan,
+                    "session_kwh": round(load.session_kwh, 2),
+                },
+            ),
+            LoadSensorDescription(
+                key="charger_current",
+                object_id="ladestrom",
+                translation_key="charger_current",
+                device_class=SensorDeviceClass.CURRENT,
+                native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+                state_class=SensorStateClass.MEASUREMENT,
+                value=lambda load: load.charger_amps,
+                attributes=lambda load: {
+                    "wanted": load.charger_wanted,
+                    "cheap_hour": load.is_cheap_hour(),
+                    "command_failed": load.charger_failed,
+                },
+            ),
+            LoadSensorDescription(
+                key="charge_status",
+                object_id="ladestatus",
+                translation_key="charge_status",
+                device_class=SensorDeviceClass.ENUM,
+                options=REASONS,
+                value=lambda load: load.reason,
+            ),
+        ]
+    return items
+
+
+class LoadSensor(LoadEntity, SensorEntity):
+    """Sensor for laststyringen."""
+
+    entity_description: LoadSensorDescription
+
+    def __init__(
+        self, controller: RotationController, description: LoadSensorDescription
+    ) -> None:
+        """Opprett."""
+        super().__init__(controller, "sensor", description.key, description.object_id)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> Any:
+        """Verdi."""
+        return self.entity_description.value(self.load)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Tilleggsdata."""
+        if self.entity_description.attributes is None:
+            return None
+        return self.entity_description.attributes(self.load)
+
+
+class RotationSensor(RotationEntity, SensorEntity):
+    """Sensor for hele rotasjonen."""
+
+    entity_description: RotationSensorDescription
+
+    def __init__(
+        self, controller: RotationController, description: RotationSensorDescription
+    ) -> None:
+        """Opprett sensor."""
+        super().__init__(controller, "sensor", description.key, description.object_id)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> Any:
+        """Verdi."""
+        return self.entity_description.value(self.controller)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Tilleggsdata."""
+        if self.entity_description.attributes is None:
+            return None
+        return self.entity_description.attributes(self.controller)
+
+
+class HeaterSensor(RotationEntity, SensorEntity):
+    """Temperatur, settpunkt eller avvik for én ovn."""
+
+    _SUFFIX = {
+        "temperature": "temperatur",
+        "setpoint": "settpunkt",
+        "deviation": "avvik",
+    }
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        controller: RotationController,
+        heater_id: str,
+        field: str,
+        unit: str,
+    ) -> None:
+        """Opprett sensor."""
+        object_id = heater_id.split(".", 1)[1]
+        super().__init__(
+            controller,
+            "sensor",
+            f"{heater_id}_{field}",
+            f"{object_id}_{self._SUFFIX[field]}",
+        )
+        self._heater = controller.heaters[heater_id]
+        self._field = field
+        self._attr_translation_key = f"heater_{field}"
+        self._attr_translation_placeholders = {"heater": heater_name(hass, heater_id)}
+        self._attr_device_class = (
+            SensorDeviceClass.TEMPERATURE_DELTA
+            if field == "deviation"
+            else SensorDeviceClass.TEMPERATURE
+        )
+        self._attr_native_unit_of_measurement = unit
+        self._attr_state_class = SensorStateClass.MEASUREMENT
+        self._attr_suggested_display_precision = 1
+        if field != "deviation":
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self) -> float | None:
+        """Verdi."""
+        if not self._heater.available:
+            return None
+        return getattr(self._heater, self._field)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Hvilken ovn dette gjelder."""
+        h = self._heater
+        return {
+            "heater": h.entity_id,
+            "group": h.group,
+            "power_w": h.power,
+            "rated_w": h.max_power,
+            "extra": h.entity_id in self.controller.extras,
+        }

@@ -1,0 +1,699 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Velg ovner: gruppe A",
+        "data": {
+          "name": "Navn",
+          "group_a": "Gruppe A"
+        },
+        "data_description": {
+          "group_a": "Ovnene i første gruppe."
+        }
+      },
+      "sensors": {
+        "title": "Sensorer og sperrer (valgfritt)",
+        "data": {
+          "house_power": "Husets totale effekt",
+          "blockers": "Sperrer"
+        },
+        "data_description": {
+          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
+          "blockers": "Ingen bytter mens en av disse er på."
+        }
+      },
+      "reconfigure": {
+        "title": "Endre ovner og sensorer",
+        "data": {
+          "group_a": "Gruppe A",
+          "power_a": "Egen effektsensor gruppe A (valgfritt)",
+          "power_b": "Egen effektsensor gruppe B (valgfritt)",
+          "house_power": "Husets totale effekt",
+          "blockers": "Sperrer",
+          "current_sensor": "Strøm (A)",
+          "voltage_sensor": "Spenning (valgfritt)",
+          "fuse_amps": "Hovedsikring",
+          "label_low": "Etikett lav prioritet",
+          "label_medium": "Etikett medium prioritet",
+          "charger_device": "Easee-lader",
+          "charger_status": "Laderstatus",
+          "charger_power": "Laderens effekt",
+          "soc_sensor": "Batterinivå bil (valgfritt)",
+          "workday_sensor": "Arbeidsdag (valgfritt)",
+          "charger_cap": "Ekstra ladetak (valgfritt)",
+          "water_heater": "Varmtvannsbereder",
+          "water_power": "Berederens effekt",
+          "water_temp": "Vanntemperatur",
+          "comfort_entity": "Varmepumpe (komfortplan)",
+          "setback_entities": "Nattsenk mens bilen lader",
+          "price_sensor": "Strømpris (valgfri)"
+        },
+        "data_description": {
+          "group_a": "Ovnene i første gruppe.",
+          "power_a": "Overstyrer summen av ovnenes egne sensorer, f.eks. en måler på hele kursen. Tomt = summen av ovnene.",
+          "power_b": "Tomt = summen av ovnene i gruppen.",
+          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
+          "blockers": "Ingen bytter mens en av disse er på.",
+          "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
+          "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
+          "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
+          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten, i begge grupper.",
+          "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium.",
+          "charger_device": "Enheten fra Easee-integrasjonen. Styres med set_circuit_dynamic_limit (fase 1).",
+          "charger_status": "F.eks. sensor.garasje_status. Lading stoppes ved «disconnected».",
+          "charger_power": "Effekten bilen trekker. Trengs for å vite hvor mye resten av huset bruker.",
+          "soc_sensor": "F.eks. sensor.polestar_2_battery_charge_level.",
+          "workday_sensor": "Fridager regnes som billige hele døgnet.",
+          "charger_cap": "Sensor eller tall i ampere. Bilen lader aldri over denne.",
+          "water_heater": "Bryter, water_heater eller climate. Kobles ut før ovnene.",
+          "water_power": "Valgfri. Gir driftstid og lært effekt.",
+          "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
+          "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
+          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres.",
+          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen."
+        }
+      },
+      "load": {
+        "data": {
+          "current_sensor": "Strøm (A)",
+          "voltage_sensor": "Spenning (valgfritt)",
+          "fuse_amps": "Hovedsikring",
+          "label_low": "Etikett lav prioritet",
+          "label_medium": "Etikett medium prioritet"
+        },
+        "data_description": {
+          "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
+          "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
+          "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
+          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten, i begge grupper.",
+          "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium."
+        },
+        "title": "Sikring og prioriterte laster"
+      },
+      "charger": {
+        "data": {
+          "charger_device": "Easee-lader",
+          "charger_status": "Laderstatus",
+          "charger_power": "Laderens effekt",
+          "soc_sensor": "Batterinivå bil (valgfritt)",
+          "workday_sensor": "Arbeidsdag (valgfritt)",
+          "charger_cap": "Ekstra ladetak (valgfritt)",
+          "price_sensor": "Strømpris (valgfri)"
+        },
+        "data_description": {
+          "charger_device": "Enheten fra Easee-integrasjonen. Styres med set_circuit_dynamic_limit (fase 1).",
+          "charger_status": "F.eks. sensor.garasje_status. Lading stoppes ved «disconnected».",
+          "charger_power": "Effekten bilen trekker. Trengs for å vite hvor mye resten av huset bruker.",
+          "soc_sensor": "F.eks. sensor.polestar_2_battery_charge_level.",
+          "workday_sensor": "Fridager regnes som billige hele døgnet.",
+          "charger_cap": "Sensor eller tall i ampere. Bilen lader aldri over denne.",
+          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen."
+        },
+        "title": "Billader (valgfritt)"
+      },
+      "heater_power": {
+        "title": "Effektsensor per ovn",
+        "description": "Funnet automatisk: {found}.\n\nVelg effektsensor for ovnene under hvis de har en. Uten sensor brukes merkeeffekten, og behovsstyringen blir mindre nøyaktig. Du kan legge dem til senere.",
+        "data": {}
+      },
+      "extras": {
+        "title": "Bereder og varmepumpe (valgfritt)",
+        "data": {
+          "water_heater": "Varmtvannsbereder",
+          "water_power": "Berederens effekt",
+          "water_temp": "Vanntemperatur",
+          "comfort_entity": "Varmepumpe (komfortplan)",
+          "setback_entities": "Nattsenk mens bilen lader"
+        },
+        "data_description": {
+          "water_heater": "Bryter, water_heater eller climate. Kobles ut før ovnene.",
+          "water_power": "Valgfri. Gir driftstid og lært effekt.",
+          "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
+          "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
+          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres."
+        }
+      },
+      "group_b": {
+        "title": "Velg ovner: gruppe B",
+        "description": "Ovnene i gruppe A vises ikke her.",
+        "data": {
+          "group_b": "Gruppe B"
+        },
+        "data_description": {
+          "group_b": "Ovnene som er på når gruppe A er av."
+        }
+      }
+    },
+    "error": {
+      "empty_group": "Gruppen må ha minst én ovn.",
+      "overlap": "En ovn kan ikke være i begge grupper.",
+      "heater_in_use": "En av ovnene brukes allerede av en annen rotasjon.",
+      "charger_needs_meter": "Ladestyring krever strøm- eller effektmåling for huset.",
+      "charger_incomplete": "Velg også laderstatus og laderens effekt."
+    },
+    "abort": {
+      "reconfigure_successful": "Oppsettet er oppdatert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Innstillinger",
+        "sections": {
+          "rotation": {
+            "name": "Ovner og rotasjon",
+            "data": {
+              "interval": "Intervall",
+              "pause": "Pause mellom av og på",
+              "need_heat": "Trenger varme under",
+              "cold_limit": "Grense for kaldt avvik",
+              "warm_limit": "Grense for varmt avvik",
+              "alarm_delay": "Forsinkelse før varsel"
+            },
+            "data_description": {
+              "interval": "Bytter skjer på faste klokkeslett, f.eks. :00, :15, :30 og :45.",
+              "pause": "Sekunder.",
+              "need_heat": "Grader under settpunkt før en ovn regnes som kald i behovsstyringen.",
+              "cold_limit": "Grader under settpunkt. 0 slår av varselet.",
+              "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
+              "alarm_delay": "Avviket må vare så lenge. Bør være lengre enn intervallet."
+            }
+          },
+          "limits": {
+            "name": "Grenser og laststyring",
+            "data": {
+              "max_current": "Maks strøm",
+              "max_power": "Effektgrense",
+              "hour_limit": "Grense for timesforbruk",
+              "hour_buffer": "Buffer timesgrense",
+              "shed_delay": "Ventetid før utkobling",
+              "restore_delay": "Ventetid før innkobling",
+              "restore_margin": "Margin ved innkobling"
+            },
+            "data_description": {
+              "max_current": "Lasten holdes under denne. La det være god margin til sikringen.",
+              "max_power": "W. 0 slår av.",
+              "hour_limit": "kWh per time, f.eks. 5 eller 10. 0 slår av.",
+              "hour_buffer": "kWh som holdes av under timesgrensen.",
+              "shed_delay": "Sekunder over grensen uten bil før ovner kobles ut.",
+              "restore_delay": "Minutter med nok plass før et trinn kobles inn igjen.",
+              "restore_margin": "W ekstra plass i tillegg til lasten som skal inn."
+            }
+          },
+          "tariff": {
+            "name": "Kapasitetsledd",
+            "data": {
+              "tiers": "Trinngrenser (kWh)",
+              "tier_prices": "Trinnpriser (kr/mnd)"
+            },
+            "data_description": {
+              "tiers": "Kommaseparert, fra nettselskapet. F.eks. 2,5,10,15,20.",
+              "tier_prices": "Én mer enn grensene. F.eks. 170,290,465,715,965,1215."
+            }
+          },
+          "car": {
+            "name": "Billading",
+            "data": {
+              "car_min_amps": "Minste ladestrøm",
+              "car_max_amps": "Største ladestrøm",
+              "car_step": "Minste endring ladestrøm",
+              "cheap_start": "Billige timer fra",
+              "cheap_end": "Billige timer til",
+              "battery_kwh": "Batterikapasitet"
+            },
+            "data_description": {
+              "car_min_amps": "Under dette pauses ladingen.",
+              "car_step": "Færre kommandoer til Easee-skyen.",
+              "cheap_start": "Klokkeslett (time).",
+              "cheap_end": "Klokkeslett (time).",
+              "battery_kwh": "Brukes av ladeplanen."
+            }
+          },
+          "water": {
+            "name": "Varmtvannsbereder",
+            "data": {
+              "water_mode": "Styring av bereder",
+              "water_order": "Berederen kobles ut",
+              "water_yield_car": "Bil foran bereder",
+              "water_off_windows": "Av-perioder (arbeidsdager)",
+              "water_finish_w": "Ferdig å varme under",
+              "water_hours": "Minste driftstid bereder",
+              "water_min_temp": "Minste vanntemperatur",
+              "water_max_temp": "Høyeste vanntemperatur",
+              "water_power_w": "Berederens effekt"
+            },
+            "data_description": {
+              "water_mode": "Automatisk: etter behov og billige timer. Tidsplan: av i periodene under på arbeidsdager, ellers på.",
+              "water_order": "Ved overlast: etter ovnene (varmt vann er viktigst) eller før.",
+              "water_yield_car": "Berederen tar pause når bilen ikke får nok strøm i «Klar til avreise» eller «Lad nå», til bilen er ferdig. Kaldt vann går likevel foran.",
+              "water_off_windows": "F.eks. 03:00-05:00,17:00-22:00. Fridager er den på hele døgnet.",
+              "water_finish_w": "Venter til effekten er under dette (maks 1 time) før den slås av, så tanken er full.",
+              "water_hours": "Timer per døgn (fra kl. 12) når berederen ikke har temperatursensor.",
+              "water_min_temp": "Under dette må berederen varme. Med temperatursensor.",
+              "water_max_temp": "Over dette slås berederen av.",
+              "water_power_w": "Brukes til den har målt selv."
+            }
+          },
+          "comfort": {
+            "name": "Komfortplan og nattsenk",
+            "data": {
+              "comfort_1_time": "Komfort 1: klokkeslett",
+              "comfort_1_temp": "Komfort 1: temperatur",
+              "comfort_2_time": "Komfort 2: klokkeslett",
+              "comfort_2_temp": "Komfort 2: temperatur",
+              "comfort_3_time": "Komfort 3: klokkeslett",
+              "comfort_3_temp": "Komfort 3: temperatur",
+              "setback_degrees": "Nattsenk",
+              "setback_kwh": "Nattsenk til bilen har fått",
+              "setback_until": "Nattsenk senest til"
+            },
+            "data_description": {
+              "setback_degrees": "Grader som trekkes fra mens bilen lader om natten.",
+              "setback_kwh": "kWh før temperaturen settes tilbake.",
+              "setback_until": "Settes tilbake senest da, før morgenvarmen."
+            }
+          },
+          "notify": {
+            "name": "Varsler",
+            "data": {
+              "notify_all": "Alle varsler til",
+              "notify_warning": "Advarsel og alarm til",
+              "notify_alarm": "Bare alarm til",
+              "notify_script_enabled": "Bruk varslingsskript",
+              "notify_script": "Varslingsskript (valgfritt)",
+              "notify_script_min": "Skriptet får fra",
+              "notify_tts_alarm": "Høyttaler ved alarm"
+            },
+            "data_description": {
+              "notify_all": "Mobiler og andre notify-tjenester som skal få alt, også info (lading ferdig, ukesoppsummering). Alle varsler vises uansett på Effektstyring-siden.",
+              "notify_warning": "Får advarsler (sensor mangler, nytt kapasitetstrinn) og alarmer, men ikke info.",
+              "notify_alarm": "Får bare alarmer (nødstopp, måling borte). Mobilappen varsler da med høy prioritet.",
+              "notify_script_enabled": "Send også til skriptet under. Kan slås av og på fra siden.",
+              "notify_script": "Ekstra mottaker for ditt eget skript. Får title, message, priority/prioritet (info/advarsel/alarm), tts_message/tts_melding og tts/varsle_tts.",
+              "notify_script_min": "Laveste prioritet som sendes til skriptet.",
+              "notify_tts_alarm": "Sender tts=true (varsle_tts) til skriptet bare ved alarm."
+            }
+          }
+        },
+        "data": {
+          "rotation": "Ovner og rotasjon",
+          "limits": "Grenser og laststyring",
+          "tariff": "Kapasitetsledd",
+          "car": "Billading",
+          "water": "Varmtvannsbereder",
+          "comfort": "Komfortplan og nattsenk",
+          "notify": "Varsler"
+        }
+      }
+    }
+  },
+  "selector": {
+    "interval": {
+      "options": {
+        "5": "5 min",
+        "10": "10 min",
+        "15": "15 min",
+        "20": "20 min",
+        "30": "30 min",
+        "60": "60 min"
+      }
+    },
+    "group": {
+      "options": {
+        "a": "Gruppe A",
+        "b": "Gruppe B"
+      }
+    },
+    "water_order": {
+      "options": {
+        "last": "Etter ovnene",
+        "first": "Før ovnene"
+      }
+    },
+    "water_mode": {
+      "options": {
+        "auto": "Automatisk",
+        "schedule": "Tidsplan"
+      }
+    },
+    "notify_priority": {
+      "options": {
+        "info": "Alle (info)",
+        "advarsel": "Advarsel og alarm",
+        "alarm": "Bare alarm"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "running": "Går",
+          "switching": "Bytter",
+          "blocked": "Sperret",
+          "disabled": "Avslått"
+        }
+      },
+      "active_group": {
+        "name": "Aktiv gruppe",
+        "state": {
+          "a": "Gruppe A",
+          "b": "Gruppe B"
+        }
+      },
+      "next_rotation": {
+        "name": "Neste bytte"
+      },
+      "last_rotation": {
+        "name": "Forrige bytte"
+      },
+      "rotations_today": {
+        "name": "Bytter i dag"
+      },
+      "deviation_count": {
+        "name": "Ovner med avvik"
+      },
+      "max_deviation": {
+        "name": "Største avvik"
+      },
+      "heater_power": {
+        "name": "Ovner effekt"
+      },
+      "heater_share": {
+        "name": "Ovnenes andel av forbruket"
+      },
+      "hour_energy": {
+        "name": "Timesforbruk"
+      },
+      "hour_projected": {
+        "name": "Timesforbruk estimat"
+      },
+      "heater_temperature": {
+        "name": "{heater} temperatur"
+      },
+      "heater_setpoint": {
+        "name": "{heater} settpunkt"
+      },
+      "heater_deviation": {
+        "name": "{heater} avvik"
+      },
+      "temperature_a": {
+        "name": "Gruppe A temperatur"
+      },
+      "deviation_a": {
+        "name": "Gruppe A avvik"
+      },
+      "runtime_a": {
+        "name": "Gruppe A driftstid i dag"
+      },
+      "power_a": {
+        "name": "Gruppe A effekt"
+      },
+      "energy_a": {
+        "name": "Gruppe A energi i dag"
+      },
+      "temperature_b": {
+        "name": "Gruppe B temperatur"
+      },
+      "deviation_b": {
+        "name": "Gruppe B avvik"
+      },
+      "runtime_b": {
+        "name": "Gruppe B driftstid i dag"
+      },
+      "power_b": {
+        "name": "Gruppe B effekt"
+      },
+      "energy_b": {
+        "name": "Gruppe B energi i dag"
+      },
+      "allowed_power": {
+        "name": "Tillatt effekt"
+      },
+      "free_power": {
+        "name": "Ledig effekt"
+      },
+      "load_level": {
+        "name": "Laststyring trinn"
+      },
+      "capacity": {
+        "name": "Kapasitetsledd snitt"
+      },
+      "charger_current": {
+        "name": "Ladestrøm"
+      },
+      "charge_status": {
+        "name": "Ladestatus",
+        "state": {
+          "no_charger": "Ingen lader",
+          "off": "Av",
+          "disconnected": "Ikke tilkoblet",
+          "waiting": "Venter på billige timer",
+          "cap_missing": "Ladetak mangler",
+          "no_capacity": "Ikke plass",
+          "limited": "Begrenset",
+          "charging": "Lader",
+          "sensor_fault": "Målefeil",
+          "emergency": "Nødstopp",
+          "full": "Ferdig ladet",
+          "planned": "Lader etter plan"
+        }
+      },
+      "heater_budget": {
+        "name": "Ovnsbudsjett"
+      },
+      "extra_heaters": {
+        "name": "Ekstra ovner på"
+      },
+      "capacity_tier": {
+        "name": "Kapasitetstrinn"
+      },
+      "capacity_cost": {
+        "name": "Kapasitetsledd kostnad"
+      },
+      "hour_allows": {
+        "name": "Timen tåler"
+      },
+      "week_stats": {
+        "name": "Ukestatistikk"
+      },
+      "water_status": {
+        "name": "Bereder",
+        "state": {
+          "staggered": "Venter på myk innkobling",
+          "yield_car": "Pause for billading",
+          "scheduled_on": "På etter plan",
+          "scheduled_off": "Av etter plan",
+          "finishing": "Varmer ferdig før av",
+          "off": "Av",
+          "needed": "Må varme",
+          "opportunity": "Varmer i billig time",
+          "no_room": "Ikke plass",
+          "shed": "Koblet ut",
+          "satisfied": "Varm nok",
+          "waiting": "Venter"
+        }
+      },
+      "water_hours": {
+        "name": "Bereder timer i døgnet"
+      },
+      "charge_plan": {
+        "name": "Ladeplan"
+      },
+      "charge_finish": {
+        "name": "Ferdig ladet"
+      },
+      "charge_kwh_left": {
+        "name": "Lading kWh igjen"
+      },
+      "charge_cost": {
+        "name": "Lading kostnad"
+      },
+      "last_notification": {
+        "name": "Siste varsel"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem"
+      },
+      "heater_alarm": {
+        "name": "{heater} avviksvarsel"
+      },
+      "peak_risk": {
+        "name": "Fare for effekttopp"
+      },
+      "measurement_fault": {
+        "name": "Målefeil"
+      },
+      "load_active": {
+        "name": "Laststyring aktiv"
+      },
+      "sensor_alarm": {
+        "name": "Sensoralarm"
+      },
+      "setback_active": {
+        "name": "Nattsenk"
+      }
+    },
+    "switch": {
+      "enabled": {
+        "name": "Automatisk rotasjon"
+      },
+      "demand": {
+        "name": "Behovsstyring"
+      },
+      "water_yield": {
+        "name": "Bil foran bereder"
+      },
+      "auto_hour": {
+        "name": "Automatisk timesgrense"
+      },
+      "comfort": {
+        "name": "Komfortplan"
+      },
+      "setback": {
+        "name": "Nattsenk under lading"
+      },
+      "notify_script": {
+        "name": "Bruk varslingsskript"
+      }
+    },
+    "select": {
+      "interval": {
+        "name": "Intervall",
+        "state": {
+          "5": "5 min",
+          "10": "10 min",
+          "15": "15 min",
+          "20": "20 min",
+          "30": "30 min",
+          "60": "60 min"
+        }
+      },
+      "charge_mode": {
+        "name": "Lademodus",
+        "state": {
+          "off": "Av",
+          "smart": "Smart (billige timer)",
+          "on": "Lad nå",
+          "plan": "Klar til avreise"
+        }
+      },
+      "water_order": {
+        "name": "Berederen kobles ut",
+        "state": {
+          "last": "Etter ovnene",
+          "first": "Før ovnene"
+        }
+      }
+    },
+    "button": {
+      "rotate": {
+        "name": "Bytt nå"
+      },
+      "all_on": {
+        "name": "Slå på alle ovner"
+      },
+      "restore_loads": {
+        "name": "Gjenopprett laster"
+      },
+      "summary": {
+        "name": "Send ukesoppsummering"
+      }
+    },
+    "number": {
+      "max_current": {
+        "name": "Maks strøm"
+      },
+      "max_power": {
+        "name": "Effektgrense"
+      },
+      "hour_limit": {
+        "name": "Timesgrense"
+      },
+      "car_max_amps": {
+        "name": "Maks ladestrøm"
+      },
+      "min_soc": {
+        "name": "Lad uansett under"
+      },
+      "target_soc": {
+        "name": "Lad til"
+      }
+    },
+    "time": {
+      "departure": {
+        "name": "Avreise"
+      }
+    }
+  },
+  "services": {
+    "rotate_now": {
+      "name": "Bytt nå",
+      "description": "Bytter til den andre gruppen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Rotasjon",
+          "description": "Kan utelates når du bare har én."
+        }
+      }
+    },
+    "set_active_group": {
+      "name": "Velg aktiv gruppe",
+      "description": "Slår på valgt gruppe og av den andre.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Rotasjon",
+          "description": "Kan utelates når du bare har én."
+        },
+        "group": {
+          "name": "Gruppe",
+          "description": "Gruppen som skal være på."
+        }
+      }
+    },
+    "generate_dashboard": {
+      "name": "Lag dashboard",
+      "description": "Returnerer ferdig dashboard-YAML med dine entiteter.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Rotasjon",
+          "description": "Kan utelates når du bare har én."
+        },
+        "apexcharts": {
+          "name": "ApexCharts",
+          "description": "Bruk apexcharts-card. Av gir innebygde grafer."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "blocked": {
+      "message": "Bytte er sperret av {entities}."
+    },
+    "entry_required": {
+      "message": "Du har flere rotasjoner. Velg hvilken."
+    },
+    "entry_not_found": {
+      "message": "Fant ingen aktiv rotasjon."
+    }
+  },
+  "issues": {
+    "missing_heater_power": {
+      "title": "Ovner uten effektsensor ({title})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Effektsensor for ovnene",
+            "description": "Disse ovnene har ingen effektsensor: {heaters}.\n\nVelg sensor for de som har en. Uten sensor brukes merkeeffekten, og behovsstyringen blir mindre nøyaktig. Har ovnene ingen sensor, kan du ignorere dette varselet."
+          }
+        },
+        "abort": {
+          "not_loaded": "Effektstyring er ikke lastet."
+        }
+      }
+    }
+  }
+}

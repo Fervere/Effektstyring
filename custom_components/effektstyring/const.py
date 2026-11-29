@@ -1,0 +1,182 @@
+"""Konstanter for Effektstyring."""
+
+DOMAIN = "effektstyring"
+
+CONF_GROUP_A = "group_a"
+CONF_GROUP_B = "group_b"
+CONF_POWER_A = "power_a"
+CONF_POWER_B = "power_b"
+CONF_HOUSE_POWER = "house_power"
+CONF_BLOCKERS = "blockers"
+CONF_HEATER_POWER = "heater_power"
+
+OPT_INTERVAL = "interval"
+OPT_PAUSE = "pause"
+OPT_COLD_LIMIT = "cold_limit"
+OPT_WARM_LIMIT = "warm_limit"
+OPT_ALARM_DELAY = "alarm_delay"
+OPT_HOUR_LIMIT = "hour_limit"
+
+INTERVALS = ["5", "10", "15", "20", "30", "60"]
+
+DEFAULTS = {
+    OPT_INTERVAL: "15",
+    OPT_PAUSE: 10,
+    OPT_COLD_LIMIT: 2.0,
+    OPT_WARM_LIMIT: 3.0,
+    OPT_ALARM_DELAY: 45,
+    OPT_HOUR_LIMIT: 10.0,
+}
+
+# ------------------------------------------------------------- laststyring
+CONF_CURRENT = "current_sensor"
+CONF_VOLTAGE = "voltage_sensor"
+CONF_FUSE = "fuse_amps"
+CONF_LABEL_LOW = "label_low"
+CONF_LABEL_MEDIUM = "label_medium"
+CONF_CHARGER = "charger_device"
+CONF_CHARGER_STATUS = "charger_status"
+CONF_CHARGER_POWER = "charger_power"
+CONF_SOC = "soc_sensor"
+CONF_WORKDAY = "workday_sensor"
+CONF_CHARGER_CAP = "charger_cap"
+
+OPT_MAX_CURRENT = "max_current"
+OPT_MAX_POWER = "max_power"
+OPT_MARGIN = "restore_margin"
+OPT_RESTORE_DELAY = "restore_delay"
+OPT_SHED_DELAY = "shed_delay"
+OPT_CAR_MIN = "car_min_amps"
+OPT_CAR_MAX = "car_max_amps"
+OPT_CAR_STEP = "car_step"
+OPT_CHEAP_START = "cheap_start"
+OPT_CHEAP_END = "cheap_end"
+OPT_MIN_SOC = "min_soc"
+OPT_CHARGE_MODE = "charge_mode"
+OPT_NOTIFY = "notify_service"
+OPT_NOTIFY_SCRIPT = "notify_script"
+OPT_NOTIFY_TTS = "notify_tts_alarm"
+OPT_NOTIFY_ALL = "notify_all"
+OPT_NOTIFY_WARNING = "notify_warning"
+OPT_NOTIFY_ALARM = "notify_alarm"
+OPT_SCRIPT_ENABLED = "notify_script_enabled"
+OPT_SCRIPT_MIN = "notify_script_min"
+NOTIFY_PRIORITIES = ["info", "advarsel", "alarm"]
+
+DEFAULT_FUSE = 50
+NOMINAL_VOLTAGE = 230.0
+CHARGE_MODES = ["off", "smart", "plan", "on"]
+
+DEFAULTS.update(
+    {
+        OPT_MAX_CURRENT: 45.0,
+        OPT_MAX_POWER: 0.0,
+        OPT_MARGIN: 1500.0,
+        OPT_RESTORE_DELAY: 10.0,
+        OPT_SHED_DELAY: 10.0,
+        OPT_CAR_MIN: 6.0,
+        OPT_CAR_MAX: 32.0,
+        OPT_CAR_STEP: 1.0,
+        OPT_CHEAP_START: 22.0,
+        OPT_CHEAP_END: 6.0,
+        OPT_MIN_SOC: 20.0,
+        OPT_CHARGE_MODE: "smart",
+        OPT_NOTIFY: "",
+        OPT_NOTIFY_SCRIPT: "",
+        OPT_NOTIFY_TTS: True,
+        OPT_NOTIFY_ALL: [],
+        OPT_NOTIFY_WARNING: [],
+        OPT_NOTIFY_ALARM: [],
+        OPT_SCRIPT_ENABLED: True,
+        OPT_SCRIPT_MIN: "info",
+    }
+)
+
+EVENT_LOAD = f"{DOMAIN}_load"
+
+OPT_DEMAND = "demand"
+OPT_NEED = "need_heat"
+OPT_TARGET_SOC = "target_soc"
+OPT_HOUR_BUFFER = "hour_buffer"
+DEFAULTS.update(
+    {OPT_DEMAND: True, OPT_NEED: 0.3, OPT_TARGET_SOC: 100.0, OPT_HOUR_BUFFER: 0.5}
+)
+
+GROUPS = ("a", "b")
+
+# Sekunder fra bytte er ferdig til vi kontrollerer at ovnene fulgte kommandoen
+VERIFY_DELAY = 60
+
+EVENT_ROTATED = f"{DOMAIN}_rotated"
+EVENT_DEVIATION = f"{DOMAIN}_deviation"
+
+# ------------------------------------------------------------- bereder
+CONF_WATER_HEATER = "water_heater"
+CONF_WATER_POWER = "water_power"
+CONF_WATER_TEMP = "water_temp"
+OPT_WATER_HOURS = "water_hours"
+OPT_WATER_MIN_TEMP = "water_min_temp"
+OPT_WATER_MAX_TEMP = "water_max_temp"
+OPT_WATER_POWER = "water_power_w"
+OPT_WATER_MODE = "water_mode"
+OPT_WATER_OFF_WINDOWS = "water_off_windows"
+OPT_WATER_FINISH_W = "water_finish_w"
+OPT_WATER_ORDER = "water_order"  # "last" (etter ovnene) eller "first"
+OPT_WATER_YIELD = "water_yield_car"
+WATER_ORDERS = ["last", "first"]
+
+# ------------------------------------------------------------- kapasitetsledd
+OPT_TIERS = "tiers"
+OPT_TIER_PRICES = "tier_prices"
+OPT_AUTO_HOUR = "auto_hour_limit"
+
+# ------------------------------------------------------------- avreiseplan
+OPT_DEPARTURE = "departure"
+OPT_BATTERY_KWH = "battery_kwh"
+
+# ------------------------------------------------------------- komfort
+CONF_COMFORT = "comfort_entity"
+CONF_SETBACK_ENTITIES = "setback_entities"
+OPT_COMFORT = "comfort_enabled"
+OPT_COMFORT_TIMES = ("comfort_1_time", "comfort_2_time", "comfort_3_time")
+OPT_COMFORT_TEMPS = ("comfort_1_temp", "comfort_2_temp", "comfort_3_temp")
+OPT_SETBACK = "setback_enabled"
+OPT_SETBACK_DEG = "setback_degrees"
+OPT_SETBACK_KWH = "setback_kwh"
+OPT_SETBACK_UNTIL = "setback_until"
+
+DEFAULTS.update(
+    {
+        OPT_WATER_HOURS: 4.0,
+        OPT_WATER_MIN_TEMP: 55.0,
+        OPT_WATER_MAX_TEMP: 70.0,
+        OPT_WATER_POWER: 2000.0,
+        OPT_WATER_MODE: "auto",
+        OPT_WATER_OFF_WINDOWS: "03:00-05:00,17:00-22:00",
+        OPT_WATER_FINISH_W: 40.0,
+        OPT_WATER_ORDER: "last",
+        OPT_WATER_YIELD: True,
+        OPT_TIERS: "2,5,10,15,20",
+        OPT_TIER_PRICES: "170,290,465,715,965,1215",
+        OPT_AUTO_HOUR: False,
+        OPT_DEPARTURE: "07:00",
+        OPT_BATTERY_KWH: 78.0,
+        OPT_COMFORT: True,
+        "comfort_1_time": "05:00",
+        "comfort_1_temp": 22.0,
+        "comfort_2_time": "08:00",
+        "comfort_2_temp": 20.0,
+        "comfort_3_time": "15:00",
+        "comfort_3_temp": 22.0,
+        OPT_SETBACK: False,
+        OPT_SETBACK_DEG: 2.0,
+        OPT_SETBACK_KWH: 10.0,
+        OPT_SETBACK_UNTIL: "04:30",
+    }
+)
+
+# ------------------------------------------------------------- side i menyen
+CONF_PRICE = "price_sensor"
+PANEL_URL = "effektstyring"
+PANEL_COMPONENT = "effektstyring-panel"
+STATIC_URL = "/effektstyring_static"
