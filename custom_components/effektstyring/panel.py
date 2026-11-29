@@ -11,19 +11,26 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .comfort import parse_time
+from .config_flow import NOTIFY_LISTS, OPTION_SECTIONS, _notify_list
 from .const import (
+    DEFAULTS,
     DOMAIN,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
+    OPT_NOTIFY,
+    OPT_NOTIFY_ALL,
     OPT_TIER_PRICES,
     OPT_TIERS,
+    OPT_WATER_OFF_WINDOWS,
     PANEL_COMPONENT,
     PANEL_URL,
     STATIC_URL,
 )
+from .notify import notify_services
 from .tariff import parse_numbers
 
 _LOGGER = logging.getLogger(__name__)
@@ -106,20 +113,121 @@ def _windows(value: Any) -> str:
     return ",".join(parts)
 
 
-def _range(low: float, high: float) -> Any:
-    return vol.All(vol.Coerce(float), vol.Range(min=low, max=high))
+def _field(key: str, field: Any) -> dict[str, Any]:
+    """Beskriv et felt fra innstillingene for siden."""
+    if field is None:
+        return {"key": key, "type": "receivers"}
+    if isinstance(field, selector.NumberSelector):
+        c = field.config
+        return {
+            "key": key,
+            "type": "number",
+            "min": c.get("min"),
+            "max": c.get("max"),
+            "step": c.get("step"),
+            "unit": c.get("unit_of_measurement", ""),
+        }
+    if isinstance(field, selector.SelectSelector):
+        c = field.config
+        return {
+            "key": key,
+            "type": "select",
+            "options": [o if isinstance(o, str) else o["value"] for o in c["options"]],
+            "translation_key": c.get("translation_key"),
+        }
+    if isinstance(field, selector.BooleanSelector):
+        return {"key": key, "type": "boolean"}
+    if isinstance(field, selector.TimeSelector):
+        return {"key": key, "type": "time"}
+    if isinstance(field, selector.EntitySelector):
+        return {"key": key, "type": "entity", "domain": field.config.get("domain")}
+    return {"key": key, "type": "text"}
 
 
-# Innstillinger som kan endres på siden (resten under «Konfigurer»)
-PAGE_OPTIONS: dict[str, Any] = {
-    "water_mode": vol.In(["auto", "schedule"]),
-    "water_off_windows": _windows,
-    **{key: _clock for key in OPT_COMFORT_TIMES},
-    **{key: _range(5, 30) for key in OPT_COMFORT_TEMPS},
-    "setback_degrees": _range(0.5, 6),
-    "setback_kwh": _range(1, 80),
-    "setback_until": _clock,
-}
+def _fields() -> dict[str, Any]:
+    """Alle felt i innstillingene: nøkkel -> selector (None = mottakerliste)."""
+    return {
+        str(key): field
+        for fields in OPTION_SECTIONS.values()
+        for key, field in fields.items()
+    }
+
+
+def _optional(key: str) -> bool:
+    return any(
+        isinstance(k, vol.Optional) and str(k) == key
+        for fields in OPTION_SECTIONS.values()
+        for k in fields
+    )
+
+
+def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
+    """Innstillingene til siden: seksjoner, felt, verdier og valg."""
+    c = entry.runtime_data
+    load = c.load
+    shown = {
+        "rotation": True,
+        "limits": load.active,
+        "tariff": load.active and bool(c.house_source),
+        "car": bool(load.charger),
+        "water": load.water.configured,
+        "comfort": load.comfort.configured,
+        "notify": True,
+    }
+    sections = []
+    for name, fields in OPTION_SECTIONS.items():
+        if not shown[name]:
+            continue
+        items = []
+        for key, field in fields.items():
+            key = str(key)
+            if (
+                key in (*OPT_COMFORT_TIMES, *OPT_COMFORT_TEMPS)
+                and not load.comfort.entity
+            ):
+                continue
+            if key.startswith("setback_") and not load.comfort.setback_entities:
+                continue
+            items.append(_field(key, field))
+        sections.append({"name": name, "fields": items})
+    current = {**DEFAULTS, **entry.options}
+    values = {f["key"]: current.get(f["key"]) for s in sections for f in s["fields"]}
+    # Overgang: gammel enkeltmottaker vises i «Alle varsler»
+    if legacy := _notify_list(current.get(OPT_NOTIFY)):
+        values[OPT_NOTIFY_ALL] = list(
+            dict.fromkeys([*_notify_list(values.get(OPT_NOTIFY_ALL)), *legacy])
+        )
+    chosen = [n for k in NOTIFY_LISTS for n in _notify_list(values.get(k))]
+    return {
+        "sections": sections,
+        "values": values,
+        "notify_services": sorted({*notify_services(hass), *chosen}),
+        "scripts": sorted(hass.states.async_entity_ids("script")),
+    }
+
+
+def _validate_option(key: str, value: Any) -> Any:
+    """Kontroller en verdi med samme regler som innstillingsdialogen."""
+    fields = _fields()
+    if key not in fields:
+        raise vol.Invalid("Ukjent innstilling")
+    field = fields[key]
+    if field is None or key in NOTIFY_LISTS:
+        if not isinstance(value, (list, str)):
+            raise vol.Invalid("Forventet en liste")
+        return _notify_list(value)
+    if value in ("", None) and _optional(key):
+        return ""
+    if key == OPT_WATER_OFF_WINDOWS:
+        return _windows(value)
+    if isinstance(field, selector.TimeSelector):
+        return _clock(value)
+    if isinstance(field, selector.NumberSelector) and isinstance(value, str):
+        value = value.replace(",", ".").strip()
+    result = field(value)
+    if isinstance(field, selector.TextSelector):
+        result = str(result).strip()
+    return result
 
 
 def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
@@ -259,6 +367,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "previous": load.stats.previous,
             "struggling": load.stats.struggling(),
         },
+        "settings": _settings(hass, entry),
         "notifications": {
             "items": load.notifier.as_list(),
             "unread": load.notifier.unread,
@@ -273,7 +382,6 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "target_soc",
                 "departure",
                 "battery_kwh",
-                *PAGE_OPTIONS,
             )
         },
     }
@@ -320,8 +428,8 @@ def ws_mark_read(
     {
         vol.Required("type"): f"{DOMAIN}/set_option",
         vol.Required("entry_id"): str,
-        vol.Required("key"): vol.In(list(PAGE_OPTIONS)),
-        vol.Required("value"): vol.Any(str, int, float),
+        vol.Required("key"): str,
+        vol.Required("value"): vol.Any(str, int, float, bool, list, None),
     }
 )
 @websocket_api.require_admin
@@ -335,11 +443,17 @@ def ws_set_option(
         connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
         return
     try:
-        value = PAGE_OPTIONS[msg["key"]](msg["value"])
+        value = _validate_option(msg["key"], msg["value"])
     except vol.Invalid as err:
         connection.send_error(msg["id"], "invalid_format", str(err))
         return
-    hass.config_entries.async_update_entry(
-        entry, options={**entry.options, msg["key"]: value}
-    )
+    options = {**entry.options, msg["key"]: value}
+    # Den gamle enkeltmottakeren er med i listen siden viste
+    if msg["key"] in NOTIFY_LISTS and (legacy := _notify_list(options.get(OPT_NOTIFY))):
+        options[OPT_NOTIFY] = ""
+        if msg["key"] != OPT_NOTIFY_ALL:
+            options[OPT_NOTIFY_ALL] = list(
+                dict.fromkeys([*_notify_list(options.get(OPT_NOTIFY_ALL)), *legacy])
+            )
+    hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], {"value": value})

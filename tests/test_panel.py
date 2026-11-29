@@ -103,35 +103,59 @@ async def test_set_option_from_page(hass, entry, hass_ws_client):
     import pytest
     import voluptuous as vol
 
-    from custom_components.effektstyring.panel import PAGE_OPTIONS, _windows
+    from custom_components.effektstyring.panel import (
+        _entry_info,
+        _validate_option,
+        _windows,
+    )
 
     assert _windows("3-5, 17:00-24") == "03:00-05:00,17:00-24:00"
     assert _windows("") == ""
     with pytest.raises(vol.Invalid):
         _windows("17:00")
-    assert PAGE_OPTIONS["setback_kwh"]("12") == 12.0
+    # Samme regler som innstillingsdialogen
+    assert _validate_option("setback_kwh", "12") == 12.0
+    assert _validate_option("max_current", "40,5") == 40.5
     with pytest.raises(vol.Invalid):
-        PAGE_OPTIONS["comfort_1_temp"]("40")
-    assert PAGE_OPTIONS["comfort_1_time"]("6:30") == "06:30"
+        _validate_option("comfort_1_temp", 40)
+    with pytest.raises(vol.Invalid):
+        _validate_option("interval", "7")
+    with pytest.raises(vol.Invalid):
+        _validate_option("finnes_ikke", 1)
+    assert _validate_option("comfort_1_time", "6:30") == "06:30"
+    assert _validate_option("notify_all", ["notify.a", "b"]) == ["a", "b"]
+    assert _validate_option("notify_script", "") == ""
+    assert _validate_option("notify_script_enabled", False) is False
+
+    # Siden får seksjoner, felt og verdier
+    settings = _entry_info(hass, entry)["settings"]
+    names = [s["name"] for s in settings["sections"]]
+    assert names[0] == "rotation" and "notify" in names
+    assert "car" not in names  # ingen lader i dette oppsettet
+    limits = next(s for s in settings["sections"] if s["name"] == "limits")
+    field = next(f for f in limits["fields"] if f["key"] == "max_current")
+    assert field["type"] == "number" and field["unit"] == "A"
+    assert settings["values"]["max_current"] == 45.0
 
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id(
-        {
-            "type": f"{DOMAIN}/set_option",
-            "entry_id": entry.entry_id,
-            "key": "water_off_windows",
-            "value": "4-6",
-        }
-    )
-    result = await client.receive_json()
+
+    async def send(key, value):
+        await client.send_json_auto_id(
+            {
+                "type": f"{DOMAIN}/set_option",
+                "entry_id": entry.entry_id,
+                "key": key,
+                "value": value,
+            }
+        )
+        return await client.receive_json()
+
+    result = await send("water_off_windows", "4-6")
     assert result["success"], result
     assert entry.options["water_off_windows"] == "04:00-06:00"
-    await client.send_json_auto_id(
-        {
-            "type": f"{DOMAIN}/set_option",
-            "entry_id": entry.entry_id,
-            "key": "max_current",
-            "value": 99,
-        }
-    )
-    assert not (await client.receive_json())["success"]  # ikke på listen
+    assert (await send("max_current", 40))["success"]
+    assert entry.runtime_data.load.option("max_current") == 40
+    assert (await send("notify_warning", ["mobile_app_x"]))["success"]
+    assert entry.options["notify_warning"] == ["mobile_app_x"]
+    assert not (await send("max_current", 500))["success"]
+    assert not (await send("finnes_ikke", 1))["success"]

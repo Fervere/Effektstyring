@@ -327,6 +327,9 @@ class EffektstyringPanel extends HTMLElement {
       case "mode":
         this._call("select", "select_option", { entity_id: data.entity, option: data.value });
         break;
+      case "opt-toggle":
+        this._setOption(data.key, !!data.value);
+        break;
       case "open-settings":
         this._showSettings(true);
         break;
@@ -367,8 +370,16 @@ class EffektstyringPanel extends HTMLElement {
     } else if (kind === "number") {
       const value = parseFloat(String(el.value).replace(",", "."));
       if (Number.isFinite(value)) this._call("number", "set_value", { entity_id: el.dataset.entity, value });
-    } else if (kind === "option") {
-      this._setOption(el.dataset.key, el.value);
+    } else if (kind === "opt") {
+      let value = el.value;
+      if (el.dataset.type === "number" && value !== "") {
+        const n = parseFloat(String(value).replace(",", "."));
+        if (Number.isFinite(n)) value = n;
+      }
+      this._setOption(el.dataset.key, value);
+    } else if (kind === "opt-list") {
+      const boxes = this.shadowRoot.querySelectorAll(`input[data-change="opt-list"][data-key="${el.dataset.key}"]`);
+      this._setOption(el.dataset.key, Array.from(boxes).filter((b) => b.checked).map((b) => b.value));
     } else if (kind === "time") {
       if (el.value) this._call("time", "set_value", { entity_id: el.dataset.entity, time: `${el.value}:00` });
     }
@@ -379,7 +390,8 @@ class EffektstyringPanel extends HTMLElement {
     if (!e) return;
     try {
       const result = await this._hass.callWS({ type: "effektstyring/set_option", entry_id: e.entry_id, key, value });
-      e.options[key] = result?.value ?? value;
+      if (e.settings) e.settings.values[key] = result?.value ?? value;
+      if (key in (e.options || {})) e.options[key] = result?.value ?? value;
       this._loadInfo();
     } catch (err) {
       this._toast(err?.message || "Kunne ikke lagre");
@@ -776,91 +788,118 @@ class EffektstyringPanel extends HTMLElement {
       .join("")}</select></label>`;
   }
 
-  _optionInput(key, label, unit, attrs = "") {
-    const e = this.entry;
-    const value = e.options?.[key];
-    if (value === undefined) return "";
-    return `<label>${esc(label)}<span class="input"><input type="number" inputmode="decimal" data-change="option" data-key="${esc(key)}" value="${esc(value ?? "")}" ${attrs}><em>${esc(unit)}</em></span></label>`;
+  // ------------------------------------------------------------------ innstillinger
+
+  _t(path, fallback = "") {
+    return this._tr?.[`component.effektstyring.${path}`] || fallback;
   }
 
-  _optionTime(key, label) {
-    const value = this.entry.options?.[key];
-    if (value === undefined) return "";
-    return `<label>${esc(label)}<input type="time" data-change="option" data-key="${esc(key)}" value="${esc(String(value || "").slice(0, 5))}"></label>`;
+  async _loadTranslations() {
+    if (this._tr || this._trLoading || !this._hass) return;
+    this._trLoading = true;
+    try {
+      const language = this._hass.language || "en";
+      const results = await Promise.all(
+        ["options", "selector"].map((category) =>
+          this._hass.callWS({ type: "frontend/get_translations", language, category, integration: ["effektstyring"] })
+        )
+      );
+      this._tr = Object.assign({}, ...results.map((r) => r?.resources || {}));
+    } catch (err) {
+      this._tr = {};
+    }
+    this._trLoading = false;
+    this._schedule(true);
   }
 
-  _optionText(key, label, hint) {
-    const value = this.entry.options?.[key];
-    if (value === undefined) return "";
-    return `<label class="stack">${esc(label)}<input type="text" data-change="option" data-key="${esc(key)}" value="${esc(value ?? "")}" spellcheck="false">${hint ? `<small class="muted">${esc(hint)}</small>` : ""}</label>`;
-  }
-
-  _optionSelect(key, label, names) {
-    const value = this.entry.options?.[key];
-    if (value === undefined) return "";
-    return `<label>${esc(label)}<select data-change="option" data-key="${esc(key)}">${Object.entries(names)
-      .map(([v, name]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(name)}</option>`)
-      .join("")}</select></label>`;
+  _optField(section, f, value, settings) {
+    const base = `options.step.init.sections.${section}`;
+    const label = this._t(`${base}.data.${f.key}`, f.key);
+    const desc = this._t(`${base}.data_description.${f.key}`);
+    const key = esc(f.key);
+    let control = "";
+    let stack = false;
+    switch (f.type) {
+      case "number":
+        control = `<span class="input"><input type="number" inputmode="decimal" data-change="opt" data-type="number" data-key="${key}" value="${esc(value ?? "")}" min="${esc(f.min)}" max="${esc(f.max)}" step="${esc(f.step)}"><em>${esc(f.unit)}</em></span>`;
+        break;
+      case "select":
+        control = `<select data-change="opt" data-key="${key}">${f.options
+          .map((o) => `<option value="${esc(o)}" ${String(o) === String(value) ? "selected" : ""}>${esc(this._t(`selector.${f.translation_key}.options.${o}`, o))}</option>`)
+          .join("")}</select>`;
+        break;
+      case "boolean": {
+        const on = !!value;
+        control = `<button class="toggle ${on ? "on" : ""}" data-action="opt-toggle" data-key="${key}" data-value="${on ? "" : "1"}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"><span class="knob"></span></button>`;
+        break;
+      }
+      case "time":
+        control = `<input type="time" data-change="opt" data-key="${key}" value="${esc(String(value || "").slice(0, 5))}">`;
+        break;
+      case "entity":
+        control = `<select data-change="opt" data-key="${key}"><option value="" ${value ? "" : "selected"}>Ingen</option>${settings.scripts
+          .map((id) => {
+            const name = this._hass.states[id]?.attributes?.friendly_name || id;
+            return `<option value="${esc(id)}" ${id === value ? "selected" : ""}>${esc(name)}</option>`;
+          })
+          .join("")}</select>`;
+        break;
+      case "receivers": {
+        stack = true;
+        const chosen = new Set(value || []);
+        const list = settings.notify_services;
+        control = list.length
+          ? `<div class="checks">${list
+              .map((svc) => `<label class="check"><input type="checkbox" data-change="opt-list" data-key="${key}" value="${esc(svc)}" ${chosen.has(svc) ? "checked" : ""}><span>${esc(svc)}</span></label>`)
+              .join("")}</div>`
+          : `<span class="muted small">Fant ingen notify-tjenester.</span>`;
+        break;
+      }
+      default:
+        stack = true;
+        control = `<input type="text" class="wide" data-change="opt" data-key="${key}" value="${esc(value ?? "")}" spellcheck="false">`;
+    }
+    return `<div class="opt ${stack ? "stack" : ""}"><div class="opt-text"><span>${esc(label)}</span>${desc ? `<small>${esc(desc)}</small>` : ""}</div><div class="opt-ctl">${control}</div></div>`;
   }
 
   _settingsPage(e) {
-    const group = (title, icon, rows) => {
-      const body = rows.filter(Boolean).join("");
-      return body ? `<section class="card set-card"><header><ha-icon icon="${icon}"></ha-icon><h2>${title}</h2></header><div class="controls column">${body}</div></section>` : "";
+    this._loadTranslations();
+    const settings = e.settings || { sections: [], values: {}, notify_services: [], scripts: [] };
+    const icons = {
+      rotation: "mdi:radiator",
+      limits: "mdi:tune-vertical",
+      tariff: "mdi:stairs-up",
+      car: "mdi:ev-station",
+      water: "mdi:water-boiler",
+      comfort: "mdi:home-thermometer",
+      notify: "mdi:bell-outline",
     };
-    const minutes = Object.fromEntries(["5", "10", "15", "20", "30", "60"].map((m) => [m, `${m} min`]));
-    const comfortRows = e.comfort
-      ? [1, 2, 3].map(
-          (i) => `<div class="set-pair"><span>Komfort ${i}</span>${this._optionTime(`comfort_${i}_time`, "")}${this._optionInput(`comfort_${i}_temp`, "", "°C", 'min="5" max="30" step="0.5"')}</div>`
-        )
-      : [];
-    const schedule = e.options?.water_mode === "schedule";
+    const tariffNote = e.tariff
+      ? `<p class="muted small set-note">Timen får bruke opptil trinngrensen minus bufferen (under Grenser), aldri mer. Nå: trinn ${esc(e.tariff.label)}, snitt ${fmt(e.tariff.average, 2, "kWh")} av ${e.tariff.days} døgn${e.tariff.hour_source === "tier" ? `, timen tåler ${fmt(e.tariff.hour_allows, 2, "kWh")}` : ""}.</p>`
+      : "";
+    // Brytere og valg som er egne entiteter, i seksjonen de hører til
+    const extras = {
+      rotation: [this._toggle(e.entities.enabled, "Automatisk rotasjon"), this._toggle(e.entities.demand, "Behovsstyring")],
+      tariff: [
+        this._toggle(e.entities.auto_hour, "Timesgrense etter kapasitetstrinn"),
+        this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk (bli i dagens trinn)" }),
+        tariffNote,
+      ],
+      car: [this._numberInput(e.entities.min_soc, "Lad uansett under (smart)", "%")],
+      comfort: [this._toggle(e.entities.comfort, "Komfortplan for varmepumpen"), this._toggle(e.entities.setback, "Nattsenk under lading")],
+      notify: [e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : ""],
+    };
+    const cards = settings.sections.map((sec) => {
+      const title = this._t(`options.step.init.sections.${sec.name}.name`, sec.name);
+      const top = (extras[sec.name] || []).filter(Boolean).join("");
+      const fields = sec.fields.map((f) => this._optField(sec.name, f, settings.values[f.key], settings)).join("");
+      return `<section class="card set-card"><header><ha-icon icon="${icons[sec.name] || "mdi:cog"}"></ha-icon><h2>${esc(title)}</h2></header>${
+        top ? `<div class="controls column">${top}</div>` : ""
+      }<div class="opts">${fields}</div></section>`;
+    });
     return `<div class="settings-page">
-      <div class="set-grid">
-        ${group("Grenser", "mdi:tune-vertical", [
-          this._numberInput(e.entities.max_current, "Maks strøm", "A"),
-          this._numberInput(e.entities.max_power, "Effektgrense (0 = av)", "W"),
-          this._numberInput(e.entities.hour_limit, "Fast timesgrense (0 = av)", "kWh"),
-        ])}
-        ${group("Kapasitetsledd", "mdi:stairs-up", [
-          this._toggle(e.entities.auto_hour, "Timesgrense etter kapasitetstrinn"),
-          this._select(e.entities.max_tier, "Maks trinn", { auto: "Automatisk (bli i dagens trinn)" }),
-          this._numberInput(e.entities.hour_buffer, "Buffer under grensen", "kWh"),
-          e.tariff ? `<p class="muted small set-note">Timen får bruke opptil trinngrensen minus bufferen, aldri mer. Nå: trinn ${esc(e.tariff.label)}, snitt ${fmt(e.tariff.average, 2, "kWh")} av ${e.tariff.days} døgn${e.tariff.hour_source === "tier" ? `, timen tåler ${fmt(e.tariff.hour_allows, 2, "kWh")}` : ""}.</p>` : "",
-        ])}
-        ${group("Billading", "mdi:ev-station", [
-          this._numberInput(e.entities.car_max_amps, "Maks ladestrøm", "A"),
-          this._numberInput(e.entities.min_soc, "Lad uansett under (smart)", "%"),
-        ])}
-        ${group("Ovner", "mdi:radiator", [
-          this._toggle(e.entities.enabled, "Automatisk rotasjon"),
-          this._toggle(e.entities.demand, "Behovsstyring"),
-          this._select(e.entities.interval, "Intervall", minutes),
-        ])}
-        ${
-          e.water
-            ? group("Bereder", "mdi:water-boiler", [
-                this._optionSelect("water_mode", "Styring", { auto: "Automatisk", schedule: "Tidsplan" }),
-                schedule ? this._optionText("water_off_windows", "Av på arbeidsdager", "F.eks. 03:00-05:00, 17:00-22:00. Fridager er den på hele døgnet.") : "",
-                this._select(e.entities.water_order, "Kobles ut", { last: "Etter ovnene", first: "Før ovnene" }),
-                this._toggle(e.entities.water_yield, "Bil foran bereder når bilen må lade fortere"),
-              ])
-            : ""
-        }
-        ${group("Komfort", "mdi:home-thermometer", [
-          this._toggle(e.entities.comfort, "Komfortplan for varmepumpen"),
-          ...comfortRows,
-          this._toggle(e.entities.setback, "Nattsenk under lading"),
-          e.entities.setback ? this._optionInput("setback_degrees", "Senk med", "°", 'min="0.5" max="6" step="0.5"') : "",
-          e.entities.setback ? this._optionInput("setback_kwh", "Til bilen har fått", "kWh", 'min="1" max="80" step="1"') : "",
-          e.entities.setback ? this._optionTime("setback_until", "Senest til") : "",
-        ])}
-        ${group("Varsler", "mdi:bell-outline", [
-          this._toggle(e.entities.notify_script, "Send også via varslingsskript"),
-          e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : "",
-        ])}
-      </div>
-      <a class="more-link" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog-outline"></ha-icon>Flere innstillinger: mottakere av varsler, trinn, sensorer og ovner</a>
+      <div class="set-grid">${cards.join("")}</div>
+      <a class="more-link" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog-outline"></ha-icon>Ovner, sensorer, lader og bereder: Konfigurer på nytt under integrasjonen</a>
     </div>`;
   }
 
@@ -1404,13 +1443,22 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .settings-page { max-width: 1100px; margin: 0 auto; }
 .set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
 .set-card .controls { margin-top: 12px; gap: 14px; }
-.set-pair { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; font-size: 14px; }
-.set-pair label { display: block; }
-.set-pair .input input { width: 56px; }
-.controls.column label.stack input { width: 100%; }
+.opts { display: grid; gap: 0; margin-top: 8px; }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--es-line); font-size: 14px; }
+.opt:first-child { border-top: 0; }
+.opt.stack { flex-direction: column; align-items: stretch; }
+.opt-text { display: grid; gap: 2px; min-width: 0; }
+.opt-text small { color: var(--es-muted); font-size: 12px; line-height: 1.35; }
+.opt-ctl { flex: none; }
+.opt.stack .opt-ctl { flex: 1; }
+.opt select { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--es-line); background: var(--primary-background-color); color: var(--primary-text-color); max-width: 220px; }
+.opt input[type=time] { font: inherit; font-size: 14px; padding: 6px 8px; color: var(--primary-text-color); }
+.opt input.wide { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--es-line); background: var(--primary-background-color); color: var(--primary-text-color); }
+.opt input.wide:focus { border-color: var(--primary-color); }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 12px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
+.check input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--primary-color); flex: none; }
 .controls.column label.stack { flex-direction: column; align-items: stretch; gap: 6px; }
-.controls.column input[type=text] { font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--es-line); background: var(--primary-background-color); color: var(--primary-text-color); }
-.controls.column input[type=text]:focus { outline: none; border-color: var(--primary-color); }
 .more-link { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 14px; color: var(--primary-color); text-decoration: none; }
 .more-link ha-icon { --mdc-icon-size: 18px; }
 @media (max-width: 600px) {
