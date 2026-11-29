@@ -1323,7 +1323,13 @@ function morphElement(o, n) {
 function meter(share, tone, peak = null, peakTitle = "") {
   const pct = Math.max(0, Math.min(share, 1.2)) / 1.2;
   const peakPct = peak === null || !Number.isFinite(peak) ? null : Math.max(0, Math.min(peak, 1.2)) / 1.2;
-  return `<div class="meter ${tone}"><div style="width:${(pct * 100).toFixed(1)}%"></div><span class="mark" style="left:${(100 / 1.2).toFixed(2)}%"></span>${
+  const markPct = 1 / 1.2;
+  // Toppen har vært over grensen: rødt felt fra grensen til toppen
+  const over =
+    peakPct !== null && peakPct > markPct
+      ? `<span class="over" style="left:${(markPct * 100).toFixed(2)}%;width:${((peakPct - markPct) * 100).toFixed(2)}%"></span>`
+      : "";
+  return `<div class="meter ${tone}">${over}<div style="width:${(pct * 100).toFixed(1)}%"></div><span class="mark" style="left:${(100 / 1.2).toFixed(2)}%"></span>${
     peakPct !== null ? `<span class="peak" style="left:calc(${(peakPct * 100).toFixed(1)}% - 1px)" title="${esc(peakTitle)}"></span>` : ""
   }</div>`;
 }
@@ -1443,6 +1449,8 @@ const CSS = `
 .meter > div { height: 100%; border-radius: 4px; background: var(--es-ok); transition: width .4s; }
 .meter.warn > div { background: var(--es-warn); }
 .meter.bad > div { background: var(--es-bad); }
+.meter > div { position: relative; }
+.meter .over { position: absolute; top: 0; height: 100%; background: color-mix(in srgb, var(--es-bad) 45%, transparent); border-radius: 0 4px 4px 0; }
 .meter .peak { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--es-bad); border-radius: 1px; }
 .meter .mark { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--primary-text-color); opacity: .5; border-radius: 1px; }
 .reason { display: flex; gap: 8px; align-items: flex-start; margin: 16px 0 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--primary-color) 8%, transparent); font-size: 13px; line-height: 1.45; }
