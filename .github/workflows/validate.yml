@@ -33,3 +33,26 @@ jobs:
       - run: pip install -r requirements_test.txt ruff
       - run: ruff check .
       - run: pytest
+  release:
+    # Ny versjon i manifest.json på main: lag versjonsmerke og utgivelse
+    needs: [hassfest, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Lag utgivelse hvis versjonen er ny
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version custom_components/effektstyring/manifest.json)
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag finnes allerede, ingen ny utgivelse"
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" \
+            --title "Effektstyring $version" --generate-notes

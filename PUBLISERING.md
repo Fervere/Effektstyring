@@ -27,3 +27,11 @@ Behandlingen kan ta flere måneder. Krav: https://hacs.xyz/docs/publish/include
 ## Nye versjoner
 
 Øk `version` i `manifest.json`, push, og lag en ny release.
+
+## Nye versjoner
+
+Utgivelser lages automatisk: når `version` i `custom_components/effektstyring/manifest.json` endres på `main`
+og testene og hassfest består, lager GitHub-handlingen versjonsmerket `vX.Y.Z` og en utgivelse med
+endringsliste. HACS ser den nye versjonen og tilbyr oppdatering i Home Assistant.
+
+Krever **Settings → Actions → General → Workflow permissions → Read and write permissions**.
