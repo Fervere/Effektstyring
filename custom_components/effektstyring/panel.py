@@ -268,6 +268,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "power": heater.power,
                 "learned_power": heater.learned_power,
                 "manual_power": heater.manual_power,
+                "mode": heater.mode,
                 "on_today": heater.on_today,
                 "controlled_today": heater.extra_today,
             }

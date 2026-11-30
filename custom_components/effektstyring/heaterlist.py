@@ -10,6 +10,9 @@ Bytte:
 - «deviation»: i tillegg byttes en ovn ut hvis en annen har minst
   «list_swap_diff» grader mer avvik.
 
+Hver ovn kan også settes til «alltid på» eller «alltid av». De holdes slik, og
+en ovn som alltid er på teller med i effektgrensen.
+
 Minste tid på og av skåner releer og termostater. Laststyringen og
 sikringsvernet ligger over dette og kan koble ut alt.
 """
@@ -102,7 +105,8 @@ class HeaterList:
         """Under settpunkt med minst terskelen."""
         need = float(self.rotation.option(OPT_NEED))
         return (
-            heater.available
+            heater.mode == "auto"
+            and heater.available
             and heater.deviation is not None
             and heater.deviation <= -need
         )
@@ -140,6 +144,25 @@ class HeaterList:
         heaters = r.heaters
         on = [heaters[e] for e in self.on if e not in blocked]
 
+        # 0. Faste ovner: alltid av slås av, alltid på slås på
+        wrong_off = [h.entity_id for h in on if h.mode == "off"]
+        if wrong_off:
+            await self._set(wrong_off, False, now, "alltid av")
+            return
+        wrong_on = [
+            h.entity_id
+            for h in heaters.values()
+            if h.mode == "on"
+            and h.available
+            and h.entity_id not in blocked
+            and not self.is_on(h.entity_id)
+        ]
+        if wrong_on:
+            await self._set(wrong_on, True, now, "alltid på")
+            return
+        fixed = [h for h in on if h.mode == "on"]
+        on = [h for h in on if h.mode == "auto"]
+
         # 1. Ferdige ovner av (har nådd settpunktet)
         done = [
             h
@@ -150,7 +173,7 @@ class HeaterList:
         ]
         # 2. Over grensen: de varmeste av først, uansett minste tid
         rest = [h for h in on if h not in done]
-        used = sum(self.rated(h) for h in rest)
+        used = sum(self.rated(h) for h in rest) + sum(self.rated(h) for h in fixed)
         for heater in sorted(
             rest, key=lambda h: h.deviation if h.deviation is not None else 99
         )[::-1]:
@@ -236,7 +259,7 @@ class HeaterList:
                 dev = heater.deviation
                 dev_text = f"avvik {dev:+.1f}°" if dev is not None else "ukjent avvik"
                 if on:
-                    text = f"{name} på ({dev_text})"
+                    text = f"{name} på ({reason or dev_text})"
                 else:
                     text = f"{name} av ({reason or dev_text})"
                 r.note_switch(entity_id, on, text, "heater_on" if on else "heater_off")

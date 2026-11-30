@@ -157,3 +157,57 @@ def test_switching_flagged_in_summary():
     text = summary_text(stats.current, None, {"climate.gang": "Gang"})
     assert "Gang (15 på ett døgn)" in text
     assert "slått på av styringen: 11 ganger" in text
+
+
+async def test_fixed_modes(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    # Badet (over settpunkt) alltid på, gangen (kaldest) alltid av
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.effektstyring_bad_styring", "option": "on"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.effektstyring_gang_styring", "option": "off"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert on(hass) == ["climate.bad"]
+    assert hass.states.get("select.effektstyring_bad_styring").state == "on"
+    # Badet teller i grensen: bare én til (stua, -2°), gangen hoppes over
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert on(hass) == ["climate.bad", "climate.stue"]
+    # Noen slår på gangen: listen slår den av igjen
+    hass.states.async_set(
+        "climate.gang", "heat", hass.states.get("climate.gang").attributes
+    )
+    await step(hass, freezer, entry)
+    assert "climate.gang" not in on(hass)
+    # Badet slås ikke av selv om det er over settpunktet
+    await step(hass, freezer, entry, seconds=400)
+    assert "climate.bad" in on(hass)
+    # Huskes ved omstart
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.heaters["climate.gang"].mode == "off"
+    assert entry.runtime_data.heaters["climate.bad"].mode == "on"
+    # Tilbake til auto: badet styres av listen igjen og går av (over settpunkt)
+    await entry.runtime_data.async_set_mode("climate.bad", "auto")
+    await step(hass, freezer, entry, seconds=400)
+    assert "climate.bad" not in on(hass)
+
+
+async def test_all_on_skips_always_off(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    c = entry.runtime_data
+    await c.async_set_mode("climate.gang", "off")
+    await c.async_set_enabled(False)
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.effektstyring_alle_pa"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert on(hass) == ["climate.bad", "climate.kjokken", "climate.stue"]

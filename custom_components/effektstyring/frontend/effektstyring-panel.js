@@ -109,6 +109,12 @@ const kw = (w) => (w === null || w === undefined ? "–" : Math.abs(w) >= 1000 ?
 
 const clock = (d) => d.toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit" });
 
+const HEATER_MODE = {
+  auto: { label: "Auto", icon: "mdi:thermostat-auto", title: "Styres av listen" },
+  on: { label: "Alltid på", icon: "mdi:radiator", title: "Alltid på" },
+  off: { label: "Alltid av", icon: "mdi:radiator-off", title: "Alltid av" },
+};
+
 class EffektstyringPanel extends HTMLElement {
   constructor() {
     super();
@@ -848,7 +854,14 @@ class EffektstyringPanel extends HTMLElement {
         const power = h.power_source ? this._val(h.power_source) : h.power;
         const on = !["off", "unavailable", "unknown", undefined].includes(this._str(h.entity_id));
         const share = h.max_power && power !== null ? Math.min(power / h.max_power, 1) : on ? 0.15 : 0;
+        const modeEntity = e.entities[`${h.entity_id}_mode`];
+        const mode = (modeEntity && this._str(modeEntity)) || h.mode || "auto";
+        const next = { auto: "on", on: "off", off: "auto" }[mode] || "auto";
+        const modeBtn = modeEntity
+          ? `<button class="mode-btn ${mode}" data-action="mode" data-entity="${esc(modeEntity)}" data-value="${next}" title="${esc(HEATER_MODE[mode].title)} – trykk for ${esc(HEATER_MODE[next].label.toLowerCase())}" aria-label="Styring: ${esc(HEATER_MODE[mode].label)}"><ha-icon icon="${HEATER_MODE[mode].icon}"></ha-icon></button>`
+          : "";
         const tags = [
+          mode !== "auto" ? `<span class="tag ${mode === "on" ? "warn" : ""}">${HEATER_MODE[mode].label.toLowerCase()}</span>` : "",
           h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
           h.alarm ? `<span class="tag warn">avvik</span>` : "",
           h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
@@ -857,7 +870,7 @@ class EffektstyringPanel extends HTMLElement {
         ].join("");
         const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
         return `<div class="heater ${on ? "is-on" : ""}" data-action="more" data-entity="${esc(h.entity_id)}">
-          <div class="h-name"><span class="dot ${on ? "on" : ""}"></span>${esc(h.name)}${tags}</div>
+          <div class="h-name">${modeBtn}<span class="dot ${on ? "on" : ""}"></span>${esc(h.name)}${tags}</div>
           <div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>
           <div class="h-dev ${devClass}">${dev === null ? "–" : `${dev > 0 ? "+" : ""}${fmt(dev, 1, "°")}`}</div>
           <div class="h-pow"><div class="pbar"><div style="width:${Math.round(share * 100)}%"></div></div><span>${power !== null && power !== undefined ? kw(power) : on ? "på" : "av"}</span></div>
@@ -876,9 +889,9 @@ class EffektstyringPanel extends HTMLElement {
       </div></div>
       ${hint}
       <div class="controls">
-        <span class="muted small">${this._onOff(e.entities.enabled, "Automatikk")}</span>
+        ${this._toggle(e.entities.enabled, "Automatikk")}
         <span class="spacer"></span>
-        ${this._button(e.entities.all_on, "Alle på", "mdi:radiator")}
+        ${this._str(e.entities.enabled) === "off" ? this._button(e.entities.all_on, "Alle på", "mdi:radiator") : ""}
       </div>
     </section>`;
   }
@@ -1935,6 +1948,10 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .h-pow { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--es-muted); font-variant-numeric: tabular-nums; }
 .pbar { flex: 1; height: 6px; border-radius: 3px; background: var(--es-line); overflow: hidden; }
 .pbar > div { height: 100%; background: var(--es-b); border-radius: 3px; }
+.mode-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin: -4px 2px -4px -4px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--secondary-text-color); cursor: pointer; --mdc-icon-size: 16px; }
+.mode-btn:hover { border-color: var(--es-line); }
+.mode-btn.on { color: var(--es-warn, #e8833a); border-color: currentColor; }
+.mode-btn.off { color: var(--es-bad, #db4437); border-color: currentColor; }
 .tag { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--es-line); }
 .tag.ok { color: var(--es-ok); background: color-mix(in srgb, var(--es-ok) 14%, transparent); }
 .tag.warn { color: color-mix(in srgb, var(--es-warn) 80%, var(--primary-text-color)); background: color-mix(in srgb, var(--es-warn) 18%, transparent); }

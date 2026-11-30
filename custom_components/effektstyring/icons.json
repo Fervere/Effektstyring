@@ -156,6 +156,14 @@
     "select": {
       "max_tier": {
         "default": "mdi:stairs-up"
+      },
+      "heater_mode": {
+        "default": "mdi:radiator",
+        "state": {
+          "on": "mdi:radiator",
+          "off": "mdi:radiator-off",
+          "auto": "mdi:thermostat-auto"
+        }
       }
     }
   }

@@ -41,7 +41,7 @@ class RotationEntity(Entity):
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,
             manufacturer="Effektstyring",
-            model="Rotasjon med to grupper",
+            model="Ovner, lading og bereder",
             entry_type=DeviceEntryType.SERVICE,
         )
 

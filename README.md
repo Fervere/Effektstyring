@@ -62,6 +62,14 @@ grensen, slås de varmeste av først. Merkeeffekten læres fra hver ovns effekts
 settes per ovn under Innstillinger → Ovner. Effektsensoren hentes fra samme enhet som ovnen, eller velges i
 oppsettet. Laststyringen og sikringsvernet ligger over listen og kan koble ut alt.
 
+**Fast på eller av per ovn:** knappen foran hver ovn på siden veksler mellom **Auto** (listen styrer),
+**Alltid på** og **Alltid av**. Det samme gjør `select.effektstyring_<ovn>_styring`, og valget huskes ved omstart.
+En ovn som alltid er på teller med i effektgrensen, så de andre får mindre plass. Laststyringen kan likevel koble
+den ut hvis den har etiketten lav eller medium. En ovn som alltid er av, slås av igjen hvis noe annet slår den på.
+
+Bryteren **Automatikk** nederst i Ovner-kortet slår listen av og på. Når den er av, vises **Alle på**, som slår på
+alle ovner unntatt de som er alltid av eller utkoblet av laststyringen.
+
 ### Varmtvannsbereder
 
 | | Med temperatursensor | Uten temperatursensor |
@@ -312,7 +320,8 @@ varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
 | `switch.effektstyring_automatikk` | Automatisk styring av ovnene av/på |
-| `button.effektstyring_alle_pa` | Slå på alle ovnene |
+| `button.effektstyring_alle_pa` | Slå på alle ovnene (unntatt alltid av) |
+| `select.effektstyring_<ovn>_styring` | Auto / Alltid på / Alltid av per ovn |
 
 Smart-modus lader på fridager og mellom 22 og 06 (endres i innstillingene). Uten kjent batterinivå venter den.
 Ukjent arbeidsdag regnes som arbeidsdag.

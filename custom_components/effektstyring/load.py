@@ -983,13 +983,14 @@ class LoadController:
         rotation = self.rotation
         for entity_id in self.label_entities(level):
             heater = rotation.heaters.get(entity_id)
-            if (
-                heater is not None
-                and rotation.enabled
+            if heater is None or heater.mode == "on":
+                continue
+            if heater.mode == "off" or (
+                rotation.enabled
                 and heater.deviation is not None
                 and heater.deviation >= WARM_ABOVE
             ):
-                # Varm nok: listen slår den på igjen når den trenger varme
+                # Alltid av, eller varm nok: listen slår den på når den trenger varme
                 entities.discard(entity_id)
         self.level = level - 1
         # Berederen bestemmer selv når den skal på (tidsplan, releet)

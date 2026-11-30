@@ -15,6 +15,7 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_UNIT_OF_MEASUREMENT,
     EVENT_HOMEASSISTANT_STOP,
+    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_UNAVAILABLE,
@@ -38,6 +39,7 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     EVENT_DEVIATION,
+    HEATER_MODES,
     OPT_ALARM_DELAY,
     OPT_COLD_LIMIT,
     OPT_HEATER_RATED,
@@ -97,6 +99,7 @@ class Heater:
     manual_power: float | None = None  # merkeeffekt satt av brukeren
     on_today: int = 0  # ganger slått på i dag
     extra_today: int = 0  # ganger slått på som ekstra/av listen i dag
+    mode: str = "auto"  # «auto», «on» (alltid på) eller «off» (alltid av)
 
     @property
     def max_power(self) -> float | None:
@@ -282,6 +285,9 @@ class RotationController:
         for entity_id, value in data.get("max_power", {}).items():
             if entity_id in self.heaters:
                 self.heaters[entity_id].learned_power = value
+        for entity_id, mode in data.get("modes", {}).items():
+            if entity_id in self.heaters and mode in HEATER_MODES:
+                self.heaters[entity_id].mode = mode
         self.hour.restore(data.get("hour", {}))
 
     def _as_dict(self) -> dict[str, Any]:
@@ -298,6 +304,9 @@ class RotationController:
                 if h.setpoint is not None
             },
             "hour": self.hour.as_dict(),
+            "modes": {
+                h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
+            },
             "max_power": {
                 h.entity_id: h.learned_power
                 for h in self.heaters.values()
@@ -574,9 +583,35 @@ class RotationController:
         blocked = self.load.blocked_entities if self.load is not None else set()
         async with self._lock:
             await self.async_command(
-                [e for e in self.heaters if e not in blocked], SERVICE_TURN_ON
+                [
+                    e
+                    for e, h in self.heaters.items()
+                    if e not in blocked and h.mode != "off"
+                ],
+                SERVICE_TURN_ON,
             )
         self.refresh()
+
+    async def async_set_mode(self, entity_id: str, mode: str) -> None:
+        """Auto, alltid på eller alltid av for én ovn."""
+        heater = self.heaters[entity_id]
+        if mode not in HEATER_MODES or heater.mode == mode:
+            return
+        heater.mode = mode
+        name = self.load.name(entity_id) if self.load is not None else entity_id
+        text = {"auto": "styres av listen", "on": "alltid på", "off": "alltid av"}[mode]
+        if self.load is not None:
+            self.load.timeline.add(
+                "heater_mode", f"{name}: {text}", entity_id=entity_id
+            )
+        blocked = self.load.blocked_entities if self.load is not None else set()
+        if mode == "off" or (mode == "on" and entity_id not in blocked):
+            service = SERVICE_TURN_ON if mode == "on" else SERVICE_TURN_OFF
+            async with self._lock:
+                await self.async_command([entity_id], service)
+        self.refresh()
+        self.heater_list.request()
+        await self._store.async_save(self._as_dict())
 
     async def async_set_enabled(self, enabled: bool) -> None:
         """Slå automatisk styring av eller på."""

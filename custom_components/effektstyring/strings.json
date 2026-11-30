@@ -545,6 +545,14 @@
         "state": {
           "auto": "Automatic (stay in current tier)"
         }
+      },
+      "heater_mode": {
+        "name": "Control {heater}",
+        "state": {
+          "auto": "Auto",
+          "on": "Always on",
+          "off": "Always off"
+        }
       }
     },
     "button": {

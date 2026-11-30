@@ -194,3 +194,6 @@ CONF_PRICE = "price_sensor"
 PANEL_URL = "effektstyring"
 PANEL_COMPONENT = "effektstyring-panel"
 STATIC_URL = "/effektstyring_static"
+
+# Styring per ovn
+HEATER_MODES = ("auto", "on", "off")

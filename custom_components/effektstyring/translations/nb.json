@@ -545,6 +545,14 @@
         "state": {
           "auto": "Automatisk (bli i dagens trinn)"
         }
+      },
+      "heater_mode": {
+        "name": "Styring {heater}",
+        "state": {
+          "auto": "Auto",
+          "on": "Alltid på",
+          "off": "Alltid av"
+        }
       }
     },
     "button": {
