@@ -38,6 +38,7 @@ from .const import (
     CONF_HEATER_POWER,
     CONF_HEATERS,
     CONF_HOUSE_POWER,
+    CONF_METER_ENERGY,
     CONF_NORGES_SENSOR,
     CONF_SPOT,
     DEFAULTS,
@@ -54,6 +55,7 @@ from .const import (
     OPT_WARM_LIMIT,
 )
 from .cost import CostTracker
+from .energy import EnergyCounter
 from .heaterlist import HeaterList
 from .learn import PowerLearner
 
@@ -208,6 +210,7 @@ class RotationController:
         self.command_failures: list[str] = []
         self.hour = HourMeter()
         self.cost = CostTracker()
+        self.energy = EnergyCounter()
         self._hour_seen: tuple[datetime | None, float] = (None, 0.0)
         self._cost_last: datetime | None = None
         # Laststyringen (load.LoadController) settes av __init__.py
@@ -301,6 +304,7 @@ class RotationController:
                 self.heaters[entity_id].mode = mode
         self.hour.restore(data.get("hour", {}))
         self.cost.restore(data.get("cost") or {})
+        self.energy.restore(data.get("energy") or {})
         self.heater_list.restore(data.get("list_changed") or {})
         self._hour_seen = (self.hour.hour_start, self.hour.energy)
 
@@ -319,6 +323,7 @@ class RotationController:
             },
             "hour": self.hour.as_dict(),
             "cost": self.cost.as_dict(),
+            "energy": self.energy.as_dict(),
             "list_changed": self.heater_list.as_dict(),
             "modes": {
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
@@ -532,6 +537,22 @@ class RotationController:
         state = self.hass.states.get(entity_id)
         return state.name if state else entity_id
 
+    def _meter_kwh(self) -> float | None:
+        """Målerens totale import i kWh (Wh regnes om)."""
+        source = self.data.get(CONF_METER_ENERGY)
+        state = self.hass.states.get(source) if source else None
+        if state is None:
+            return None
+        value = _number(state.state)
+        if value is None:
+            return None
+        unit = str(state.attributes.get("unit_of_measurement") or "kWh")
+        if unit == "Wh":
+            return value / 1000
+        if unit == "MWh":
+            return value * 1000
+        return value
+
     def _consumer_kwh(self, now: datetime) -> dict[str, float]:
         """kWh per forbruker siden forrige minutt."""
         last, self._cost_last = self._cost_last, now
@@ -557,6 +578,9 @@ class RotationController:
             used = hour.energy
         self._hour_seen = (hour.hour_start, hour.energy)
         parts = self._consumer_kwh(now)
+        if 0 <= used < 50:
+            self.energy.add(used)
+        self.energy.meter(self._meter_kwh())
         if 0 < used < 50:
             self.cost.add(
                 now,

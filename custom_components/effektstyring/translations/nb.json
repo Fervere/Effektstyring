@@ -17,13 +17,15 @@
           "house_power": "Husets totale effekt",
           "spot_sensor": "Spotpris",
           "norgespris_sensor": "Norgespris (valgfritt)",
-          "consumers": "Forbrukere å følge"
+          "consumers": "Forbrukere å følge",
+          "meter_energy": "Målerens kWh-teller (valgfritt)"
         },
         "data_description": {
           "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
           "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
           "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
-          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk."
+          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
+          "meter_energy": "Total importert energi fra HAN-måleren. «Husets energi» teller i sanntid og rettes etter denne hver time, så den blir lik måleren og havner i riktig time i Energi-dashbordet."
         }
       },
       "reconfigure": {
@@ -50,7 +52,8 @@
           "price_sensor": "Strømpris (valgfri)",
           "spot_sensor": "Spotpris",
           "norgespris_sensor": "Norgespris (valgfritt)",
-          "consumers": "Forbrukere å følge"
+          "consumers": "Forbrukere å følge",
+          "meter_energy": "Målerens kWh-teller (valgfritt)"
         },
         "data_description": {
           "heaters": "Ovnene som styres. De med størst avvik under settpunktet slås på først, opp til effektgrensen.",
@@ -74,7 +77,8 @@
           "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen.",
           "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
           "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
-          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk."
+          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
+          "meter_energy": "Total importert energi fra HAN-måleren. «Husets energi» teller i sanntid og rettes etter denne hver time, så den blir lik måleren og havner i riktig time i Energi-dashbordet."
         }
       },
       "load": {
@@ -510,6 +514,9 @@
       },
       "saved_month": {
         "name": "Spart med Norgespris denne måneden"
+      },
+      "house_energy": {
+        "name": "Husets energi"
       }
     },
     "binary_sensor": {

@@ -30,6 +30,7 @@ from .const import (
     CONF_HOUSE_POWER,
     CONF_LABEL_LOW,
     CONF_LABEL_MEDIUM,
+    CONF_METER_ENERGY,
     CONF_NORGES_SENSOR,
     CONF_PRICE,
     CONF_SETBACK_ENTITIES,
@@ -119,6 +120,7 @@ def _heaters(exclude: list[str]) -> selector.EntitySelector:
 SENSOR_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_HOUSE_POWER): _entities("sensor", device_class="power"),
+        vol.Optional(CONF_METER_ENERGY): _entities("sensor", device_class="energy"),
         vol.Optional(CONF_SPOT): _entities("sensor"),
         vol.Optional(CONF_NORGES_SENSOR): _entities("sensor"),
         vol.Optional(CONF_CONSUMERS): _entities(

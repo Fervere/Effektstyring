@@ -112,6 +112,9 @@
       },
       "saved_month": {
         "default": "mdi:piggy-bank-outline"
+      },
+      "house_energy": {
+        "default": "mdi:home-lightning-bolt-outline"
       }
     },
     "number": {

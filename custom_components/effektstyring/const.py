@@ -202,6 +202,7 @@ HEATER_MODES = ("auto", "on", "off")
 CONF_SPOT = "spot_sensor"
 CONF_NORGES_SENSOR = "norgespris_sensor"
 CONF_CONSUMERS = "consumers"
+CONF_METER_ENERGY = "meter_energy"
 OPT_FIXED_FEE = "grid_fixed_fee"
 OPT_NORGESPRIS = "norgespris"
 OPT_NORGES_CAP = "norgespris_cap"

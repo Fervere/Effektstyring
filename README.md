@@ -125,7 +125,15 @@ forbruk minus forbrukerne. Hver forbruker får samme pris per kWh som huset hadd
 
 Sensorene `sensor.effektstyring_stromkostnad_i_dag` og `_stromkostnad_maned` har kostnad per forbruker som
 attributter, og `_spart_norgespris_maned` viser hva Norgespris har spart denne måneden (krever spotpris).
-Til Energi-dashbordet bør kWh komme fra målerens egen teller (HAN) og pluggenes egne kWh-sensorer.
+### Husets energi til Energi-dashbordet
+
+HAN-måleren sender timens total noen sekunder etter timeskiftet, så Home Assistant legger forbruket i timen etter.
+Da stemmer ikke strømnettet med pluggene time for time. `sensor.effektstyring_husets_energi` (kWh, total_increasing)
+teller i sanntid fra husets effekt og havner i riktig time. Velg målerens kWh-teller under Konfigurer på nytt →
+**Målerens kWh-teller**, så rettes den hver time: avviket fordeles over neste time, så summen blir lik måleren og
+fakturaen. Den går aldri baklengs; er den foran, teller den saktere til måleren har tatt den igjen. Attributtet
+`deviation_kwh` viser avviket akkurat nå. Bruk den som **Strømnett** i Energi-dashbordet, og pluggenes egne
+kWh-sensorer under Individuelle enheter.
 
 ### Tidslinje og av/på-statistikk
 

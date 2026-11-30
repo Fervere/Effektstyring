@@ -17,13 +17,15 @@
           "house_power": "Whole-house power",
           "spot_sensor": "Spot price",
           "norgespris_sensor": "Norgespris (optional)",
-          "consumers": "Consumers to track"
+          "consumers": "Consumers to track",
+          "meter_energy": "Meter kWh counter (optional)"
         },
         "data_description": {
           "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
           "spot_sensor": "Price in NOK/kWh (or øre). Either just the energy, or everything included (grid, fees, markup and subsidy). Then choose the same for Norgespris.",
           "norgespris_sensor": "Sensor with the price you pay with Norgespris, e.g. everything included. Without it the fixed price from the settings is used.",
-          "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically."
+          "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
+          "meter_energy": "Total imported energy from the HAN meter. «House energy» counts in real time and is corrected to this every hour, so it matches the meter and lands in the right hour in the Energy dashboard."
         }
       },
       "reconfigure": {
@@ -50,7 +52,8 @@
           "price_sensor": "Electricity price (optional)",
           "spot_sensor": "Spot price",
           "norgespris_sensor": "Norgespris (optional)",
-          "consumers": "Consumers to track"
+          "consumers": "Consumers to track",
+          "meter_energy": "Meter kWh counter (optional)"
         },
         "data_description": {
           "heaters": "The heaters to control. Those furthest below their setpoint are turned on first, up to the power limit.",
@@ -74,7 +77,8 @@
           "price_sensor": "Price per kWh. Gives the charging cost.",
           "spot_sensor": "Price in NOK/kWh (or øre). Either just the energy, or everything included (grid, fees, markup and subsidy). Then choose the same for Norgespris.",
           "norgespris_sensor": "Sensor with the price you pay with Norgespris, e.g. everything included. Without it the fixed price from the settings is used.",
-          "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically."
+          "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
+          "meter_energy": "Total imported energy from the HAN meter. «House energy» counts in real time and is corrected to this every hour, so it matches the meter and lands in the right hour in the Energy dashboard."
         }
       },
       "load": {
@@ -510,6 +514,9 @@
       },
       "saved_month": {
         "name": "Saved with Norgespris this month"
+      },
+      "house_energy": {
+        "name": "House energy"
       }
     },
     "binary_sensor": {

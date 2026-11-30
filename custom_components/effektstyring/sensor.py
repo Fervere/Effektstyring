@@ -25,7 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
-from .const import CONF_SPOT
+from .const import CONF_METER_ENERGY, CONF_SPOT
 from .controller import RotationController
 from .entity import LoadEntity, RotationEntity, heater_name
 from .load import REASONS, LoadController
@@ -208,6 +208,23 @@ def _descriptions(
                 ),
             ),
         ]
+        # Til energidashbordet: sanntid, og lik måleren over tid
+        items.append(
+            RotationSensorDescription(
+                key="house_energy",
+                object_id="husets_energi",
+                translation_key="house_energy",
+                device_class=SensorDeviceClass.ENERGY,
+                native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+                state_class=SensorStateClass.TOTAL_INCREASING,
+                suggested_display_precision=2,
+                value=lambda c: round(c.energy.total, 4),
+                attributes=lambda c: {
+                    "meter": c.data.get(CONF_METER_ENERGY),
+                    "deviation_kwh": c.energy.deviation,
+                },
+            )
+        )
         # Kostnad: monetary uten state_class, nullstilles ved ny dag/måned
         items += [
             RotationSensorDescription(
