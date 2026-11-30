@@ -19,9 +19,11 @@ eller kort fra HACS:
 - **Ovner:** listen sortert etter avvik, med temperatur, settpunkt, avvik og effekt per ovn, merket utkoblet eller avvik
 - **Komfort og bereder:** status, driftstid og komfortplanen på en tidslinje
 - **Grafer:** forbruk mot grense, billader og bereder de siste 6 eller 24 timene, og ovner totalt
-- **Kostnad** (knappen med sedler øverst, eller `/effektstyring/kostnad`): kapasitetsleddet som en trinnstige med pris
-  per trinn og streker for månedens snitt, estimatet denne timen og hva timen tåler; månedens høyeste time per døgn;
-  og Norgespris mot spotpris
+- **Faner** øverst: Oversikt, Trinn, Kostnad, Grafer og Lading (⚙ til høyre er innstillinger)
+- **Trinn** (`/effektstyring/trinn`): kapasitetsleddet som en trinnstige med pris per trinn og streker for månedens
+  snitt, estimatet denne timen og hva timen tåler, og månedens høyeste time per døgn (topp 3 uthevet)
+- **Kostnad** (`/effektstyring/kostnad`): estimat for strømregningen denne måneden (strøm med Norgespris og
+  kapasitetsledd, så langt og hele måneden) og Norgespris mot spotpris
 - **Ukestatistikk** med ovner som ikke klarer settpunktet
 
 **Innstillinger** (tannhjulet øverst til høyre, eller `/effektstyring/innstillinger`) er en egen side med alle
