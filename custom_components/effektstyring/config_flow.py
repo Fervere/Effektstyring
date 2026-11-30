@@ -32,6 +32,7 @@ from .const import (
     CONF_PRICE,
     CONF_SETBACK_ENTITIES,
     CONF_SOC,
+    CONF_SPOT,
     CONF_VOLTAGE,
     CONF_WATER_HEATER,
     CONF_WATER_POWER,
@@ -68,6 +69,8 @@ from .const import (
     OPT_MAX_POWER,
     OPT_MAX_TIER,
     OPT_NEED,
+    OPT_NORGES_CAP,
+    OPT_NORGESPRIS,
     OPT_NOTIFY_ALARM,
     OPT_NOTIFY_ALL,
     OPT_NOTIFY_SCRIPT,
@@ -80,6 +83,7 @@ from .const import (
     OPT_SETBACK_KWH,
     OPT_SETBACK_UNTIL,
     OPT_SHED_DELAY,
+    OPT_SPOT_VAT,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
     OPT_TIER_PRICES,
@@ -112,6 +116,7 @@ def _heaters(exclude: list[str]) -> selector.EntitySelector:
 SENSOR_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_HOUSE_POWER): _entities("sensor", device_class="power"),
+        vol.Optional(CONF_SPOT): _entities("sensor"),
     }
 )
 
@@ -427,6 +432,9 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "tariff": {
         OPT_TIERS: _text(),
         OPT_TIER_PRICES: _text(),
+        OPT_NORGESPRIS: _number(0, 5, 0.01, "kr/kWh"),
+        OPT_NORGES_CAP: _number(0, 100000, 100, "kWh"),
+        OPT_SPOT_VAT: selector.BooleanSelector(),
     },
     "car": {
         OPT_CAR_MIN: _number(6, 16, 1, "A"),

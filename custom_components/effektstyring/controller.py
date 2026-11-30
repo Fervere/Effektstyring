@@ -36,6 +36,7 @@ from .const import (
     CONF_HEATER_POWER,
     CONF_HEATERS,
     CONF_HOUSE_POWER,
+    CONF_SPOT,
     DEFAULTS,
     DOMAIN,
     EVENT_DEVIATION,
@@ -44,8 +45,12 @@ from .const import (
     OPT_COLD_LIMIT,
     OPT_HEATER_RATED,
     OPT_HOUR_LIMIT,
+    OPT_NORGES_CAP,
+    OPT_NORGESPRIS,
+    OPT_SPOT_VAT,
     OPT_WARM_LIMIT,
 )
+from .cost import CostTracker
 from .heaterlist import HeaterList
 from .learn import PowerLearner
 
@@ -199,6 +204,8 @@ class RotationController:
         self.energy_today = 0.0  # kWh for alle ovner
         self.command_failures: list[str] = []
         self.hour = HourMeter()
+        self.cost = CostTracker()
+        self._hour_seen: tuple[datetime | None, float] = (None, 0.0)
         # Laststyringen (load.LoadController) settes av __init__.py
         self.load: Any = None
         # Ovnene i én liste etter avvik
@@ -289,6 +296,8 @@ class RotationController:
             if entity_id in self.heaters and mode in HEATER_MODES:
                 self.heaters[entity_id].mode = mode
         self.hour.restore(data.get("hour", {}))
+        self.cost.restore(data.get("cost") or {})
+        self._hour_seen = (self.hour.hour_start, self.hour.energy)
 
     def _as_dict(self) -> dict[str, Any]:
         return {
@@ -304,6 +313,7 @@ class RotationController:
                 if h.setpoint is not None
             },
             "hour": self.hour.as_dict(),
+            "cost": self.cost.as_dict(),
             "modes": {
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
@@ -465,6 +475,39 @@ class RotationController:
         self._last_power = self.heater_power
         if self.house_source:
             self.hour.update(now, self.house_power)
+            self._add_cost(now)
+
+    @property
+    def spot_price(self) -> float | None:
+        """Spotprisen nå i kr/kWh (øre regnes om)."""
+        source = self.data.get(CONF_SPOT)
+        state = self.hass.states.get(source) if source else None
+        value = _number(state.state) if state is not None else None
+        if value is None:
+            return None
+        unit = str(state.attributes.get("unit_of_measurement") or "").lower()
+        return value / 100 if unit.startswith("øre") else value
+
+    def _add_cost(self, now: datetime) -> None:
+        """Forbruket siden sist, med prisen nå."""
+        start, energy = self._hour_seen
+        hour = self.hour
+        if hour.hour_start == start:
+            used = hour.energy - energy
+        elif hour.completed is not None and hour.completed[0] == start:
+            used = hour.completed[1] - energy + hour.energy
+        else:
+            used = hour.energy
+        self._hour_seen = (hour.hour_start, hour.energy)
+        if self.data.get(CONF_SPOT) and 0 < used < 50:
+            self.cost.add(
+                now,
+                used,
+                self.spot_price,
+                float(self.option(OPT_NORGESPRIS)),
+                float(self.option(OPT_NORGES_CAP)),
+                bool(self.option(OPT_SPOT_VAT)),
+            )
 
     # ------------------------------------------------------------------ avvik
 

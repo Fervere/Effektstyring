@@ -197,3 +197,10 @@ STATIC_URL = "/effektstyring_static"
 
 # Styring per ovn
 HEATER_MODES = ("auto", "on", "off")
+
+# Norgespris mot spotpris
+CONF_SPOT = "spot_sensor"
+OPT_NORGESPRIS = "norgespris"
+OPT_NORGES_CAP = "norgespris_cap"
+OPT_SPOT_VAT = "spot_vat"
+DEFAULTS.update({OPT_NORGESPRIS: 0.5, OPT_NORGES_CAP: 5000.0, OPT_SPOT_VAT: False})

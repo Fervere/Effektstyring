@@ -18,11 +18,15 @@ import voluptuous as vol
 from .comfort import parse_time
 from .config_flow import NOTIFY_LISTS, OPTION_SECTIONS, _notify_list, tier_options
 from .const import (
+    CONF_SPOT,
     DEFAULTS,
     DOMAIN,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
     OPT_MAX_TIER,
+    OPT_NORGES_CAP,
+    OPT_NORGESPRIS,
+    OPT_SPOT_VAT,
     OPT_TIER_PRICES,
     OPT_TIERS,
     OPT_WATER_OFF_WINDOWS,
@@ -313,7 +317,17 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "car_w": load.car_w,
             "voltage": load.voltage,
             "fault": load.fault,
+            "hour_rate_w": load.hour_rate,
         },
+        "cost": {
+            **c.cost.summary(dt_util.now()),
+            "spot_now": c.spot_price,
+            "norgespris": float(c.option(OPT_NORGESPRIS)),
+            "cap": float(c.option(OPT_NORGES_CAP)),
+            "vat": bool(c.option(OPT_SPOT_VAT)),
+        }
+        if c.data.get(CONF_SPOT)
+        else None,
         "level": load.level,
         "health": load.health.as_list(),
         "charger_failed": load.charger_failed,

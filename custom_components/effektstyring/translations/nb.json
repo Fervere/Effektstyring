@@ -14,10 +14,12 @@
       "sensors": {
         "title": "Sensorer (valgfritt)",
         "data": {
-          "house_power": "Husets totale effekt"
+          "house_power": "Husets totale effekt",
+          "spot_sensor": "Spotpris"
         },
         "data_description": {
-          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp."
+          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
+          "spot_sensor": "Sensor med spotprisen i kr/kWh (eller øre/kWh). Brukes til å sammenligne med Norgespris på Kostnad-siden."
         }
       },
       "reconfigure": {
@@ -41,7 +43,8 @@
           "water_temp": "Vanntemperatur",
           "comfort_entity": "Varmepumpe (komfortplan)",
           "setback_entities": "Nattsenk mens bilen lader",
-          "price_sensor": "Strømpris (valgfri)"
+          "price_sensor": "Strømpris (valgfri)",
+          "spot_sensor": "Spotpris"
         },
         "data_description": {
           "heaters": "Ovnene som styres. De med størst avvik under settpunktet slås på først, opp til effektgrensen.",
@@ -62,7 +65,8 @@
           "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
           "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
           "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres.",
-          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen."
+          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen.",
+          "spot_sensor": "Sensor med spotprisen i kr/kWh (eller øre/kWh). Brukes til å sammenligne med Norgespris på Kostnad-siden."
         }
       },
       "load": {
@@ -201,11 +205,17 @@
             "name": "Kapasitetsledd",
             "data": {
               "tiers": "Trinngrenser (kWh)",
-              "tier_prices": "Trinnpriser (kr/mnd)"
+              "tier_prices": "Trinnpriser (kr/mnd)",
+              "norgespris": "Norgespris",
+              "norgespris_cap": "Tak for Norgespris per måned",
+              "spot_vat": "Legg til mva på spotprisen"
             },
             "data_description": {
               "tiers": "Kommaseparert, fra nettselskapet. F.eks. 2,5,10,15,20.",
-              "tier_prices": "Én mer enn grensene. F.eks. 170,290,465,715,965,1215."
+              "tier_prices": "Én mer enn grensene. F.eks. 170,290,465,715,965,1215.",
+              "norgespris": "Kr/kWh med mva. 0,50 i 2025–2026 (40 øre + mva).",
+              "norgespris_cap": "Forbruk over taket koster spotpris. 5000 kWh for bolig, 1000 for fritidsbolig.",
+              "spot_vat": "Slå på hvis spotpris-sensoren viser pris uten mva (25 % legges til)."
             }
           },
           "car": {

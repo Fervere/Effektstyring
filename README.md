@@ -18,8 +18,10 @@ eller kort fra HACS:
   og om planen rekker avreise. Avreise, «Lad til» og maks ladestrøm kan endres direkte.
 - **Ovner:** listen sortert etter avvik, med temperatur, settpunkt, avvik og effekt per ovn, merket utkoblet eller avvik
 - **Komfort og bereder:** status, driftstid og komfortplanen på en tidslinje
-- **Grafer:** forbruk mot grense, billader og bereder de siste 6 eller 24 timene, ovner totalt,
-  og månedens høyeste time per døgn med trinngrenser og snitt
+- **Grafer:** forbruk mot grense, billader og bereder de siste 6 eller 24 timene, og ovner totalt
+- **Kostnad** (knappen med sedler øverst, eller `/effektstyring/kostnad`): kapasitetsleddet som en trinnstige med pris
+  per trinn og streker for månedens snitt, estimatet denne timen og hva timen tåler; månedens høyeste time per døgn;
+  og Norgespris mot spotpris
 - **Ukestatistikk** med ovner som ikke klarer settpunktet
 
 **Innstillinger** (tannhjulet øverst til høyre, eller `/effektstyring/innstillinger`) er en egen side med alle
@@ -95,6 +97,20 @@ termostaten har brutt (under 40 W), i høyst én time. Releet skiftes høyst hve
 ut i samme runde. Uten måling slås berederen av. Effekten læres fra effektsensoren (ellers 2000 W).
 Berederens egen termostat og legionellaprogram virker som før: integrasjonen kobler bare strømmen inn og ut.
 
+### Norgespris mot spotpris
+
+Velg en spotpris-sensor (kr/kWh eller øre/kWh, f.eks. fra Nord Pool) under **Konfigurer på nytt**. Hvert minutt
+regnes forbruket fra husets effektsensor med Norgespris og med spotprisen akkurat da, så 15-minutterspriser blir
+riktige. Kostnad-siden viser i dag, denne og forrige måned, hva du har spart (eller tapt) per døgn, og prisen nå.
+
+| Innstilling (⚙ → Kapasitetsledd) | Standard |
+|---|---|
+| Norgespris | 0,50 kr/kWh med mva (40 øre + mva i 2025–2026) |
+| Tak for Norgespris per måned | 5000 kWh. Forbruk over taket koster spotpris i begge regnestykkene |
+| Legg til mva på spotprisen | Av. Slå på hvis sensoren viser pris uten mva |
+
+Bare selve strømprisen sammenlignes; nettleie og påslag er like i begge. Statistikken starter når sensoren er valgt.
+
 ### Tidslinje og av/på-statistikk
 
 Kortet **Siste døgn** viser hva styringen har gjort, med tid og grunn: utkoblinger og innkoblinger, nødstopp,
@@ -113,7 +129,7 @@ for eksempel:
 
 > Trinn 5–10 kWh, snitt 8,10 kWh (topp 3 av 29 døgn). Denne timen tåler 10,00 kWh.
 
-**Timesgrense** (under Grenser, og rett under «Denne timen» på siden) har tre valg: **Av**, **Fast** (en fast kWh-grense) og **Etter kapasitetstrinn**. Med Etter kapasitetstrinn brukes dette som timesgrense. Én time får aldri bruke mer enn
+**Timesgrense** (under ⚙ → Grenser) har tre valg: **Av**, **Fast** (en fast kWh-grense) og **Etter kapasitetstrinn**. Med Etter kapasitetstrinn brukes dette som timesgrense. Én time får aldri bruke mer enn
 trinngrensen minus **bufferen** (standard 0,5 kWh), siden huset har forbruk som ikke styres. Den kan få mindre
 hvis månedens topper ellers ville løftet snittet over grensen.
 

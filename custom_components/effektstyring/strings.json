@@ -14,10 +14,12 @@
       "sensors": {
         "title": "Sensors (optional)",
         "data": {
-          "house_power": "Whole-house power"
+          "house_power": "Whole-house power",
+          "spot_sensor": "Spot price"
         },
         "data_description": {
-          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning."
+          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
+          "spot_sensor": "Sensor with the spot price in NOK/kWh (or øre/kWh). Used to compare with Norgespris on the Cost page."
         }
       },
       "reconfigure": {
@@ -41,7 +43,8 @@
           "water_temp": "Water temperature",
           "comfort_entity": "Heat pump (comfort schedule)",
           "setback_entities": "Night setback while charging",
-          "price_sensor": "Electricity price (optional)"
+          "price_sensor": "Electricity price (optional)",
+          "spot_sensor": "Spot price"
         },
         "data_description": {
           "heaters": "The heaters to control. Those furthest below their setpoint are turned on first, up to the power limit.",
@@ -62,7 +65,8 @@
           "water_temp": "Optional. Without it the heater runs by hours.",
           "comfort_entity": "Gets three temperatures per day.",
           "setback_entities": "Preferably only the heat pump.",
-          "price_sensor": "Price per kWh. Gives the charging cost."
+          "price_sensor": "Price per kWh. Gives the charging cost.",
+          "spot_sensor": "Sensor with the spot price in NOK/kWh (or øre/kWh). Used to compare with Norgespris on the Cost page."
         }
       },
       "load": {
@@ -201,11 +205,17 @@
             "name": "Capacity tariff",
             "data": {
               "tiers": "Tier limits (kWh)",
-              "tier_prices": "Tier prices (per month)"
+              "tier_prices": "Tier prices (per month)",
+              "norgespris": "Norgespris",
+              "norgespris_cap": "Norgespris monthly cap",
+              "spot_vat": "Add VAT to the spot price"
             },
             "data_description": {
               "tiers": "Comma separated, from your grid company.",
-              "tier_prices": "One more than the limits."
+              "tier_prices": "One more than the limits.",
+              "norgespris": "NOK/kWh incl. VAT. 0.50 in 2025–2026 (40 øre + VAT).",
+              "norgespris_cap": "Use above the cap costs the spot price. 5000 kWh for homes, 1000 for cabins.",
+              "spot_vat": "Turn on if the spot sensor shows the price without VAT (25 % is added)."
             }
           },
           "car": {
