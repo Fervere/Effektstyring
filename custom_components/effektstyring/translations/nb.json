@@ -306,17 +306,23 @@
               "water_finish_w": "Ferdig å varme under",
               "water_hours": "Minste driftstid bereder",
               "water_min_temp": "Minste vanntemperatur",
-              "water_max_temp": "Høyeste vanntemperatur"
+              "water_max_temp": "Høyeste vanntemperatur",
+              "water_day_block": "Fyll på om dagen",
+              "water_day_end": "Varmt vann klar kl.",
+              "water_temp_drop": "Varm når den har falt"
             },
             "data_description": {
-              "water_mode": "Automatisk: etter behov og billige timer. Tidsplan: av i periodene under på arbeidsdager, ellers på.",
+              "water_mode": "Smart: varmer i billig periode om natten, i timene huset ellers bruker minst, og lærer hvor lenge den trenger (termostaten bryter når tanken er full). Om dagen sjekker den om vannet er varmt og fyller på før «klar kl.». Spotpris: samme behov i de billigste timene fra Nord Pool. Automatisk og Tidsplan som før.",
               "water_order": "Ved overlast: etter ovnene (varmt vann er viktigst) eller før.",
               "water_yield_car": "Berederen tar pause når bilen ikke får nok strøm i «Klar til avreise» eller «Lad nå», til bilen er ferdig. Kaldt vann går likevel foran.",
               "water_off_windows": "F.eks. 03:00-05:00,17:00-22:00. Fridager er den på hele døgnet.",
               "water_finish_w": "Venter til effekten er under dette (maks 1 time) før den slås av, så tanken er full.",
               "water_hours": "Timer per døgn (fra kl. 12) når berederen ikke har temperatursensor.",
               "water_min_temp": "Under dette må berederen varme. Med temperatursensor.",
-              "water_max_temp": "Over dette slås berederen av."
+              "water_max_temp": "Over dette slås berederen av.",
+              "water_day_block": "Kort påfylling om dagen (Smart). Lærer om den trengs; ellers bare en kort sjekk.",
+              "water_day_end": "Dagpåfyllingen er ferdig før dette, f.eks. før dusjen etter jobb. Etterpå står den av til natten, så den ikke går i kveldstoppen.",
+              "water_temp_drop": "Med temperatursensor (også på røret): varmer ekstra når temperaturen er så mange grader under det den har lært er full tank."
             }
           },
           "comfort": {
@@ -388,7 +394,9 @@
     "water_mode": {
       "options": {
         "auto": "Automatisk",
-        "schedule": "Tidsplan"
+        "schedule": "Tidsplan",
+        "smart": "Smart (lærer, natt og dag)",
+        "spot": "Spotpris (billigste timer)"
       }
     },
     "notify_priority": {
@@ -538,7 +546,9 @@
           "no_room": "Ikke plass",
           "shed": "Koblet ut",
           "satisfied": "Varm nok",
-          "waiting": "Venter"
+          "waiting": "Venter",
+          "planned": "Varmer etter plan",
+          "full": "Full"
         }
       },
       "water_hours": {

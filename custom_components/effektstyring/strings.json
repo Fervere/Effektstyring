@@ -306,17 +306,23 @@
               "water_finish_w": "Finished heating below",
               "water_hours": "Minimum water heater hours",
               "water_min_temp": "Minimum water temperature",
-              "water_max_temp": "Maximum water temperature"
+              "water_max_temp": "Maximum water temperature",
+              "water_day_block": "Top up during the day",
+              "water_day_end": "Hot water ready at",
+              "water_temp_drop": "Heat when it has dropped"
             },
             "data_description": {
-              "water_mode": "Automatic: by need and cheap hours. Schedule: off in the periods below on workdays, otherwise on.",
+              "water_mode": "Smart: heats in the cheap night period, in the hours the house otherwise uses least, and learns how long it needs (the thermostat cuts when the tank is full). During the day it checks whether the water is hot and tops up before «ready at». Spot price: the same need in the cheapest hours from Nord Pool. Automatic and Schedule as before.",
               "water_order": "On overload: after the heaters or before them.",
               "water_yield_car": "The water heater pauses while the car is limited in plan or charge-now mode.",
               "water_off_windows": "E.g. 03:00-05:00,17:00-22:00. On all day on days off.",
               "water_finish_w": "Waits until power is below this (max 1 hour) before switching off.",
               "water_hours": "Hours per day without a temperature sensor.",
               "water_min_temp": "Below this the heater must run.",
-              "water_max_temp": "Above this the heater is switched off."
+              "water_max_temp": "Above this the heater is switched off.",
+              "water_day_block": "Short top-up during the day (Smart). Learns if it is needed; otherwise just a short check.",
+              "water_day_end": "The day top-up finishes before this, e.g. before the shower after work. Afterwards it stays off until the night, so it does not run in the evening peak.",
+              "water_temp_drop": "With a temperature sensor (also on the pipe): heats extra when the temperature is this many degrees below what it learned is a full tank."
             }
           },
           "comfort": {
@@ -388,7 +394,9 @@
     "water_mode": {
       "options": {
         "auto": "Automatic",
-        "schedule": "Schedule"
+        "schedule": "Schedule",
+        "smart": "Smart (learns, night and day)",
+        "spot": "Spot price (cheapest hours)"
       }
     },
     "notify_priority": {
@@ -538,7 +546,9 @@
           "no_room": "No room",
           "shed": "Shed",
           "satisfied": "Hot enough",
-          "waiting": "Waiting"
+          "waiting": "Waiting",
+          "planned": "Heating by plan",
+          "full": "Full"
         }
       },
       "water_hours": {

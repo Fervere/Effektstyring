@@ -130,6 +130,10 @@ OPT_WATER_OFF_WINDOWS = "water_off_windows"
 OPT_WATER_FINISH_W = "water_finish_w"
 OPT_WATER_ORDER = "water_order"  # "last" (etter ovnene) eller "first"
 OPT_WATER_YIELD = "water_yield_car"
+OPT_WATER_DAY = "water_day_block"
+OPT_WATER_DAY_END = "water_day_end"
+OPT_WATER_TEMP_DROP = "water_temp_drop"
+WATER_MODES = ["auto", "schedule", "smart", "spot"]
 WATER_ORDERS = ["last", "first"]
 
 # ------------------------------------------------------------- kapasitetsledd
@@ -177,6 +181,9 @@ DEFAULTS.update(
         OPT_WATER_FINISH_W: 40.0,
         OPT_WATER_ORDER: "last",
         OPT_WATER_YIELD: True,
+        OPT_WATER_DAY: True,
+        OPT_WATER_DAY_END: 15.0,
+        OPT_WATER_TEMP_DROP: 10.0,
         OPT_TIERS: "2,5,10,15,20",
         OPT_TIER_PRICES: "170,290,465,715,965,1215",
         OPT_HOUR_MODE: "off",

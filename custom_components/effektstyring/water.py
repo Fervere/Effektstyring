@@ -6,6 +6,12 @@
 - Kan varme: i billige timer når det er plass etter at bilen har fått sitt.
 - Over grensen kobles den ut først, før noen ovner.
 
+Smart: varmer i en blokk om natten (billig periode) og en kort blokk på dagen,
+lagt der huset ellers bruker minst. Lengden læres: når termostaten bryter er
+tanken full, og tiden den faktisk varmet brukes neste gang (snitt av de siste
+gangene, pluss margin). Ble den ikke full, blir blokken lengre. Spotpris: det
+samme behovet legges i de billigste timene fra Nord Pool-sensoren.
+
 Døgnet regnes fra kl. 12, så en hel natt telles sammen.
 """
 
@@ -28,21 +34,28 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PowerConverter
 
 from .const import (
+    CONF_SPOT,
     CONF_WATER_HEATER,
     CONF_WATER_POWER,
     CONF_WATER_TEMP,
     OPT_CHARGE_MODE,
+    OPT_CHEAP_END,
+    OPT_CHEAP_START,
     OPT_MARGIN,
+    OPT_WATER_DAY,
+    OPT_WATER_DAY_END,
     OPT_WATER_FINISH_W,
     OPT_WATER_HOURS,
     OPT_WATER_MAX_TEMP,
     OPT_WATER_MIN_TEMP,
     OPT_WATER_MODE,
     OPT_WATER_OFF_WINDOWS,
+    OPT_WATER_TEMP_DROP,
     OPT_WATER_YIELD,
 )
 from .controller import _number
 from .learn import PowerLearner
+from .water_plan import best_block, cheapest_hours, profile, spot_prices
 
 if TYPE_CHECKING:
     from .load import LoadController
@@ -67,8 +80,17 @@ REASONS = [
     "finishing",
     "yield_car",
     "staggered",
+    "planned",
+    "full",
 ]
-MODES = ["auto", "schedule"]
+MODES = ["auto", "schedule", "smart", "spot"]
+DAY_WINDOW_START = 10  # dagblokken legges mellom kl. 10 og «ferdig til»
+NIGHT_MARGIN = timedelta(minutes=30)
+DAY_MARGIN = timedelta(minutes=20)
+PROBE = timedelta(minutes=15)  # korteste dagblokk: sjekker om vannet er varmt
+FULL_AFTER = 180  # s uten strømtrekk etter varming: termostaten har brutt
+HOT_AFTER = 300  # s på uten å varme: allerede varm
+KEEP_NEEDS = 7
 FINISH_MAX = 3600  # s: venter høyst så lenge på at termostaten blir ferdig
 
 
@@ -95,6 +117,14 @@ class WaterHeater:
         self._was_running = False
         self._finish_start: datetime | None = None
         self.yielding = False
+        # Smart/spot: lært behov (sekunder varming per blokk), plan og økt
+        self.needs: dict[str, list[float]] = {"night": [], "day": [], "spot": []}
+        self.full_temp: float | None = None  # temperatur ved full tank (lært)
+        self.plan: dict[str, list[str]] = {}
+        self._plan_at: datetime | None = None
+        self.session: dict[str, Any] | None = None
+        self._smart_last: datetime | None = None
+        self.last_full: datetime | None = None
 
     @property
     def configured(self) -> bool:
@@ -114,6 +144,11 @@ class WaterHeater:
             "runtime": self.runtime,
             "day": self.day,
             "last_switch": self._last_switch.isoformat() if self._last_switch else None,
+            "needs": self.needs,
+            "full_temp": self.full_temp,
+            "plan": self.plan,
+            "session": self.session,
+            "last_full": self.last_full.isoformat() if self.last_full else None,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -123,6 +158,13 @@ class WaterHeater:
         self.day = data.get("day")
         last = dt_util.parse_datetime(str(data.get("last_switch") or ""))
         self._last_switch = dt_util.as_utc(last) if last else None
+        needs = data.get("needs") or {}
+        self.needs = {k: list(needs.get(k) or []) for k in ("night", "day", "spot")}
+        self.full_temp = data.get("full_temp")
+        self.plan = data.get("plan") or {}
+        self.session = data.get("session")
+        full = dt_util.parse_datetime(str(data.get("last_full") or ""))
+        self.last_full = dt_util.as_utc(full) if full else None
 
     @property
     def is_on(self) -> bool:
@@ -196,6 +238,17 @@ class WaterHeater:
         """Tell driftstid og lær effekten."""
         day = self._day_key(now)
         if day != self.day:
+            if (
+                self.day is not None
+                and self.option(OPT_WATER_MODE) == "spot"
+                and self.runtime
+            ):
+                # Behovet for et døgn: driftstiden, mer hvis den aldri ble full
+                full = (
+                    self.last_full is not None
+                    and self._day_key(self.last_full) == self.day
+                )
+                self._learn("spot", self.runtime + (0 if full else 1800))
             self.day = day
             self.runtime = 0.0
         if self._last_sample is not None and self._was_running:
@@ -260,8 +313,12 @@ class WaterHeater:
         room = allowed - (base - own)  # plass for berederen
         if await self._yield_to_car(now, on):
             return
-        if self.option(OPT_WATER_MODE) == "schedule":
+        mode = self.option(OPT_WATER_MODE)
+        if mode == "schedule":
             await self._schedule_step(now, on, held, room, rated)
+            return
+        if mode in ("smart", "spot"):
+            await self._smart_step(now, on, held, room, rated, mode)
             return
         if self.satisfied():
             self.reason = "satisfied"
@@ -288,6 +345,222 @@ class WaterHeater:
                 await self._turn_on(now)
             return
         self.reason = "waiting"
+        if on and not held:
+            await self._soft_off(now)
+
+    # ------------------------------------------------------------------ smart
+
+    def need(self, block: str) -> timedelta:
+        """Lært varmetid for en blokk (snitt av de siste), ellers innstillingen."""
+        values = self.needs.get(block) or []
+        if values:
+            return timedelta(seconds=sum(values) / len(values))
+        if block == "day":
+            return timedelta(0)
+        return timedelta(hours=float(self.option(OPT_WATER_HOURS)))
+
+    def _learn(self, block: str, seconds: float) -> None:
+        values = [*self.needs.get(block, []), max(0.0, min(seconds, 12 * 3600))]
+        self.needs[block] = values[-KEEP_NEEDS:]
+
+    def _windows(self, now: datetime) -> dict[str, tuple[datetime, datetime]]:
+        """Neste (eller nåværende) natt- og dagvindu."""
+        local = dt_util.as_local(now)
+        start_h = int(self.load.option(OPT_CHEAP_START))
+        end_h = int(self.load.option(OPT_CHEAP_END))
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        start = midnight + timedelta(hours=start_h)
+        end = midnight + timedelta(hours=end_h)
+        if end <= start:
+            if local < end:
+                start -= timedelta(days=1)
+            else:
+                end += timedelta(days=1)
+        if end <= local:
+            start += timedelta(days=1)
+            end += timedelta(days=1)
+        windows = {"night": (start, end)}
+        if self.option(OPT_WATER_DAY):
+            day_end = midnight + timedelta(hours=float(self.option(OPT_WATER_DAY_END)))
+            day_start = midnight + timedelta(hours=DAY_WINDOW_START)
+            if day_end <= local:
+                day_start += timedelta(days=1)
+                day_end += timedelta(days=1)
+            if day_end > day_start:
+                windows["day"] = (day_start, day_end)
+        return windows
+
+    def _make_plan(self, now: datetime, mode: str) -> None:
+        """Legg blokkene der huset ellers bruker minst (eller billigst med spot)."""
+        rotation = self.load.rotation
+        prof = profile(rotation.cost.hourly, now)
+        rated_kw = self.rated / 1000
+        plan: dict[str, list[str]] = {}
+        prices = self._prices() if mode == "spot" else []
+        if prices:
+            need = (
+                self.need("spot")
+                if self.needs.get("spot")
+                else (self.need("night") + self.need("day"))
+            )
+            chosen = cheapest_hours(
+                prices,
+                now,
+                need + NIGHT_MARGIN,
+                prof,
+                rated_kw,
+                self.load.hour_limit_used,
+            )
+            for i, (start, end) in enumerate(chosen):
+                plan[f"spot{i}"] = [start.isoformat(), end.isoformat()]
+        else:
+            for block, (start, end) in self._windows(now).items():
+                margin = NIGHT_MARGIN if block == "night" else DAY_MARGIN
+                length = self.need(block) + margin
+                if block == "day":
+                    length = max(length, PROBE)
+                current = self.plan.get(block)
+                if current and dt_util.parse_datetime(
+                    current[0]
+                ) <= now < dt_util.parse_datetime(current[1]):
+                    plan[block] = current  # ikke flytt en blokk som pågår
+                    continue
+                s, e = best_block(max(start, now), end, length, prof, rated_kw)
+                plan[block] = [s.isoformat(), e.isoformat()]
+        self.plan = plan
+        self._plan_at = now
+
+    def _prices(self) -> list:
+        source = self.load.rotation.data.get(CONF_SPOT)
+        state = self.load.hass.states.get(source) if source else None
+        return spot_prices(dict(state.attributes)) if state is not None else []
+
+    def _active_block(self, now: datetime) -> str | None:
+        for name, (start, end) in self.plan.items():
+            s, e = dt_util.parse_datetime(start), dt_util.parse_datetime(end)
+            if s and e and s <= now < e:
+                return name
+        return None
+
+    @property
+    def next_start(self) -> datetime | None:
+        """Neste planlagte start."""
+        now = dt_util.utcnow()
+        starts = [
+            dt_util.parse_datetime(s)
+            for s, e in self.plan.values()
+            if dt_util.parse_datetime(e) and dt_util.parse_datetime(e) > now
+        ]
+        starts = [s for s in starts if s is not None]
+        return min(starts) if starts else None
+
+    def _temp_need(self) -> bool:
+        """Med temperatursensor: for kaldt i forhold til full tank (eller minimum)."""
+        temp = self.temperature
+        if temp is None:
+            return False
+        if self.full_temp is not None:
+            return temp < self.full_temp - float(self.option(OPT_WATER_TEMP_DROP))
+        return temp < float(self.option(OPT_WATER_MIN_TEMP))
+
+    def _finish(self, now: datetime, full: bool) -> None:
+        s = self.session
+        if s is None or s.get("done"):
+            return
+        s["done"] = True
+        block = "spot" if s["block"].startswith("spot") else s["block"]
+        if full:
+            self.last_full = now
+            if self.temperature is not None:
+                t = self.temperature
+                self.full_temp = (
+                    t
+                    if self.full_temp is None
+                    else round(0.7 * self.full_temp + 0.3 * t, 1)
+                )
+        if block != "spot" and self.power_source:
+            if full:
+                self._learn(block, s["heat"])
+            elif s["blocked"] < 600:
+                # Ble ikke full: trenger mer neste gang
+                self._learn(block, s["heat"] + 1800)
+        self.load._save()
+
+    async def _smart_step(
+        self, now: datetime, on: bool, held: bool, room: float, rated: float, mode: str
+    ) -> None:
+        dt = (now - self._smart_last).total_seconds() if self._smart_last else 0.0
+        self._smart_last = now
+        dt = dt if 0 < dt <= 300 else 0.0
+        stale = self._plan_at is None or (now - self._plan_at).total_seconds() > 600
+        if not self.plan or (stale and self._active_block(now) is None):
+            self._make_plan(now, mode)
+        block = self._active_block(now)
+        s = self.session
+        if block is not None and (
+            s is None
+            or s.get("block") != block
+            or s.get("plan") != self.plan.get(block)
+        ):
+            if s is not None and not s.get("done"):
+                self._finish(now, full=False)
+            self.session = s = {
+                "block": block,
+                "plan": self.plan.get(block),
+                "heat": 0.0,
+                "blocked": 0.0,
+                "on_s": 0.0,
+                "idle": 0.0,
+                "done": False,
+            }
+        if block is not None and s is not None and not s["done"]:
+            if on:
+                s["on_s"] += dt
+                if self.running:
+                    s["heat"] += dt
+                    s["idle"] = 0.0
+                else:
+                    s["idle"] += dt
+                # Termostaten har brutt etter varming, eller den var allerede varm
+                if self.power_source and (
+                    (s["heat"] >= 60 and s["idle"] >= FULL_AFTER)
+                    or (s["heat"] < 60 and s["on_s"] >= HOT_AFTER)
+                ):
+                    self._finish(now, full=True)
+                    self.reason = "full"
+                    if not held:
+                        await self._soft_off(now)
+                    return
+                self.reason = "planned"
+                return
+            if room >= rated + MARGIN_W:
+                self.reason = "planned"
+                if not held:
+                    await self._turn_on(now)
+            else:
+                s["blocked"] += dt
+                self.reason = "no_room"
+            return
+        if s is not None and not s["done"] and block is None:
+            self._finish(now, full=False)
+        if self._temp_need():
+            if on:
+                self.reason = "needed"
+            elif room >= rated + MARGIN_W:
+                self.reason = "needed"
+                if not held:
+                    await self._turn_on(now)
+            else:
+                self.reason = "no_room"
+            return
+        self.reason = (
+            "full"
+            if s is not None
+            and s.get("done")
+            and self.last_full
+            and (now - self.last_full).total_seconds() < 3600
+            else "waiting"
+        )
         if on and not held:
             await self._soft_off(now)
 

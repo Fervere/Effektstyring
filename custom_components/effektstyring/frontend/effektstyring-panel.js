@@ -60,6 +60,8 @@ const WATER = {
   finishing: "Varmer ferdig før av",
   yield_car: "Pause for billading",
   staggered: "Venter på myk innkobling",
+  planned: "Varmer etter plan",
+  full: "Full",
 };
 const ORDER_NAMES = { low: "lav", medium: "medium", water: "bereder" };
 const MODES = [
@@ -1430,9 +1432,33 @@ class EffektstyringPanel extends HTMLElement {
         <div><span>Relé</span><b>${on ? "På" : "Av"}</b></div>
         <div><span>Effekt</span><b>${power !== null ? kw(power) : "–"}</b><small>lært ${kw(w.rated)}</small></div>
         <div><span>Driftstid i døgnet</span><b>${fmt(hours, 1, "t")}</b></div>
-        ${e.sources.water_temp ? `<div><span>Vann</span><b>${fmt(temp, 0, "°C")}</b></div>` : ""}
+        ${e.sources.water_temp ? `<div><span>Vann</span><b>${fmt(temp, 0, "°C")}</b>${w.full_temp ? `<small>full ${fmt(w.full_temp, 0, "°C")}</small>` : ""}</div>` : ""}
       </div>
+      ${this._waterPlan(w)}
     </section>`;
+  }
+
+  _waterPlan(w) {
+    if (!["smart", "spot"].includes(w.mode)) return "";
+    const hm = (iso) => clock(new Date(iso));
+    const dur = (m) => (m >= 60 ? `${Math.floor(m / 60)} t ${String(m % 60).padStart(2, "0")} min` : `${m} min`);
+    const now = Date.now();
+    const blocks = Object.entries(w.plan || {})
+      .filter(([, [, end]]) => new Date(end).getTime() > now)
+      .sort((a, b) => new Date(a[1][0]) - new Date(b[1][0]))
+      .map(([name, [start, end]]) => {
+        const label = name === "night" ? "Natt" : name === "day" ? "Dag" : "Billig time";
+        const active = new Date(start).getTime() <= now;
+        return `<span class="wblock ${active ? "now" : ""}"><b>${label}</b> ${hm(start)}–${hm(end)}</span>`;
+      })
+      .join("");
+    const learned = (k) => (w.learned?.[k] ? `${dur(w.needs[k])}` : "lærer");
+    const info =
+      w.mode === "spot"
+        ? `Behov per døgn: ${learned("spot")}`
+        : `Lært: natt ${learned("night")} · dag ${w.learned?.day ? dur(w.needs.day) : "sjekkes"} (klar kl. ${fmt(w.day_end, 0)})`;
+    return `<div class="wplan">${blocks || `<span class="muted">Ingen plan ennå</span>`}</div>
+      <div class="muted small">${info}${w.last_full ? ` · sist full ${hm(w.last_full)}` : ""}</div>`;
   }
 
   _cardComfort(e) {
@@ -2059,6 +2085,9 @@ const CSS = `
 .use-bar div { height: 100%; border-radius: 3px; background: var(--es-house); }
 .use.rest .use-bar div { background: color-mix(in srgb, var(--es-house) 35%, transparent); }
 .use small.muted { font-size: 12px; }
+.wplan { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.wblock { padding: 3px 10px; border-radius: 999px; background: var(--es-line); font-size: 13px; font-variant-numeric: tabular-nums; }
+.wblock.now { background: color-mix(in srgb, var(--es-ok) 25%, transparent); }
 .est { display: grid; gap: 2px; }
 .est-row { display: grid; grid-template-columns: 1fr 100px 110px; gap: 8px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--es-line); }
 .est-row > :not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }

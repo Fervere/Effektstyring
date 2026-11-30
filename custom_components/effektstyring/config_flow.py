@@ -99,6 +99,8 @@ from .const import (
     OPT_TIER_PRICES,
     OPT_TIERS,
     OPT_WARM_LIMIT,
+    OPT_WATER_DAY,
+    OPT_WATER_DAY_END,
     OPT_WATER_FINISH_W,
     OPT_WATER_HOURS,
     OPT_WATER_MAX_TEMP,
@@ -106,8 +108,10 @@ from .const import (
     OPT_WATER_MODE,
     OPT_WATER_OFF_WINDOWS,
     OPT_WATER_ORDER,
+    OPT_WATER_TEMP_DROP,
     OPT_WATER_YIELD,
     PERSISTENT_LEVELS,
+    WATER_MODES,
 )
 from .controller import find_power_sensor
 from .notify import notify_services
@@ -540,9 +544,12 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "water": {
         OPT_WATER_MODE: selector.SelectSelector(
             selector.SelectSelectorConfig(
-                options=["auto", "schedule"], translation_key="water_mode"
+                options=WATER_MODES, translation_key="water_mode"
             )
         ),
+        OPT_WATER_DAY: selector.BooleanSelector(),
+        OPT_WATER_DAY_END: _number(10, 22, 0.5, "kl."),
+        OPT_WATER_TEMP_DROP: _number(2, 30, 1, "°C"),
         OPT_WATER_OFF_WINDOWS: _text(),
         OPT_WATER_ORDER: selector.SelectSelector(
             selector.SelectSelectorConfig(

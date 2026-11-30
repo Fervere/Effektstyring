@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 VAT = 1.25
 KEEP_MONTHS = 13
+HOURLY_KEEP = 31 * 24
 REST = "rest"
 
 
@@ -44,6 +45,8 @@ class CostTracker:
         self.use_months: dict[str, dict[str, dict[str, float]]] = {}
         # Siste timer: {timestart: {"kwh", "norges", "spot", "spot_kwh"}} for snittpris
         self.hours: dict[str, dict[str, float]] = {}
+        # Forbruk per time og forbruker, 31 døgn: {timestart: {"house": kWh, nøkkel: kWh}}
+        self.hourly: dict[str, dict[str, float]] = {}
 
     def add(
         self,
@@ -85,6 +88,14 @@ class CostTracker:
             h["spot"] += kwh * spot_price
             h["spot_kwh"] += kwh
         self.hours = dict(sorted(self.hours.items())[-4:])
+        log = self.hourly.setdefault(hour, {})
+        log["house"] = log.get("house", 0.0) + kwh
+        log["price"] = round(h["norges"] / h["kwh"], 4)
+        for key, value in (consumers or {}).items():
+            if value and value > 0:
+                log[key] = log.get(key, 0.0) + value
+        if len(self.hourly) > HOURLY_KEEP:
+            self.hourly = dict(sorted(self.hourly.items())[-HOURLY_KEEP:])
         self._add_consumers(day, month, kwh, norges / kwh, consumers or {})
         self._prune(month)
 
@@ -109,6 +120,9 @@ class CostTracker:
             if spot is not None:
                 bucket["spot"] += spot
                 bucket["norges_s"] += norges
+        log = self.hourly.get(hour_start.isoformat())
+        if log is not None:
+            log["house"] = max(0.0, log.get("house", 0.0) + kwh)
         for store, key in ((self.use_days, day), (self.use_months, month)):
             rest = store.setdefault(key, {}).setdefault(REST, {"kwh": 0.0, "kr": 0.0})
             rest["kwh"] = max(0.0, rest["kwh"] + kwh)
@@ -214,6 +228,10 @@ class CostTracker:
             "use_days": self.use_days,
             "use_months": self.use_months,
             "hours": self.hours,
+            "hourly": {
+                k: {n: round(v, 4) for n, v in d.items()}
+                for k, d in self.hourly.items()
+            },
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -229,3 +247,4 @@ class CostTracker:
         self.use_days = data.get("use_days") or {}
         self.use_months = data.get("use_months") or {}
         self.hours = data.get("hours") or {}
+        self.hourly = data.get("hourly") or {}

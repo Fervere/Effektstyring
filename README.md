@@ -99,6 +99,24 @@ termostaten har brutt (under 40 W), i høyst én time. Releet skiftes høyst hve
 ut i samme runde. Uten måling slås berederen av. Effekten læres fra effektsensoren (ellers 2000 W).
 Berederens egen termostat og legionellaprogram virker som før: integrasjonen kobler bare strømmen inn og ut.
 
+
+**Smart** (anbefalt uten spotpris) lærer hvor lenge berederen må varme. Når termostaten bryter (effekten faller
+under «ferdig under»), er tanken full; tiden den faktisk varmet brukes neste gang (snitt av de siste 7, pluss 30 min
+margin). Ble den ikke full, blir blokken 30 min lengre. Tid den er koblet ut av laststyringen telles ikke.
+
+- **Natt:** én blokk i billig periode, så sent som mulig, men i timene huset ellers bruker minst (lært fra
+  timeloggen, uten berederen). Lader bilen 22–02, legges berederen etter.
+- **Dag** (valgfri): en kort sjekk/påfylling som er ferdig før **Varmt vann klar kl.** (standard 15, f.eks. før
+  dusjen etter jobb). Er vannet varmt, bryter termostaten med en gang og den slår seg av; ellers lærer den hvor mye
+  som trengs. Etterpå står den av til natten, så den ikke går i kveldstoppen.
+- Med temperatursensor (gjerne en billig føler tapet på varmtvannsrøret og isolert) lærer den hva sensoren viser
+  ved full tank, og varmer ekstra når den har falt **Varm når den har falt** grader under det.
+
+**Spotpris** legger det samme behovet (driftstid per døgn) i de billigste timene fra spotpris-sensorens
+`raw_today`/`raw_tomorrow` (Nord Pool fra HACS), og unngår timer der huset pluss berederen ville gått over
+timesgrensen. Uten timepriser oppfører den seg som Smart.
+
+Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen og til analysen som kommer.
 ### Norgespris mot spotpris
 
 Velg en spotpris-sensor (kr/kWh eller øre/kWh, f.eks. fra Nord Pool) under **Konfigurer på nytt**. Hvert minutt

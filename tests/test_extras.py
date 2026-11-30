@@ -958,3 +958,54 @@ async def test_month_report(hass, full_entry):
     assert "Regning ca." in report["message"]
     assert "sparte 450 kr" in report["message"]
     assert "Bereder 150 kr" in report["message"]
+
+
+async def test_water_smart_learns_night_block(hass, full_entry, calls, freezer):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "water_mode": "smart"}
+    )
+    await hass.async_block_till_done()
+    load = full_entry.runtime_data.load
+    water = load.water
+    freezer.move_to("2026-12-03 01:00:00+01:00")
+    hass.states.async_set("input_boolean.bereder", "off")
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    await tick(hass, freezer)
+    # 4 t innstilling + 30 min margin, så sent som mulig: 01:30-06:00
+    night = [dt_util_parse(x) for x in water.plan["night"]]
+    assert dt_util_local(night[1]).hour == 6
+    assert (night[1] - night[0]) == timedelta(hours=4, minutes=30)
+    assert state(hass, "input_boolean.bereder") == "off"
+    freezer.move_to("2026-12-03 01:30:05+01:00")
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "planned"
+    # Varmer i 2 timer, så bryter termostaten
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    for _ in range(120):
+        await tick(hass, freezer, 60)
+    hass.states.async_set("sensor.bereder_w", "5", {"unit_of_measurement": "W"})
+    for _ in range(5):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert water.needs["night"] and abs(water.needs["night"][0] - 7200) < 180
+    assert water.last_full is not None
+    # Neste natt: 2 t + 30 min, ferdig 06:00
+    freezer.move_to("2026-12-03 21:00:00+01:00")
+    water._plan_at = None
+    await tick(hass, freezer)
+    night = [dt_util_parse(x) for x in water.plan["night"]]
+    assert (night[1] - night[0]) == timedelta(hours=2, minutes=30)
+
+
+def dt_util_parse(value):
+    from homeassistant.util import dt as dt_util
+
+    return dt_util.parse_datetime(value)
+
+
+def dt_util_local(value):
+    from homeassistant.util import dt as dt_util
+
+    return dt_util.as_local(value)

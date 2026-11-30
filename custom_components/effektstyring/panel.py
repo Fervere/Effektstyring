@@ -31,6 +31,8 @@ from .const import (
     OPT_SPOT_VAT,
     OPT_TIER_PRICES,
     OPT_TIERS,
+    OPT_WATER_DAY_END,
+    OPT_WATER_MODE,
     OPT_WATER_OFF_WINDOWS,
     PANEL_COMPONENT,
     PANEL_URL,
@@ -410,6 +412,18 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "hours_today": load.water.hours_today,
             "rated": load.water.rated,
             "temperature": load.water.temperature,
+            "mode": load.water.option(OPT_WATER_MODE),
+            "plan": load.water.plan,
+            "needs": {
+                k: round(load.water.need(k).total_seconds() / 60)
+                for k in ("night", "day", "spot")
+            },
+            "learned": {k: len(v) for k, v in load.water.needs.items()},
+            "last_full": load.water.last_full.isoformat()
+            if load.water.last_full
+            else None,
+            "full_temp": load.water.full_temp,
+            "day_end": float(load.water.option(OPT_WATER_DAY_END)),
         }
         if load.water.configured
         else None,
