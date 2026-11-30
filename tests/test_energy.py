@@ -187,5 +187,6 @@ async def test_meter_hour_replaces_estimate_in_peaks_and_cost(hass, calls, freez
     assert any(load.peak_measured.values())
     # Kostnaden er rettet med avviket mot estimatet, til timens pris (1 kr/kWh)
     month = c.cost.summary(dt_util.utcnow())["month"]
-    assert abs(month["norges"] - month["kwh"]) < 0.01
+    price = c.prices().norgespris.total
+    assert abs(month["norges"] - month["kwh"] * price) < 0.01
     assert estimate < 7.0

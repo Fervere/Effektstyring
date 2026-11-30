@@ -47,16 +47,29 @@ from .const import (
     DOMAIN,
     EVENT_DEVIATION,
     HEATER_MODES,
+    OPT_AGREEMENT,
     OPT_ALARM_DELAY,
     OPT_CHARGE_MODE,
     OPT_COLD_LIMIT,
+    OPT_CONSUMPTION_TAX,
+    OPT_ENOVA,
+    OPT_FIXED_PRICE,
+    OPT_GRID_DAY,
+    OPT_GRID_NIGHT,
     OPT_HEATER_RATED,
     OPT_HOUR_LIMIT,
+    OPT_MARKUP,
     OPT_NORGES_CAP,
+    OPT_NORGES_EX,
     OPT_NORGESPRIS,
-    OPT_SPOT_VAT,
+    OPT_SPOT_INCL_VAT,
+    OPT_SPOT_TOTAL,
+    OPT_SUPPORT_CAP,
+    OPT_SUPPORT_SHARE,
+    OPT_SUPPORT_THRESHOLD,
     OPT_TIER_PRICES,
     OPT_TIERS,
+    OPT_VAT,
     OPT_WARM_LIMIT,
     OPT_WATER_MODE,
 )
@@ -65,6 +78,7 @@ from .energy import EnergyCounter
 from .heaterlist import HeaterList
 from .learn import PowerLearner
 from .learning import LearnLog
+from .prices import Price, PriceSettings, PricesNow, prices_now
 from .tariff import parse_numbers
 
 _LOGGER = logging.getLogger(__name__)
@@ -525,12 +539,63 @@ class RotationController:
         """Spotprisen nå i kr/kWh."""
         return self._price(self.data.get(CONF_SPOT))
 
+    def price_settings(self) -> PriceSettings:
+        """Satsene fra innstillingene."""
+        o = self.option
+        options = self.entry.options
+        if OPT_NORGES_EX not in options and OPT_NORGESPRIS in options:
+            # Eldre innstilling var med mva
+            norges = float(options[OPT_NORGESPRIS]) / (1 + float(o(OPT_VAT)) / 100)
+        else:
+            norges = float(o(OPT_NORGES_EX))
+        return PriceSettings(
+            agreement=str(o(OPT_AGREEMENT)),
+            norgespris=norges,
+            fixed=float(o(OPT_FIXED_PRICE)),
+            markup=float(o(OPT_MARKUP)),
+            grid_day=float(o(OPT_GRID_DAY)),
+            grid_night=float(o(OPT_GRID_NIGHT)),
+            consumption_tax=float(o(OPT_CONSUMPTION_TAX)),
+            enova=float(o(OPT_ENOVA)),
+            vat=float(o(OPT_VAT)),
+            support_threshold=float(o(OPT_SUPPORT_THRESHOLD)),
+            support_share=float(o(OPT_SUPPORT_SHARE)),
+            support_cap=float(o(OPT_SUPPORT_CAP)),
+            norges_cap=float(o(OPT_NORGES_CAP)),
+        )
+
+    def prices(self, now: datetime | None = None) -> PricesNow:
+        """Prisene nå, alt inkludert. Valgte sensorer går foran utregningen."""
+        now = now or dt_util.utcnow()
+        settings = self.price_settings()
+        raw = self.spot_price
+        total_spot = bool(self.option(OPT_SPOT_TOTAL))
+        spot_ex = None
+        if raw is not None and not total_spot:
+            spot_ex = (
+                raw / (1 + settings.vat / 100)
+                if self.option(OPT_SPOT_INCL_VAT)
+                else raw
+            )
+        night = self.load.is_cheap_hour(now) if self.load is not None else False
+        month = self.cost.months.get(dt_util.as_local(now).strftime("%Y-%m"))
+        result = prices_now(settings, spot_ex, night, month["kwh"] if month else 0.0)
+        if raw is not None and total_spot:
+            result.spot = result.over_cap = Price(raw, {})
+            if settings.agreement == "spot":
+                result.agreement = result.spot
+        if self.data.get(CONF_NORGES_SENSOR):
+            value = self._price(self.data[CONF_NORGES_SENSOR])
+            if value is not None:
+                result.norgespris = Price(value, {})
+                if settings.agreement == "norgespris":
+                    result.agreement = result.norgespris
+        return result
+
     @property
     def norgespris(self) -> float | None:
-        """Norgespris nå: fra sensoren hvis valgt, ellers innstillingen."""
-        if self.data.get(CONF_NORGES_SENSOR):
-            return self._price(self.data[CONF_NORGES_SENSOR])
-        return float(self.option(OPT_NORGESPRIS))
+        """Norgespris nå, alt inkludert."""
+        return self.prices().norgespris.total
 
     def consumers(self) -> dict[str, tuple[str, str]]:
         """Forbrukere med effektsensor: nøkkel -> (sensor, navn)."""
@@ -757,14 +822,17 @@ class RotationController:
         self.learn.snapshot(now, self.learned_values())
         parts = self._consumer_kwh(now)
         if 0 < used < 50:
+            p = self.prices(now)
             self.cost.add(
                 now,
                 used,
-                self.spot_price,
-                self.norgespris,
+                p.spot.total if p.spot else None,
+                p.norgespris.total,
                 float(self.option(OPT_NORGES_CAP)),
-                bool(self.option(OPT_SPOT_VAT)),
                 parts,
+                over_cap=p.over_cap.total if p.over_cap else None,
+                actual=p.agreement.total if p.agreement else None,
+                agreement=str(self.option(OPT_AGREEMENT)),
             )
 
     # ------------------------------------------------------------------ avvik

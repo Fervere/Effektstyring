@@ -115,6 +115,15 @@
       },
       "house_energy": {
         "default": "mdi:home-lightning-bolt-outline"
+      },
+      "price_now": {
+        "default": "mdi:currency-usd"
+      },
+      "price_norgespris": {
+        "default": "mdi:tag-outline"
+      },
+      "price_spot": {
+        "default": "mdi:chart-line"
       }
     },
     "number": {

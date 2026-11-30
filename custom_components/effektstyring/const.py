@@ -242,3 +242,40 @@ DEFAULTS.update(
         OPT_SPOT_VAT: False,
     }
 )
+
+# Strømpris: beløp per kWh uten mva, månedsbeløp med mva
+OPT_AGREEMENT = "price_agreement"
+OPT_NORGES_EX = "norgespris_ex"
+OPT_FIXED_PRICE = "fixed_price"
+OPT_MARKUP = "supplier_markup"
+OPT_SUPPLIER_MONTHLY = "supplier_monthly"
+OPT_GRID_DAY = "grid_day"
+OPT_GRID_NIGHT = "grid_night"
+OPT_CONSUMPTION_TAX = "consumption_tax"
+OPT_ENOVA = "enova_tax"
+OPT_VAT = "vat_percent"
+OPT_SUPPORT_THRESHOLD = "support_threshold"
+OPT_SUPPORT_SHARE = "support_share"
+OPT_SUPPORT_CAP = "support_cap"
+OPT_SPOT_INCL_VAT = "spot_incl_vat"
+OPT_SPOT_TOTAL = "spot_is_total"
+AGREEMENTS = ["norgespris", "spot", "fixed"]
+DEFAULTS.update(
+    {
+        OPT_AGREEMENT: "norgespris",
+        OPT_NORGES_EX: 0.40,
+        OPT_FIXED_PRICE: 0.0,
+        OPT_MARKUP: 0.0,
+        OPT_SUPPLIER_MONTHLY: 0.0,
+        OPT_GRID_DAY: 0.0,
+        OPT_GRID_NIGHT: 0.0,
+        OPT_CONSUMPTION_TAX: 0.0713,
+        OPT_ENOVA: 0.01,
+        OPT_VAT: 25.0,
+        OPT_SUPPORT_THRESHOLD: 0.77,
+        OPT_SUPPORT_SHARE: 90.0,
+        OPT_SUPPORT_CAP: 5000.0,
+        OPT_SPOT_INCL_VAT: False,
+        OPT_SPOT_TOTAL: False,
+    }
+)

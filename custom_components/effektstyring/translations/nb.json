@@ -15,16 +15,16 @@
         "title": "Sensorer (valgfritt)",
         "data": {
           "house_power": "Husets effekt (W)",
-          "spot_sensor": "Spotpris",
-          "norgespris_sensor": "Norgespris (valgfritt)",
+          "spot_sensor": "Spotpris (Nord Pool)",
+          "norgespris_sensor": "Norgespris totalpris (valgfritt)",
           "consumers": "Forbrukere å følge",
           "meter_energy": "Målerens kWh-teller (valgfritt)",
           "meter_mode": "Måleren oppdaterer"
         },
         "data_description": {
           "house_power": "Effekten nå fra HAN-måleren (W). Brukes til all styring og til «denne timen».",
-          "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
-          "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
+          "spot_sensor": "Spotprisen fra Nord Pool (kr/kWh eller øre). Nettleie, avgifter, påslag og strømstøtte legges på etter innstillingene under Strømpris.",
+          "norgespris_sensor": "Bare hvis du har en egen sensor for totalprisen med Norgespris. Ellers regner integrasjonen den ut fra innstillingene under Strømpris.",
           "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
           "meter_energy": "Total importert energi (kWh) fra HAN-måleren. Gjør døgntoppene i kapasitetsleddet, «Husets energi» og kostnaden lik måleren og fakturaen.",
           "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende."
@@ -115,16 +115,16 @@
         "title": "Måling, priser og forbrukere",
         "data": {
           "house_power": "Husets effekt (W)",
-          "spot_sensor": "Spotpris",
-          "norgespris_sensor": "Norgespris (valgfritt)",
+          "spot_sensor": "Spotpris (Nord Pool)",
+          "norgespris_sensor": "Norgespris totalpris (valgfritt)",
           "consumers": "Forbrukere å følge",
           "meter_energy": "Målerens kWh-teller (valgfritt)",
           "meter_mode": "Måleren oppdaterer"
         },
         "data_description": {
           "house_power": "Effekten nå fra HAN-måleren (W). Brukes til all styring og til «denne timen».",
-          "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
-          "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
+          "spot_sensor": "Spotprisen fra Nord Pool (kr/kWh eller øre). Nettleie, avgifter, påslag og strømstøtte legges på etter innstillingene under Strømpris.",
+          "norgespris_sensor": "Bare hvis du har en egen sensor for totalprisen med Norgespris. Ellers regner integrasjonen den ut fra innstillingene under Strømpris.",
           "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
           "meter_energy": "Total importert energi (kWh) fra HAN-måleren. Gjør døgntoppene i kapasitetsleddet, «Husets energi» og kostnaden lik måleren og fakturaen.",
           "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende."
@@ -261,19 +261,11 @@
             "name": "Kapasitetsledd",
             "data": {
               "tiers": "Trinngrenser (kWh)",
-              "tier_prices": "Trinnpriser (kr/mnd)",
-              "norgespris": "Norgespris",
-              "norgespris_cap": "Tak for Norgespris per måned",
-              "spot_vat": "Legg til mva på spotprisen",
-              "grid_fixed_fee": "Fastledd i nettleien"
+              "tier_prices": "Trinnpriser (kr/mnd)"
             },
             "data_description": {
               "tiers": "Kommaseparert, fra nettselskapet. F.eks. 2,5,10,15,20.",
-              "tier_prices": "Én mer enn grensene. F.eks. 170,290,465,715,965,1215.",
-              "norgespris": "Kr/kWh med mva, brukes når Norgespris-sensor ikke er valgt. 0,50 i 2025–2026 (40 øre + mva).",
-              "norgespris_cap": "Forbruk over taket koster spotpris. 5000 kWh for bolig, 1000 for fritidsbolig.",
-              "spot_vat": "Slå på hvis spotpris-sensoren viser pris uten mva (25 % legges til).",
-              "grid_fixed_fee": "Kr per måned. Tas med i estimatet for strømregningen."
+              "tier_prices": "Én mer enn grensene. F.eks. 170,290,465,715,965,1215."
             }
           },
           "car": {
@@ -370,6 +362,48 @@
               "notify_persistent": "Varsel i Home Assistant (klokka) fra denne prioriteten. Blir liggende til problemet er løst, f.eks. til målingen er tilbake.",
               "notify_sticky": "Alarmer blir liggende på Android til problemet er løst, og fjernes da automatisk."
             }
+          },
+          "price": {
+            "name": "Strømpris",
+            "description": "Hele prisen per kWh, som på regningen. Beløp per kWh oppgis uten mva (slik nettselskapet viser dem), månedsbeløp med mva.",
+            "data": {
+              "price_agreement": "Strømavtale",
+              "norgespris_ex": "Norgespris",
+              "fixed_price": "Fastpris",
+              "supplier_markup": "Påslag strømselskap",
+              "supplier_monthly": "Fast beløp strømavtale",
+              "grid_day": "Energiledd dag",
+              "grid_night": "Energiledd natt og helg",
+              "grid_fixed_fee": "Fastledd i nettleien",
+              "consumption_tax": "Forbruksavgift",
+              "enova_tax": "Enova-avgift",
+              "vat_percent": "Mva",
+              "support_threshold": "Strømstøtte: terskel",
+              "support_share": "Strømstøtte: andel",
+              "support_cap": "Strømstøtte: tak per måned",
+              "norgespris_cap": "Norgespris: tak per måned",
+              "spot_incl_vat": "Spotpris-sensoren viser pris med mva",
+              "spot_is_total": "Spotpris-sensoren er totalpris"
+            },
+            "data_description": {
+              "price_agreement": "Det du betaler for selve strømmen. De andre avtalene regnes også ut, til sammenligning.",
+              "norgespris_ex": "Kr/kWh uten mva. 0,40 i 2025–2026.",
+              "fixed_price": "Kr/kWh uten mva, fra avtalen.",
+              "supplier_markup": "Kr/kWh uten mva, fra strømselskapet (også med Norgespris).",
+              "supplier_monthly": "Kr per måned med mva.",
+              "grid_day": "Kr/kWh uten mva, hverdager kl. 06–22. Fra nettselskapets prisliste.",
+              "grid_night": "Kr/kWh uten mva, kl. 22–06 og fridager (arbeidsdag-sensoren).",
+              "grid_fixed_fee": "Kr per måned med mva. Kapasitetsleddet kommer i tillegg fra trinnene.",
+              "consumption_tax": "Kr/kWh uten mva. 0,0713 i 2026 (hele året).",
+              "enova_tax": "Kr/kWh uten mva. 0,01.",
+              "vat_percent": "25 %, eller 0 % i tiltakssonen i Nord-Troms og Finnmark.",
+              "support_threshold": "Kr/kWh uten mva. Bare for spotpris, per time. 0,77 i 2026.",
+              "support_share": "Andelen av spotprisen over terskelen staten dekker. 90 % i 2026.",
+              "support_cap": "kWh per måned med strømstøtte.",
+              "norgespris_cap": "Forbruk over taket koster spotpris uten strømstøtte. 5000 kWh for bolig, 1000 for fritidsbolig.",
+              "spot_incl_vat": "Nord Pool fra HACS viser ofte uten mva. Slå på hvis din viser med mva.",
+              "spot_is_total": "Slå på hvis spotpris-sensoren allerede er totalprisen med nettleie og avgifter. Da brukes den som den er."
+            }
           }
         },
         "data": {
@@ -379,7 +413,8 @@
           "car": "Billading",
           "water": "Varmtvannsbereder",
           "comfort": "Komfortplan og nattsenk",
-          "notify": "Varsler"
+          "notify": "Varsler",
+          "price": "Strømpris"
         }
       }
     }
@@ -449,6 +484,13 @@
         "info": "Alle",
         "advarsel": "Advarsler og alarmer",
         "alarm": "Bare alarmer"
+      }
+    },
+    "agreement": {
+      "options": {
+        "norgespris": "Norgespris",
+        "spot": "Spotpris",
+        "fixed": "Fastpris"
       }
     }
   },
@@ -604,6 +646,15 @@
       },
       "house_energy": {
         "name": "Husets energi"
+      },
+      "price_now": {
+        "name": "Strømpris"
+      },
+      "price_norgespris": {
+        "name": "Strømpris med Norgespris"
+      },
+      "price_spot": {
+        "name": "Strømpris med spot"
       }
     },
     "binary_sensor": {

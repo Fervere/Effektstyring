@@ -92,6 +92,7 @@ from .const import (
     OPT_SHED_DELAY,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
+    OPT_SUPPLIER_MONTHLY,
     OPT_TARGET_SOC,
     OPT_TIER_PRICES,
     OPT_TIERS,
@@ -1714,9 +1715,10 @@ class LoadController:
             + ".",
         ]
         if bucket is not None:
-            bill = bucket["norges"] + (status.cost or 0) + fee
+            fee += float(self.option(OPT_SUPPLIER_MONTHLY) or 0)
+            bill = bucket["actual"] + (status.cost or 0) + fee
             lines.append(
-                f"Strøm {bucket['kwh']:.0f} kWh: {bucket['norges']:.0f} kr. "
+                f"Strøm {bucket['kwh']:.0f} kWh: {bucket['actual']:.0f} kr. "
                 f"Regning ca. {bill:.0f} kr"
                 + (" med fastledd." if fee else " (uten fastledd).")
             )

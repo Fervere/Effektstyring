@@ -23,15 +23,18 @@ from .const import (
     CONF_SPOT,
     DEFAULTS,
     DOMAIN,
+    OPT_AGREEMENT,
     OPT_BUFFER_AUTO,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
     OPT_FIXED_FEE,
+    OPT_GRID_DAY,
+    OPT_GRID_NIGHT,
     OPT_MAX_TIER,
     OPT_NORGES_CAP,
-    OPT_SPOT_VAT,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
+    OPT_SUPPLIER_MONTHLY,
     OPT_TIER_PRICES,
     OPT_TIERS,
     OPT_WATER_DAY_END,
@@ -43,6 +46,7 @@ from .const import (
     STATIC_URL,
 )
 from .notify import notify_services
+from .prices import as_info
 from .tariff import parse_numbers
 from .water_plan import profile, profile_days
 
@@ -193,6 +197,7 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "rotation": True,
         "limits": load.active,
         "tariff": load.active and bool(c.house_source),
+        "price": bool(c.house_source),
         "car": bool(load.charger),
         "water": load.water.configured,
         "comfort": load.comfort.configured,
@@ -252,6 +257,17 @@ def _validate_option(key: str, value: Any) -> Any:
     if isinstance(field, selector.TextSelector):
         result = str(result).strip()
     return result
+
+
+def _prices_info(c: Any) -> dict[str, Any]:
+    """Prisene nå, alt inkludert, med oppdeling."""
+    p = c.prices()
+    return {
+        "agreement": as_info(p.agreement),
+        "norgespris": as_info(p.norgespris),
+        "spot": as_info(p.spot),
+        "night": p.night,
+    }
 
 
 def _learning_info(c: Any) -> dict[str, Any]:
@@ -419,12 +435,15 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "cost": {
             **c.cost.summary(dt_util.now()),
             "has_spot": bool(c.data.get(CONF_SPOT)),
-            "spot_now": c.spot_price,
-            "norgespris": c.norgespris,
+            "prices": _prices_info(c),
+            "agreement": c.option(OPT_AGREEMENT),
             "norges_sensor": bool(c.data.get(CONF_NORGES_SENSOR)),
             "cap": float(c.option(OPT_NORGES_CAP)),
-            "vat": bool(c.option(OPT_SPOT_VAT)),
             "fixed_fee": float(c.option(OPT_FIXED_FEE)),
+            "supplier_monthly": float(c.option(OPT_SUPPLIER_MONTHLY)),
+            "grid_set": bool(
+                float(c.option(OPT_GRID_DAY)) or float(c.option(OPT_GRID_NIGHT))
+            ),
             "names": {
                 **{k: name for k, (_s, name) in c.consumers().items()},
                 "rest": "Resten av huset",

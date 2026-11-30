@@ -123,6 +123,33 @@ margin). Ble den ikke full, blir blokken 30 min lengre. Tid den er koblet ut av 
 timesgrensen. Uten timepriser oppfører den seg som Smart.
 
 Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen og til analysen som kommer.
+### Strømpris
+
+Under ⚙ → **Strømpris** regner integrasjonen ut hele prisen per kWh, som på regningen:
+
+    pris = (energi + påslag + energiledd + forbruksavgift + Enova − strømstøtte) × (1 + mva)
+
+| Innstilling | Standard | Merknad |
+|---|---|---|
+| Strømavtale | Norgespris | Spotpris eller Fastpris; de andre regnes ut til sammenligning |
+| Norgespris / Fastpris | 0,40 / 0 kr/kWh | uten mva |
+| Påslag strømselskap | 0 kr/kWh | uten mva, også med Norgespris |
+| Fast beløp strømavtale | 0 kr/mnd | med mva |
+| Energiledd dag / natt og helg | 0 kr/kWh | uten mva, fra nettselskapets prisliste; dag = hverdager 06–22 |
+| Fastledd i nettleien | 0 kr/mnd | med mva; kapasitetsleddet kommer fra trinnene |
+| Forbruksavgift / Enova | 0,0713 / 0,01 kr/kWh | 2026-satser, uten mva |
+| Mva | 25 % | 0 % i tiltakssonen |
+| Strømstøtte | 90 % over 0,77 kr/kWh, per time, 5000 kWh/mnd | bare spot |
+| Norgespris: tak per måned | 5000 kWh | over taket: spot uten strømstøtte |
+
+Eksempel L-nett 2026: energiledd dag 0,256 og natt/helg 0,136 kr/kWh uten mva. Spotpris-sensoren skal være den rå
+Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på **Spotpris-sensoren er totalpris**.
+En valgfri **Norgespris totalpris**-sensor går foran utregningen.
+
+Sensorer: `sensor.effektstyring_strompris` (din avtale, oppdeling i attributter, kan brukes som pris i
+Energi-dashbordet), `_strompris_norgespris` og `_strompris_spot`. Kostnad-fanen viser **Pris nå** med oppdeling, og
+estimatet for strømregningen tar med påslag, energiledd, avgifter, mva, kapasitetsledd, fastledd og fast beløp.
+
 ### Norgespris mot spotpris
 
 Velg en spotpris-sensor (kr/kWh eller øre/kWh, f.eks. fra Nord Pool) under **Konfigurer på nytt**. Hvert minutt

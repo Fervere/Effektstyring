@@ -23,12 +23,18 @@ def at(day: int, hour: int = 12) -> datetime:
 def test_saved_against_spot():
     c = CostTracker()
     # 10 kWh til 1,20 kr spot mot 0,50 Norgespris: spart 7 kr
-    c.add(at(3), 10, 1.20, 0.50, 5000, False)
+    c.add(at(3), 10, 1.20, 0.50, 5000)
     s = c.summary(at(3))
-    assert s["today"] == {"kwh": 10.0, "norges": 5.0, "spot": 12.0, "saved": 7.0}
+    assert s["today"] == {
+        "kwh": 10.0,
+        "norges": 5.0,
+        "actual": 5.0,
+        "spot": 12.0,
+        "saved": 7.0,
+    }
     assert s["month"]["saved"] == 7.0
     # Billig spot gir tap
-    c.add(at(4), 10, 0.20, 0.50, 5000, False)
+    c.add(at(4), 10, 0.20, 0.50, 5000)
     assert c.summary(at(4))["today"]["saved"] == -3.0
     assert c.summary(at(4))["month"]["saved"] == 4.0
     assert list(c.summary(at(4))["days"]) == ["2026-11-03", "2026-11-04"]
@@ -37,11 +43,11 @@ def test_saved_against_spot():
 def test_vat_and_cap():
     c = CostTracker()
     # Mva legges på spot: 1,00 blir 1,25
-    c.add(at(1), 4, 1.00, 0.50, 5, True)
+    c.add(at(1), 4, 1.25, 0.50, 5)
     assert c.summary(at(1))["today"]["spot"] == 5.0
     assert c.summary(at(1))["today"]["norges"] == 2.0
     # Taket er 5 kWh: 1 kWh med Norgespris, 3 kWh med spot
-    c.add(at(1), 4, 1.00, 0.50, 5, True)
+    c.add(at(1), 4, 1.25, 0.50, 5)
     today = c.summary(at(1))["today"]
     assert today["norges"] == 2.0 + 0.5 + 3 * 1.25
     assert today["spot"] == 10.0
@@ -49,11 +55,11 @@ def test_vat_and_cap():
 
 def test_months_and_restore():
     c = CostTracker()
-    c.add(at(30), 2, 1.0, 0.5, 5000, False)
+    c.add(at(30), 2, 1.0, 0.5, 5000)
     december = dt_util.as_utc(
         datetime(2026, 12, 2, 12, tzinfo=dt_util.DEFAULT_TIME_ZONE)
     )
-    c.add(december, 2, 1.0, 0.5, 5000, False)
+    c.add(december, 2, 1.0, 0.5, 5000)
     s = c.summary(december)
     assert s["last_month"]["saved"] == 1.0
     assert s["month"]["saved"] == 1.0
@@ -91,13 +97,15 @@ async def test_cost_from_house_meter(hass, calls, freezer):
     today = c.cost.summary(dt_util.utcnow())["today"]
     # Minst 3 kWh på 30 minutter med 6 kW (timen før start er estimert)
     assert today["kwh"] > 2.9
-    assert abs(today["saved"] - today["kwh"] * 1.0) < 0.05
+    p = c.prices()
+    per_kwh = p.spot.total - p.norgespris.total
+    assert abs(today["saved"] - today["kwh"] * per_kwh) < 0.05
 
 
 def test_without_spot_and_consumers():
     c = CostTracker()
     # Uten spotpris: bare Norgespris, ingen «spart»
-    c.add(at(5), 2, None, 0.5, 5000, False, {"water": 0.5, "climate.stue": 1.0})
+    c.add(at(5), 2, None, 0.5, 5000, {"water": 0.5, "climate.stue": 1.0})
     s = c.summary(at(5))
     assert s["today"]["norges"] == 1.0
     assert s["today"]["saved"] is None
@@ -106,7 +114,7 @@ def test_without_spot_and_consumers():
     assert uses["climate.stue"]["kr"] == 0.5
     assert uses["rest"]["kwh"] == 0.5
     # Forbrukere over huset skaleres ned, resten blir 0
-    c.add(at(5), 1, 1.0, 0.5, 5000, False, {"water": 2.0})
+    c.add(at(5), 1, 1.0, 0.5, 5000, {"water": 2.0})
     uses = c.summary(at(5))["uses"]["today"]
     assert uses["water"]["kwh"] == 1.5
     assert uses["rest"]["kwh"] == 0.5

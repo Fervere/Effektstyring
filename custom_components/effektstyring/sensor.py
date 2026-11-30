@@ -226,6 +226,32 @@ def _descriptions(
                 },
             )
         )
+        # Strømpris nå, alt inkludert (kan brukes i Energi-dashbordet)
+        for key, object_id, pick in (
+            ("price_now", "strompris", lambda p: p.agreement),
+            ("price_norgespris", "strompris_norgespris", lambda p: p.norgespris),
+            ("price_spot", "strompris_spot", lambda p: p.spot),
+        ):
+            if key == "price_spot" and not c.data.get(CONF_SPOT):
+                continue
+            items.append(
+                RotationSensorDescription(
+                    key=key,
+                    object_id=object_id,
+                    translation_key=key,
+                    native_unit_of_measurement="NOK/kWh",
+                    suggested_display_precision=4,
+                    value=lambda c, pick=pick: (
+                        None if (p := pick(c.prices())) is None else p.total
+                    ),
+                    attributes=lambda c, pick=pick: (
+                        {}
+                        if (p := pick(c.prices())) is None
+                        else {f"{k}_kr_kwh": v for k, v in p.parts.items()}
+                        | {"vat_note": "postene er uten mva, mva for seg"}
+                    ),
+                )
+            )
         # Kostnad: monetary uten state_class, nullstilles ved ny dag/måned
         items += [
             RotationSensorDescription(
@@ -235,7 +261,7 @@ def _descriptions(
                 device_class=SensorDeviceClass.MONETARY,
                 native_unit_of_measurement="NOK",
                 suggested_display_precision=2,
-                value=lambda c: c.cost.total(dt_util.utcnow(), "today", "norges"),
+                value=lambda c: c.cost.total(dt_util.utcnow(), "today", "actual"),
                 attributes=lambda c: _uses(c, "today"),
             ),
             RotationSensorDescription(
@@ -245,7 +271,7 @@ def _descriptions(
                 device_class=SensorDeviceClass.MONETARY,
                 native_unit_of_measurement="NOK",
                 suggested_display_precision=0,
-                value=lambda c: c.cost.total(dt_util.utcnow(), "month", "norges"),
+                value=lambda c: c.cost.total(dt_util.utcnow(), "month", "actual"),
                 attributes=lambda c: _uses(c, "month"),
             ),
         ]

@@ -15,16 +15,16 @@
         "title": "Sensors (optional)",
         "data": {
           "house_power": "House power (W)",
-          "spot_sensor": "Spot price",
-          "norgespris_sensor": "Norgespris (optional)",
+          "spot_sensor": "Spot price (Nord Pool)",
+          "norgespris_sensor": "Norgespris total price (optional)",
           "consumers": "Consumers to track",
           "meter_energy": "Meter kWh counter (optional)",
           "meter_mode": "The meter updates"
         },
         "data_description": {
           "house_power": "Current power from the HAN meter (W). Used for all control and for «this hour».",
-          "spot_sensor": "Price in NOK/kWh (or øre). Either just the energy, or everything included (grid, fees, markup and subsidy). Then choose the same for Norgespris.",
-          "norgespris_sensor": "Sensor with the price you pay with Norgespris, e.g. everything included. Without it the fixed price from the settings is used.",
+          "spot_sensor": "The spot price from Nord Pool (NOK/kWh or øre). Grid, fees, markup and support are added from the settings under Electricity price.",
+          "norgespris_sensor": "Only if you have your own sensor for the total price with Norgespris. Otherwise it is calculated from the settings under Electricity price.",
           "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
           "meter_energy": "Total imported energy (kWh) from the HAN meter. Makes the capacity peaks, «House energy» and the cost match the meter and the bill.",
           "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously."
@@ -115,16 +115,16 @@
         "title": "Metering, prices and consumers",
         "data": {
           "house_power": "House power (W)",
-          "spot_sensor": "Spot price",
-          "norgespris_sensor": "Norgespris (optional)",
+          "spot_sensor": "Spot price (Nord Pool)",
+          "norgespris_sensor": "Norgespris total price (optional)",
           "consumers": "Consumers to track",
           "meter_energy": "Meter kWh counter (optional)",
           "meter_mode": "The meter updates"
         },
         "data_description": {
           "house_power": "Current power from the HAN meter (W). Used for all control and for «this hour».",
-          "spot_sensor": "Price in NOK/kWh (or øre). Either just the energy, or everything included (grid, fees, markup and subsidy). Then choose the same for Norgespris.",
-          "norgespris_sensor": "Sensor with the price you pay with Norgespris, e.g. everything included. Without it the fixed price from the settings is used.",
+          "spot_sensor": "The spot price from Nord Pool (NOK/kWh or øre). Grid, fees, markup and support are added from the settings under Electricity price.",
+          "norgespris_sensor": "Only if you have your own sensor for the total price with Norgespris. Otherwise it is calculated from the settings under Electricity price.",
           "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
           "meter_energy": "Total imported energy (kWh) from the HAN meter. Makes the capacity peaks, «House energy» and the cost match the meter and the bill.",
           "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously."
@@ -261,19 +261,11 @@
             "name": "Capacity tariff",
             "data": {
               "tiers": "Tier limits (kWh)",
-              "tier_prices": "Tier prices (per month)",
-              "norgespris": "Norgespris",
-              "norgespris_cap": "Norgespris monthly cap",
-              "spot_vat": "Add VAT to the spot price",
-              "grid_fixed_fee": "Grid fixed fee"
+              "tier_prices": "Tier prices (per month)"
             },
             "data_description": {
               "tiers": "Comma separated, from your grid company.",
-              "tier_prices": "One more than the limits.",
-              "norgespris": "NOK/kWh incl. VAT, used when no Norgespris sensor is chosen. 0.50 in 2025–2026 (40 øre + VAT).",
-              "norgespris_cap": "Use above the cap costs the spot price. 5000 kWh for homes, 1000 for cabins.",
-              "spot_vat": "Turn on if the spot sensor shows the price without VAT (25 % is added).",
-              "grid_fixed_fee": "NOK per month. Included in the bill estimate."
+              "tier_prices": "One more than the limits."
             }
           },
           "car": {
@@ -370,6 +362,48 @@
               "notify_persistent": "Notification in Home Assistant (the bell) from this priority. Stays until the problem is solved, e.g. until the meter is back.",
               "notify_sticky": "Alarms stay on Android until the problem is solved, then they are removed automatically."
             }
+          },
+          "price": {
+            "name": "Electricity price",
+            "description": "The full price per kWh, as on the bill. Amounts per kWh without VAT (as the grid company lists them), monthly amounts with VAT.",
+            "data": {
+              "price_agreement": "Electricity agreement",
+              "norgespris_ex": "Norgespris",
+              "fixed_price": "Fixed price",
+              "supplier_markup": "Supplier markup",
+              "supplier_monthly": "Supplier monthly fee",
+              "grid_day": "Grid energy charge, day",
+              "grid_night": "Grid energy charge, night and weekend",
+              "grid_fixed_fee": "Grid fixed fee",
+              "consumption_tax": "Consumption tax",
+              "enova_tax": "Enova fee",
+              "vat_percent": "VAT",
+              "support_threshold": "Electricity support: threshold",
+              "support_share": "Electricity support: share",
+              "support_cap": "Electricity support: monthly cap",
+              "norgespris_cap": "Norgespris: monthly cap",
+              "spot_incl_vat": "The spot sensor shows the price with VAT",
+              "spot_is_total": "The spot sensor is the total price"
+            },
+            "data_description": {
+              "price_agreement": "What you pay for the energy. The other agreements are calculated too, for comparison.",
+              "norgespris_ex": "NOK/kWh without VAT. 0.40 in 2025–2026.",
+              "fixed_price": "NOK/kWh without VAT, from the agreement.",
+              "supplier_markup": "NOK/kWh without VAT, from the supplier (also with Norgespris).",
+              "supplier_monthly": "NOK per month with VAT.",
+              "grid_day": "NOK/kWh without VAT, weekdays 06–22. From the grid company's price list.",
+              "grid_night": "NOK/kWh without VAT, 22–06 and days off (workday sensor).",
+              "grid_fixed_fee": "NOK per month with VAT. The capacity charge comes on top from the tiers.",
+              "consumption_tax": "NOK/kWh without VAT. 0.0713 in 2026 (all year).",
+              "enova_tax": "NOK/kWh without VAT. 0.01.",
+              "vat_percent": "25 %, or 0 % in the incentive zone in Nord-Troms and Finnmark.",
+              "support_threshold": "NOK/kWh without VAT. Spot only, per hour. 0.77 in 2026.",
+              "support_share": "The share of the spot price above the threshold that is covered. 90 % in 2026.",
+              "support_cap": "kWh per month with support.",
+              "norgespris_cap": "Use above the cap costs the spot price without support. 5000 kWh for homes, 1000 for cabins.",
+              "spot_incl_vat": "Nord Pool from HACS usually shows without VAT. Turn on if yours includes VAT.",
+              "spot_is_total": "Turn on if the spot sensor already is the total price with grid and fees. It is then used as is."
+            }
           }
         },
         "data": {
@@ -379,7 +413,8 @@
           "car": "EV charging",
           "water": "Water heater",
           "comfort": "Comfort schedule and night setback",
-          "notify": "Notifications"
+          "notify": "Notifications",
+          "price": "Electricity price"
         }
       }
     }
@@ -449,6 +484,13 @@
         "info": "All",
         "advarsel": "Warnings and alarms",
         "alarm": "Alarms only"
+      }
+    },
+    "agreement": {
+      "options": {
+        "norgespris": "Norgespris",
+        "spot": "Spot price",
+        "fixed": "Fixed price"
       }
     }
   },
@@ -604,6 +646,15 @@
       },
       "house_energy": {
         "name": "House energy"
+      },
+      "price_now": {
+        "name": "Electricity price"
+      },
+      "price_norgespris": {
+        "name": "Electricity price with Norgespris"
+      },
+      "price_spot": {
+        "name": "Electricity price with spot"
       }
     },
     "binary_sensor": {

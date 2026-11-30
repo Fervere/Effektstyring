@@ -17,7 +17,6 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-VAT = 1.25
 KEEP_MONTHS = 13
 HOURLY_KEEP = 31 * 24
 REST = "rest"
@@ -25,7 +24,7 @@ REST = "rest"
 
 def _empty() -> dict[str, float]:
     # norges_s: Norgespris for de minuttene spotprisen var kjent (for «spart»)
-    return {"kwh": 0.0, "norges": 0.0, "spot": 0.0, "norges_s": 0.0}
+    return {"kwh": 0.0, "norges": 0.0, "spot": 0.0, "norges_s": 0.0, "actual": 0.0}
 
 
 def _previous(month: str) -> str:
@@ -55,48 +54,68 @@ class CostTracker:
         spot: float | None,
         norgespris: float | None,
         cap: float,
-        vat: bool,
         consumers: dict[str, float] | None = None,
+        over_cap: float | None = None,
+        actual: float | None = None,
+        agreement: str = "norgespris",
     ) -> None:
-        """Legg til husets forbruk med prisene nå (kr/kWh)."""
+        """Legg til husets forbruk med prisene nå (kr/kWh, alt inkludert).
+
+        norgespris gjelder opp til taket, over taket over_cap (spot uten støtte).
+        actual er prisen med avtalen du har (fastpris); for Norgespris og spot
+        brukes kostnaden regnet over.
+        """
         if kwh <= 0 or (spot is None and norgespris is None):
             return
         local = dt_util.as_local(now)
         day = local.date().isoformat()
         month = day[:7]
-        spot_price = None if spot is None else (spot * VAT if vat else spot)
+        spot_price = spot
         m = self.months.setdefault(month, _empty())
         if norgespris is None:
             norges = kwh * spot_price
         else:
             under = max(0.0, min(kwh, cap - m["kwh"])) if cap > 0 else kwh
-            over_price = spot_price if spot_price is not None else norgespris
+            over_price = (
+                over_cap
+                if over_cap is not None
+                else (spot_price if spot_price is not None else norgespris)
+            )
             norges = under * norgespris + (kwh - under) * over_price
+        if agreement == "spot" and spot_price is not None:
+            paid = kwh * spot_price
+        elif agreement == "fixed" and actual is not None:
+            paid = kwh * actual
+        else:
+            paid = norges
         for bucket in (m, self.days.setdefault(day, _empty())):
             bucket["kwh"] += kwh
             bucket["norges"] += norges
+            bucket["actual"] += paid
             if spot_price is not None:
                 bucket["spot"] += kwh * spot_price
                 bucket["norges_s"] += norges
         hour = now.replace(minute=0, second=0, microsecond=0).isoformat()
         h = self.hours.setdefault(
-            hour, {"kwh": 0.0, "norges": 0.0, "spot": 0.0, "spot_kwh": 0.0}
+            hour,
+            {"kwh": 0.0, "norges": 0.0, "spot": 0.0, "spot_kwh": 0.0, "actual": 0.0},
         )
         h["kwh"] += kwh
         h["norges"] += norges
+        h["actual"] = h.get("actual", 0.0) + paid
         if spot_price is not None:
             h["spot"] += kwh * spot_price
             h["spot_kwh"] += kwh
         self.hours = dict(sorted(self.hours.items())[-4:])
         log = self.hourly.setdefault(hour, {})
         log["house"] = log.get("house", 0.0) + kwh
-        log["price"] = round(h["norges"] / h["kwh"], 4)
+        log["price"] = round(h["actual"] / h["kwh"], 4)
         for key, value in (consumers or {}).items():
             if value and value > 0:
                 log[key] = log.get(key, 0.0) + value
         if len(self.hourly) > HOURLY_KEEP:
             self.hourly = dict(sorted(self.hourly.items())[-HOURLY_KEEP:])
-        self._add_consumers(day, month, kwh, norges / kwh, consumers or {})
+        self._add_consumers(day, month, kwh, paid / kwh, consumers or {})
         self._prune(month)
 
     def correct(self, hour_start: datetime, kwh: float) -> None:
@@ -108,6 +127,7 @@ class CostTracker:
         if not kwh or h is None or h["kwh"] <= 0:
             return
         norges = kwh * h["norges"] / h["kwh"]
+        paid = kwh * h.get("actual", h["norges"]) / h["kwh"]
         spot = kwh * h["spot"] / h["spot_kwh"] if h["spot_kwh"] > 0 else None
         local = dt_util.as_local(hour_start)
         day = local.date().isoformat()
@@ -117,6 +137,7 @@ class CostTracker:
                 continue
             bucket["kwh"] = max(0.0, bucket["kwh"] + kwh)
             bucket["norges"] += norges
+            bucket["actual"] = bucket.get("actual", 0.0) + paid
             if spot is not None:
                 bucket["spot"] += spot
                 bucket["norges_s"] += norges
@@ -126,7 +147,7 @@ class CostTracker:
         for store, key in ((self.use_days, day), (self.use_months, month)):
             rest = store.setdefault(key, {}).setdefault(REST, {"kwh": 0.0, "kr": 0.0})
             rest["kwh"] = max(0.0, rest["kwh"] + kwh)
-            rest["kr"] = max(0.0, rest["kr"] + norges)
+            rest["kr"] = max(0.0, rest["kr"] + paid)
 
     def _add_consumers(
         self,
@@ -166,6 +187,8 @@ class CostTracker:
         return {
             "kwh": round(bucket["kwh"], 3),
             "norges": round(bucket["norges"], 2),
+            # Lagret før «actual» fantes: Norgespris var avtalen
+            "actual": round(bucket.get("actual") or bucket["norges"], 2),
             "spot": round(bucket["spot"], 2) if has_spot else None,
             "saved": round(bucket["spot"] - bucket["norges_s"], 2)
             if has_spot
@@ -244,6 +267,9 @@ class CostTracker:
         for bucket in (*self.days.values(), *self.months.values()):
             if not bucket["norges_s"] and bucket["spot"]:
                 bucket["norges_s"] = bucket["norges"]
+            # Lagret før «actual» fantes: Norgespris var avtalen
+            if not bucket["actual"] and bucket["norges"]:
+                bucket["actual"] = bucket["norges"]
         self.use_days = data.get("use_days") or {}
         self.use_months = data.get("use_months") or {}
         self.hours = data.get("hours") or {}
