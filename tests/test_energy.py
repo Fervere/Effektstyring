@@ -77,6 +77,8 @@ def test_new_meter_and_restore():
 
 
 async def test_house_energy_sensor(hass, calls, freezer):
+    # Fast tid tidlig i timen, så estimatet for timen før start er lite
+    freezer.move_to("2026-12-02 12:02:00+00:00")
     set_heater(hass, "climate.stue", "off")
     set_power(hass, "sensor.hus", 6000)
     hass.states.async_set("sensor.han", "1000.0", {"unit_of_measurement": "kWh"})
