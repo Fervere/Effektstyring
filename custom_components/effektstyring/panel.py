@@ -23,15 +23,19 @@ from .const import (
     CONF_SPOT,
     DEFAULTS,
     DOMAIN,
+    OPT_BUFFER_AUTO,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
     OPT_FIXED_FEE,
     OPT_MAX_TIER,
     OPT_NORGES_CAP,
     OPT_SPOT_VAT,
+    OPT_STABLE_AUTO,
+    OPT_STEP_AUTO,
     OPT_TIER_PRICES,
     OPT_TIERS,
     OPT_WATER_DAY_END,
+    OPT_WATER_HOURS,
     OPT_WATER_MODE,
     OPT_WATER_OFF_WINDOWS,
     PANEL_COMPONENT,
@@ -40,6 +44,7 @@ from .const import (
 )
 from .notify import notify_services
 from .tariff import parse_numbers
+from .water_plan import profile, profile_days
 
 _LOGGER = logging.getLogger(__name__)
 FRONTEND_DIR = Path(__file__).parent / "frontend"
@@ -93,6 +98,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_info)
     websocket_api.async_register_command(hass, ws_mark_read)
     websocket_api.async_register_command(hass, ws_set_option)
+    websocket_api.async_register_command(hass, ws_forget)
 
 
 def _clock(value: Any) -> str:
@@ -248,6 +254,90 @@ def _validate_option(key: str, value: Any) -> Any:
     return result
 
 
+def _learning_info(c: Any) -> dict[str, Any]:
+    """Alt som læres, til Læring-fanen."""
+    load = c.load
+    now = dt_util.utcnow()
+    water = load.water
+    events = list(c.learn.events)
+    # Eldre justeringer av ladingen (før den samlede loggen fantes)
+    first_charging = min(
+        (e["time"] for e in events if e["area"] == "charging"), default=None
+    )
+    for item in load.tuner.log:
+        if first_charging is None or item["time"] < first_charging:
+            events.append(
+                {
+                    "time": item["time"],
+                    "area": "charging",
+                    "name": {
+                        "stable": "Stabiliseringsbuffer",
+                        "buffer": "Buffer timesgrense",
+                        "step": "Minste endring",
+                    }.get(item["kind"], item["kind"]),
+                    "from": item["from"],
+                    "to": item["to"],
+                    "unit": item["unit"],
+                    "why": item["why"],
+                }
+            )
+    events.sort(key=lambda e: e["time"], reverse=True)
+    return {
+        "events": events[:200],
+        "days": c.learn.days,
+        "meter_days": {
+            d: [round(v[0], 2), round(v[1], 2)] for d, v in c.learn.meter_days.items()
+        },
+        "meter_deviation": c.learn.meter_deviation(),
+        "meter_corrected": round(c.energy.jumped, 2),
+        "meter_ahead": c.energy.deviation,
+        "profile": {
+            "workday": profile(c.cost.hourly, now, workday=True),
+            "offday": profile(c.cost.hourly, now, workday=False),
+            "days": profile_days(c.cost.hourly),
+        },
+        "heaters": [
+            {
+                "entity_id": h.entity_id,
+                "name": load.name(h.entity_id),
+                "learned": round(h.learned_power) if h.learned_power else None,
+                "manual": h.manual_power,
+                "power_source": h.power_source,
+            }
+            for h in c.heaters.values()
+        ],
+        "water": {
+            "configured": water.configured,
+            "mode": water.option(OPT_WATER_MODE),
+            "power": round(water.learned_power) if water.learned_power else None,
+            "needs": {
+                k: round(water.need(k).total_seconds() / 60)
+                for k in ("night", "day", "spot")
+            },
+            "counts": {k: len(v) for k, v in water.needs.items()},
+            "history": water.history,
+            "plan": water.plan,
+            "reason": water.plan_reason,
+            "full_temp": water.full_temp,
+            "start_hours": float(water.option(OPT_WATER_HOURS)),
+        }
+        if water.configured
+        else None,
+        "charging": {
+            "stable": load.tuner.stable,
+            "buffer": load.tuner.buffer,
+            "step": load.tuner.step,
+            "auto": {
+                "stable": bool(load.option(OPT_STABLE_AUTO)),
+                "buffer": bool(load.option(OPT_BUFFER_AUTO)),
+                "step": bool(load.option(OPT_STEP_AUTO)),
+            },
+        }
+        if load.charger
+        else None,
+    }
+
+
 def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
     c = entry.runtime_data
     load = c.load
@@ -348,6 +438,8 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "order": load.order,
         "daily_peaks": dict(sorted(load.daily_peaks.items())),
         "peak_measured": load.peak_measured,
+        "tips": c.tips(),
+        "learning": _learning_info(c),
         "meter": bool(c.data.get(CONF_METER_ENERGY)),
         "tiers": parse_numbers(load.option(OPT_TIERS)),
         "tier_prices": parse_numbers(load.option(OPT_TIER_PRICES)),
@@ -497,6 +589,60 @@ def ws_mark_read(
         load.notifier.mark_read()
         load._notify()
         load._save()
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/forget",
+        vol.Required("entry_id"): str,
+        vol.Required("area"): vol.In(["water", "heaters", "charging"]),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_forget(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Glem det lærte for et område (ny bereder, ny ovn, ny bil)."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if (
+        entry is None
+        or entry.domain != DOMAIN
+        or entry.state is not ConfigEntryState.LOADED
+    ):
+        connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
+        return
+    c = entry.runtime_data
+    area = msg["area"]
+    if area == "water":
+        c.load.water.forget()
+        c.learn.note(
+            "water", "Bereder", None, None, "", "glemt: starter læringen på nytt"
+        )
+    elif area == "heaters":
+        for heater in c.heaters.values():
+            heater.learned_power = None
+        c._learners.clear()
+        c.learn.noted = {
+            k: v for k, v in c.learn.noted.items() if not k.startswith("heater:")
+        }
+        c.learn.note(
+            "heaters", "Ovner", None, None, "", "glemt: merkeeffekten læres på nytt"
+        )
+    else:
+        for kind in ("stable", "buffer", "step"):
+            c.load.tuner.reset(kind)
+        c.learn.note(
+            "charging",
+            "Lading",
+            None,
+            None,
+            "",
+            "glemt: bufferne starter fra innstillingene",
+        )
+    c._save()
+    c.load._save()
     connection.send_result(msg["id"], {})
 
 

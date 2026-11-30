@@ -21,17 +21,43 @@ def profile(
     now: datetime,
     exclude: str = "water",
     days: int = 14,
+    workday: bool | None = None,
 ) -> dict[int, float]:
-    """Snitt kWh per klokketime (lokal tid) uten berederen, siste døgn."""
+    """Snitt kWh per klokketime (lokal tid) uten berederen, siste døgn.
+
+    workday: bare hverdager (True), bare helg (False) eller alle (None). Faller
+    tilbake til alle døgn når det er for lite data for typen.
+    """
     since = now - timedelta(days=days)
     sums: dict[int, list[float]] = {}
     for key, values in hourly.items():
         start = dt_util.parse_datetime(key)
         if start is None or start < since or start >= now - timedelta(hours=1):
             continue
+        local = dt_util.as_local(start)
+        if workday is not None and (local.weekday() < 5) != workday:
+            continue
         house = values.get("house", 0.0) - values.get(exclude, 0.0)
-        sums.setdefault(dt_util.as_local(start).hour, []).append(max(0.0, house))
-    return {h: sum(v) / len(v) for h, v in sums.items() if v}
+        sums.setdefault(local.hour, []).append(max(0.0, house))
+    result = {h: sum(v) / len(v) for h, v in sums.items() if v}
+    if workday is not None and len(result) < 12:
+        return profile(hourly, now, exclude, days, None)
+    return result
+
+
+def profile_days(hourly: dict[str, dict[str, float]]) -> int:
+    """Hvor mange døgn timeloggen dekker."""
+    return len({key[:10] for key in hourly})
+
+
+def hours_between(start: datetime, end: datetime) -> list[int]:
+    """Klokketimene (lokal tid) fra start til end."""
+    out = []
+    hour = dt_util.as_local(start).replace(minute=0, second=0, microsecond=0)
+    while hour < end:
+        out.append(hour.hour)
+        hour += timedelta(hours=1)
+    return out
 
 
 def _overlap(start: datetime, end: datetime, hour: datetime) -> float:

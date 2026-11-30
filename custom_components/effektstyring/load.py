@@ -1631,6 +1631,20 @@ class LoadController:
         )
         for text in changes:
             self.timeline.add("tuning", text)
+        names = {
+            "stable": "Stabiliseringsbuffer",
+            "buffer": "Buffer timesgrense",
+            "step": "Minste endring",
+        }
+        for item in list(self.tuner.log)[-len(changes) :] if changes else []:
+            self.rotation.learn.note(
+                "charging",
+                names.get(item["kind"], item["kind"]),
+                item["from"],
+                item["to"],
+                item["unit"],
+                item["why"],
+            )
         self._hour_charge_s = 0.0
         self._hour_disturbed = False
         self._hour_limit_seen = None
@@ -1721,6 +1735,11 @@ class LoadController:
                 "Mest: "
                 + ", ".join(f"{names.get(k, k)} {v['kr']:.0f} kr" for k, v in biggest)
                 + "."
+            )
+        tips = [t for t in rotation.tips() if t["level"] in ("warn", "tip")][:3]
+        if tips:
+            lines.append(
+                "Tips: " + " ".join(f"{t['title']}: {t['text']}" for t in tips)
             )
         self._send(
             f"🗓️ Månedsrapport {month[5:7]}.{month[:4]}", " ".join(lines), kind="month"

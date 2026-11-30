@@ -19,7 +19,13 @@ eller kort fra HACS:
 - **Ovner:** listen sortert etter avvik, med temperatur, settpunkt, avvik og effekt per ovn, merket utkoblet eller avvik
 - **Komfort og bereder:** status, driftstid og komfortplanen på en tidslinje
 - **Grafer:** forbruk mot grense, billader og bereder de siste 6 eller 24 timene, og ovner totalt
-- **Faner** øverst: Oversikt, Trinn, Kostnad, Grafer og Lading (⚙ til høyre er innstillinger)
+- **Faner** øverst: Oversikt, Trinn, Kostnad, Læring, Grafer og Lading (⚙ til høyre er innstillinger)
+- **Læring** (`/effektstyring/laering`): alt integrasjonen lærer, med nåverdi, kurve for de siste 90 døgnene og
+  status: berederens varmetid (natt, dag, spot) og effekt, merkeeffekt per ovn, bufferne for ladingen,
+  effektsensoren mot måleren og husprofilen (hverdag og fridag). Søyler for berederens siste målinger (full / ble
+  ikke full), hvorfor blokkene ble lagt der de ble, og en samlet endringslogg med årsak. «Glem det lærte» starter
+  læringen på nytt for bereder, ovner eller lading
+- **Tips** på Trinn, Kostnad og Læring, regnet ut fra dine egne tall (se under)
 - **Trinn** (`/effektstyring/trinn`): kapasitetsleddet som en trinnstige med pris per trinn og streker for månedens
   snitt, estimatet denne timen og hva timen tåler, og månedens høyeste time per døgn (topp 3 uthevet)
 - **Kostnad** (`/effektstyring/kostnad`): estimat for strømregningen denne måneden (strøm med Norgespris og
@@ -174,6 +180,24 @@ måling, sensorer og måleravvik, lader, nattsenk, ukesoppsummering og månedsra
 (f.eks. «Måling tilbake»). **Faste alarmer på mobil** gjør at alarmer blir liggende på Android til de er løst.
 Rett etter månedsskiftet kommer en **månedsrapport** med trinn, toppdøgn, strømregning, spart med Norgespris og hva
 som brukte mest.
+
+### Analyse og tips
+
+Integrasjonen ser på forbruket per time per forbruker (31 døgn), døgntoppene og det den har lært, og viser bare tips
+som gjelder deg nå:
+
+- **Hva lager toppene:** hvilke forbrukere som gikk i timen med månedens toppdøgn, og hva trinnet hadde blitt uten
+  de flyttbare (bereder, lader, egne apparater)
+- **Nær neste trinn:** hvor lite som skal til, og hva det koster
+- **Kveldstoppen:** når døgnets topp ofte kommer kl. 16–21 mens berederen eller bilen går
+- **Dyre timer:** flyttbart forbruk i timer som var dyrere enn den billigste samme døgn, med anslått besparelse
+  (eller andel utenfor billig periode med fast pris)
+- **Lading:** hvor mye som skjer i billig periode
+- **Ovner:** ovner som står på nesten hele tiden uten å nå settpunktet, og ovner som slås av og på mye
+- **Bereder:** forslag om Smart, og varsel hvis tanken ikke blir full om natten
+- **Måler:** hvis effektsensoren avviker fra målerens teller
+
+De tre viktigste kommer også i månedsrapporten. Første tips kommer etter tre døgn med timelogg.
 
 ### Tidslinje og av/på-statistikk
 

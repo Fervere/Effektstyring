@@ -7,8 +7,8 @@
 const INFO_EVERY = 20000;
 const HISTORY_EVERY = 300000;
 const RENDER_MIN_GAP = 1000;
-const VIEWS = { "/innstillinger": "settings", "/lading": "charge", "/grafer": "graphs", "/trinn": "tiers", "/kostnad": "cost" };
-const PATHS = { settings: "/innstillinger", charge: "/lading", graphs: "/grafer", tiers: "/trinn", cost: "/kostnad", "": "" };
+const VIEWS = { "/innstillinger": "settings", "/lading": "charge", "/grafer": "graphs", "/trinn": "tiers", "/kostnad": "cost", "/laering": "learning" };
+const PATHS = { settings: "/innstillinger", charge: "/lading", graphs: "/grafer", tiers: "/trinn", cost: "/kostnad", learning: "/laering", "": "" };
 const GRAPH_COLORS = ["#2196f3", "#ff9800", "#4caf50", "#e91e63", "#9c27b0", "#00bcd4", "#795548", "#607d8b", "#cddc39", "#ff5722"];
 const CAUSES = {
   hour: "timesgrensen",
@@ -410,6 +410,23 @@ class EffektstyringPanel extends HTMLElement {
         this._useSort = data.value;
         this._schedule(true);
         break;
+      case "forget":
+        if (this._forgetArmed === data.area) {
+          this._forgetArmed = null;
+          this._hass
+            .callWS({ type: "effektstyring/forget", entry_id: this.entry.entry_id, area: data.area })
+            .then(() => this._loadInfo())
+            .catch((err) => console.error("Effektstyring: glem", err));
+        } else {
+          this._forgetArmed = data.area;
+          clearTimeout(this._forgetTimer);
+          this._forgetTimer = setTimeout(() => {
+            this._forgetArmed = null;
+            this._schedule(true);
+          }, 5000);
+        }
+        this._schedule(true);
+        break;
       case "tab":
         this._showView(data.view || "");
         break;
@@ -592,6 +609,8 @@ class EffektstyringPanel extends HTMLElement {
       body = this._tiersPage(e);
     } else if (this._view === "cost") {
       body = this._costPage(e);
+    } else if (this._view === "learning") {
+      body = this._learningPage(e);
     } else {
       body = `<div class="grid">${[
         this._cardAlarms(e),
@@ -1344,7 +1363,7 @@ class EffektstyringPanel extends HTMLElement {
           held ? `<ul class="cs-held">${held}</ul>` : `<div class="nodata">Ingen endringer holdt igjen i dag</div>`
         }</section>
       </div>
-      ${this._tuningCard(e)}
+      ${e.tuning ? `<section class="card"><header><ha-icon icon="mdi:tune-variant"></ha-icon><h2>Automatisk justering</h2></header><p class="muted small">Bufferne for ladingen læres av hver time med lading.</p><div class="controls"><button class="text-btn" data-action="tab" data-view="learning"><ha-icon icon="mdi:school-outline"></ha-icon> Se Læring</button></div></section>` : ""}
       <section class="card"><header><ha-icon icon="mdi:format-list-bulleted"></ha-icon><h2>Logg</h2><span class="muted">${(st.log || []).length} siste</span><span class="spacer"></span><div class="segmented small">${chips}</div></header>
         ${
           rows
@@ -1355,7 +1374,7 @@ class EffektstyringPanel extends HTMLElement {
     </div>`;
   }
 
-  _tuningCard(e) {
+  _tuningCard(e, withForget = false) {
     const t = e.tuning;
     if (!t) return "";
     const v = e.settings?.values || {};
@@ -1367,7 +1386,7 @@ class EffektstyringPanel extends HTMLElement {
         (i) => `<li><time>${new Date(i.time).toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(new Date(i.time))}</time><span><b>${esc(names[i.kind] || i.kind)}</b> ${fmt(i.from, i.unit === "A" ? 0 : 2)} → ${fmt(i.to, i.unit === "A" ? 0 : 2, i.unit)}</span><small class="muted">${esc(i.why)}</small></li>`
       )
       .join("");
-    return `<section class="card"><header><ha-icon icon="mdi:tune-variant"></ha-icon><h2>Automatisk justering</h2><span class="muted">lærer av hver time med lading</span></header>
+    return `<section class="card"><header><ha-icon icon="mdi:tune-variant"></ha-icon><h2>Lading: automatisk justering</h2><span class="spacer"></span>${withForget ? this._forgetBtn("charging") : `<span class="muted">lærer av hver time med lading</span>`}</header>
       <div class="cs-tiles">
         <div class="cs-tile"><span>Stabiliseringsbuffer</span><b>${fmt(t.stable_now, 2, "kWh")}</b><small>${auto("charge_stable_auto")}</small></div>
         <div class="cs-tile"><span>Buffer timesgrense</span><b>${fmt(t.buffer_now, 2, "kWh")}</b><small>${auto("hour_buffer_auto")}</small></div>
@@ -1591,12 +1610,201 @@ class EffektstyringPanel extends HTMLElement {
 
   // ------------------------------------------------------------------ side: kostnad
 
+  // ------------------------------------------------------------------ side: læring
+
+  _learningPage(e) {
+    const L = e.learning;
+    if (!L) return `<div class="empty"><p>Ingen data ennå.</p></div>`;
+    const parts = [
+      this._learnOverview(e),
+      this._cardTips(e, ["heaters", "water", "data"], "Tips om ovner og bereder"),
+      this._learnWater(e),
+      this._learnHeaters(e),
+      e.learning.charging ? this._tuningCard(e, true) : "",
+      this._learnMeter(e),
+      this._learnProfile(e),
+      this._learnLog(e),
+    ].filter(Boolean);
+    return `<div class="grid">${parts.join("")}</div>`;
+  }
+
+  _series(key) {
+    const days = this.entry?.learning?.days || {};
+    return Object.keys(days)
+      .sort()
+      .map((d) => days[d][key])
+      .filter((v) => v !== undefined && v !== null);
+  }
+
+  _learnOverview(e) {
+    const L = e.learning;
+    const min = (m) => (m === null || m === undefined ? "–" : m >= 60 ? `${Math.floor(m / 60)} t ${String(Math.round(m % 60)).padStart(2, "0")} min` : `${Math.round(m)} min`);
+    const status = (n, stableAt = 3) => (n >= stableAt ? `<span class="chip ok">stabil · ${n}</span>` : n ? `<span class="chip">lærer · ${n}</span>` : `<span class="chip">ikke startet</span>`);
+    const rows = [];
+    const w = L.water;
+    if (w) {
+      if (["smart", "spot"].includes(w.mode)) {
+        if (w.mode === "spot") rows.push(["Bereder: behov per døgn", min(w.needs.spot), "water_spot", status(w.counts.spot)]);
+        else {
+          rows.push(["Bereder: varmetid natt", `${min(w.needs.night)}${w.counts.night ? "" : ` <small class="muted">(start ${fmt(w.start_hours, 1)} t)</small>`}`, "water_night", status(w.counts.night)]);
+          rows.push(["Bereder: dagpåfylling", w.counts.day ? min(w.needs.day) : "sjekkes", "water_day", status(w.counts.day)]);
+        }
+      }
+      rows.push(["Bereder: effekt", w.power ? kw(w.power) : "–", "water_power", w.power ? `<span class="chip ok">lært</span>` : `<span class="chip">mangler effektsensor</span>`]);
+      if (w.full_temp) rows.push(["Bereder: temperatur ved full tank", fmt(w.full_temp, 1, "°C"), "water_full_temp", `<span class="chip ok">lært</span>`]);
+    }
+    for (const h of L.heaters) {
+      if (!h.power_source && !h.manual) continue;
+      rows.push([`Ovn: ${esc(h.name)}`, h.manual ? `${kw(h.manual)} <small class="muted">satt</small>` : kw(h.learned), `heater:${h.entity_id}`, h.manual ? `<span class="chip">satt av deg</span>` : h.learned ? `<span class="chip ok">lært</span>` : `<span class="chip">venter på effekt</span>`]);
+    }
+    const c = L.charging;
+    if (c) {
+      const t = e.tuning || {};
+      rows.push(["Lading: stabiliseringsbuffer", fmt(t.stable_now, 2, "kWh"), "tune_stable", c.auto.stable ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
+      rows.push(["Lading: buffer timesgrense", fmt(t.buffer_now, 2, "kWh"), "tune_buffer", c.auto.buffer ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
+      rows.push(["Lading: minste endring", fmt(t.step_now, 0, "A"), "tune_step", c.auto.step ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
+    }
+    if (e.meter) {
+      const d = L.meter_deviation;
+      rows.push(["Effektsensor mot måler", d === null ? "–" : `${d > 0 ? "+" : ""}${fmt(d, 1, "%")}`, "meter_dev", d === null ? `<span class="chip">samler</span>` : Math.abs(d) < 3 ? `<span class="chip ok">ok</span>` : `<span class="chip warn">avvik</span>`]);
+    }
+    rows.push(["Husprofil", `${L.profile.days} døgn`, null, L.profile.days >= 7 ? `<span class="chip ok">klar</span>` : `<span class="chip">lærer</span>`]);
+    return `<section class="card wide">
+      <header><ha-icon icon="mdi:school-outline"></ha-icon><h2>Hva integrasjonen har lært</h2><span class="muted">kurven viser siste 90 døgn</span></header>
+      <div class="learn-table">${rows
+        .map(([name, value, key, chip]) => `<div class="lt-row"><span>${name}</span><b>${value}</b><span class="lt-spark">${key ? spark(this._series(key)) : ""}</span><span>${chip}</span></div>`)
+        .join("")}</div>
+    </section>`;
+  }
+
+  _forgetBtn(area) {
+    const armed = this._forgetArmed === area;
+    return `<button class="text-btn ${armed ? "danger" : ""}" data-action="forget" data-area="${area}" title="Starter læringen på nytt">${armed ? "Trykk igjen for å glemme" : "Glem det lærte"}</button>`;
+  }
+
+  _learnWater(e) {
+    const w = e.learning.water;
+    if (!w) return "";
+    const hist = (w.history || []).slice(-14);
+    const max = Math.max(60, ...hist.map((h) => h.minutes));
+    const bars = hist.length
+      ? `<div class="lbars">${hist
+          .map((h) => {
+            const d = new Date(h.time);
+            const label = `${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${h.block === "night" ? "natt" : h.block === "day" ? "dag" : "døgn"}`;
+            return `<div class="lbar" title="${esc(label)}: ${h.minutes} min${h.full ? ", full" : ", ble ikke full"}"><div class="${h.full ? "full" : "short"} ${h.block}" style="height:${Math.max(4, (h.minutes / max) * 100)}%"></div><small>${d.getDate()}.</small></div>`;
+          })
+          .join("")}</div>
+        <div class="legend"><span><i class="sw-full"></i>Natt, ble full</span><span><i class="sw-day"></i>Dag</span><span><i class="sw-short"></i>Ble ikke full</span></div>`
+      : `<div class="nodata">Første måling kommer når berederen har varmet i en planlagt periode${w.mode === "smart" || w.mode === "spot" ? "" : " (velg Smart under ⚙ → Bereder)"}.</div>`;
+    const why = Object.entries(w.reason || {})
+      .map(([block, r]) => {
+        const p = (w.plan || {})[block];
+        if (!p) return "";
+        const name = block === "night" ? "Natt" : "Dag";
+        return `<li><b>${name} ${clock(new Date(p[0]))}–${clock(new Date(p[1]))}</b>: huset bruker ${fmt(r.at_block, 1, "kWh/t")} her, mot ${fmt(r.busiest, 1, "kWh/t")} kl. ${String(r.busiest_hour).padStart(2, "0")}.</li>`;
+      })
+      .join("");
+    return `<section class="card">
+      <header><ha-icon icon="mdi:water-boiler"></ha-icon><h2>Bereder</h2><span class="spacer"></span>${this._forgetBtn("water")}</header>
+      <p class="muted small">Varmetid til tanken er full (termostaten bryter). Neste blokk = snitt av de siste 7, pluss margin.</p>
+      ${bars}
+      ${why ? `<ul class="why">${why}</ul>` : ""}
+    </section>`;
+  }
+
+  _learnHeaters(e) {
+    const list = e.learning.heaters.filter((h) => h.power_source || h.manual);
+    if (!list.length) return "";
+    return `<section class="card">
+      <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Ovner: merkeeffekt</h2><span class="spacer"></span>${this._forgetBtn("heaters")}</header>
+      <p class="muted small">Høyeste effekt hver ovn har trukket. Brukes i effektgrensen for listen. Faller den plutselig, kan ovnen ha feil eller stå på et lavere trinn.</p>
+      <div class="learn-table">${list
+        .map((h) => `<div class="lt-row"><span>${esc(h.name)}</span><b>${h.manual ? `${kw(h.manual)} <small class="muted">satt</small>` : kw(h.learned)}</b><span class="lt-spark">${spark(this._series(`heater:${h.entity_id}`))}</span><span></span></div>`)
+        .join("")}</div>
+    </section>`;
+  }
+
+  _learnMeter(e) {
+    if (!e.meter) return "";
+    const L = e.learning;
+    const days = Object.entries(L.meter_days || {}).sort().slice(-30);
+    const vals = days.map(([, [est, met]]) => (met > 0 ? ((est - met) / met) * 100 : 0));
+    const top = Math.max(2, ...vals.map(Math.abs));
+    const bars = days.length
+      ? `<div class="dev-bars">${days
+          .map(([d], i) => {
+            const v = vals[i];
+            const h = (Math.abs(v) / top) * 50;
+            return `<div class="dev" title="${d.slice(8, 10)}.${d.slice(5, 7)}: ${fmt(v, 1, "%")}"><div class="${v < 0 ? "neg" : "pos"}" style="height:${h.toFixed(1)}%;${v < 0 ? "top:50%" : "bottom:50%"}"></div></div>`;
+          })
+          .join("")}</div>`
+      : `<div class="nodata">Kommer etter første hele time med målerens teller.</div>`;
+    return `<section class="card">
+      <header><ha-icon icon="mdi:meter-electric-outline"></ha-icon><h2>Effektsensor mot måler</h2></header>
+      <div class="stats">
+        <div><span>Siste 7 døgn</span><b>${L.meter_deviation === null ? "–" : `${L.meter_deviation > 0 ? "+" : ""}${fmt(L.meter_deviation, 1, "%")}`}</b><small>negativ: sensoren måler for lite</small></div>
+        <div><span>Rettet opp totalt</span><b>${fmt(L.meter_corrected, 1, "kWh")}</b><small>Husets energi</small></div>
+        <div><span>Foran måleren nå</span><b>${fmt(L.meter_ahead, 2, "kWh")}</b></div>
+      </div>
+      ${bars}
+    </section>`;
+  }
+
+  _learnProfile(e) {
+    const p = e.learning.profile;
+    const work = p.workday || {};
+    const off = p.offday || {};
+    const hours = [...Array(24).keys()];
+    const max = Math.max(1, ...hours.map((h) => Math.max(work[h] || 0, off[h] || 0)));
+    if (!Object.keys(work).length && !Object.keys(off).length) return `<section class="card"><header><ha-icon icon="mdi:home-clock-outline"></ha-icon><h2>Husprofil</h2></header><div class="nodata">Kommer etter et døgn med timelogg.</div></section>`;
+    const bars = hours
+      .map((h) => `<div class="pbar2" title="kl. ${String(h).padStart(2, "0")}: hverdag ${fmt(work[h], 1, "kWh")}, fridag ${fmt(off[h], 1, "kWh")}"><div class="w" style="height:${(((work[h] || 0) / max) * 100).toFixed(1)}%"></div><div class="o" style="height:${(((off[h] || 0) / max) * 100).toFixed(1)}%"></div>${h % 3 === 0 ? `<small>${h}</small>` : ""}</div>`)
+      .join("");
+    return `<section class="card">
+      <header><ha-icon icon="mdi:home-clock-outline"></ha-icon><h2>Husprofil</h2><span class="muted">${p.days} døgn</span></header>
+      <p class="muted small">Vanlig forbruk per klokketime uten berederen. Berederen bruker dette til å finne de roligste timene.</p>
+      <div class="pbars">${bars}</div>
+      <div class="legend"><span><i class="sw-work"></i>Hverdag</span><span><i class="sw-off"></i>Fridag</span></div>
+    </section>`;
+  }
+
+  _learnLog(e) {
+    const icon = { water: "mdi:water-boiler", heaters: "mdi:radiator", charging: "mdi:ev-station", meter: "mdi:meter-electric-outline" };
+    const items = (e.learning.events || []).slice(0, 60);
+    const val = (v, unit) => (v === null || v === undefined ? "" : unit === "min" ? (v >= 60 ? `${Math.floor(v / 60)} t ${String(Math.round(v % 60)).padStart(2, "0")} min` : `${Math.round(v)} min`) : unit === "W" ? kw(v) : fmt(v, unit === "A" ? 0 : 2, unit));
+    const rows = items
+      .map((i) => {
+        const d = new Date(i.time);
+        const change = i.from === null && i.to === null ? "" : i.from === null ? `→ ${val(i.to, i.unit)}` : `${val(i.from, i.unit)} → ${val(i.to, i.unit)}`;
+        return `<li><ha-icon icon="${icon[i.area] || "mdi:school-outline"}"></ha-icon><time>${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(d)}</time><span><b>${esc(i.name)}</b> ${change}</span><small class="muted">${esc(i.why || "")}</small></li>`;
+      })
+      .join("");
+    return `<section class="card wide">
+      <header><ha-icon icon="mdi:history"></ha-icon><h2>Endringer</h2><span class="muted">nyest først</span></header>
+      ${rows ? `<ul class="learn-log">${rows}</ul>` : `<div class="nodata">Ingen endringer ennå.</div>`}
+    </section>`;
+  }
+
+  _cardTips(e, areas, title = "Tips") {
+    const tips = (e.tips || []).filter((t) => areas.includes(t.area));
+    if (!tips.length) return "";
+    const icon = { warn: "mdi:alert-outline", tip: "mdi:lightbulb-on-outline", info: "mdi:information-outline", good: "mdi:check-circle-outline" };
+    return `<section class="card wide advice">
+      <header><ha-icon icon="mdi:lightbulb-on-outline"></ha-icon><h2>${esc(title)}</h2><span class="muted">fra dine egne tall</span></header>
+      <ul class="advice-list">${tips
+        .map((t) => `<li class="adv lv-${t.level}"><ha-icon icon="${icon[t.level]}"></ha-icon><div><b>${esc(t.title)}</b>${t.value ? `<span class="adv-value">${t.level === "warn" ? "" : "ca. "}${fmt(t.value, 0, "kr/mnd")}</span>` : ""}<p>${esc(t.text)}</p></div></li>`)
+        .join("")}</ul>
+    </section>`;
+  }
+
   _tabs(e) {
     const view = this._view || "";
     const items = [
       ["", "Oversikt", "mdi:view-dashboard-outline"],
       e.tariff ? ["tiers", "Trinn", "mdi:stairs"] : null,
       ["cost", "Kostnad", "mdi:cash-multiple"],
+      e.learning ? ["learning", "Læring", "mdi:school-outline"] : null,
       ["graphs", "Grafer", "mdi:chart-box-outline"],
       e.charge_stats ? ["charge", "Lading", "mdi:ev-station"] : null,
     ].filter(Boolean);
@@ -1609,13 +1817,13 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _tiersPage(e) {
-    const parts = [this._tierLadder(e), this._cardMonth(e)].filter(Boolean);
+    const parts = [this._tierLadder(e), this._cardTips(e, ["tier", "meter"], "Tips om toppene"), this._cardMonth(e)].filter(Boolean);
     if (!parts.length) return `<div class="empty"><p>Velg husets effektsensor under Konfigurer på nytt for å se kapasitetsleddet.</p></div>`;
     return `<div class="grid">${parts.join("")}</div>`;
   }
 
   _costPage(e) {
-    const parts = [this._cardEstimate(e), this._cardUses(e), e.cost?.has_spot ? this._cardNorges(e) : this._cardNoSpot()].filter(Boolean);
+    const parts = [this._cardEstimate(e), this._cardTips(e, ["cost", "charging"], "Tips om kostnad"), this._cardUses(e), e.cost?.has_spot ? this._cardNorges(e) : this._cardNoSpot()].filter(Boolean);
     return `<div class="grid">${parts.join("")}</div>`;
   }
 
@@ -1981,6 +2189,16 @@ function meter(share, tone, peak = null, peakTitle = "") {
   }</div>`;
 }
 
+function spark(values, w = 90, h = 24) {
+  if (!values || values.length < 2) return values && values.length === 1 ? `<svg width="${w}" height="${h}"><circle class="spark-dot" cx="${w - 3}" cy="${h / 2}" r="2.5"/></svg>` : "";
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const span = hi - lo || 1;
+  const pts = values.map((v, i) => `${((i / (values.length - 1)) * (w - 6) + 3).toFixed(1)},${(h - 3 - ((v - lo) / span) * (h - 6)).toFixed(1)}`);
+  const last = pts[pts.length - 1].split(",");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline class="spark-line" points="${pts.join(" ")}"/><circle class="spark-dot" cx="${last[0]}" cy="${last[1]}" r="2.5"/></svg>`;
+}
+
 function niceMax(v) {
   const exp = Math.pow(10, Math.floor(Math.log10(v)));
   for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * exp >= v) return m * exp;
@@ -2088,6 +2306,50 @@ const CSS = `
 .wplan { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 .wblock { padding: 3px 10px; border-radius: 999px; background: var(--es-line); font-size: 13px; font-variant-numeric: tabular-nums; }
 .wblock.now { background: color-mix(in srgb, var(--es-ok) 25%, transparent); }
+.learn-table { display: grid; gap: 0; max-width: 980px; }
+.lt-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(90px, auto) 96px minmax(90px, auto); gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--es-line); }
+.lt-row:last-child { border-bottom: 0; }
+.lt-row > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-row b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.lt-row > span:last-child { text-align: right; }
+.lt-spark svg { display: block; }
+.spark-line { fill: none; stroke: var(--primary-color); stroke-width: 1.5; }
+.spark-dot { fill: var(--primary-color); }
+.lbars { display: flex; align-items: flex-end; gap: 4px; height: 110px; margin: 10px 0 4px; }
+.lbar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.lbar > div { width: 100%; border-radius: 3px 3px 0 0; }
+.lbar small { font-size: 10px; color: var(--es-muted); margin-top: 2px; }
+.lbar .full.night, .legend .sw-full { background: var(--es-ok); }
+.lbar .full.day, .lbar .full.spot, .legend .sw-day { background: color-mix(in srgb, var(--es-ok) 55%, transparent); }
+.lbar .short, .legend .sw-short { background: var(--es-warn); }
+.why { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--es-muted); }
+.why b { color: var(--primary-text-color); font-weight: 500; }
+.dev-bars { position: relative; display: flex; gap: 2px; height: 70px; margin-top: 10px; border-top: 1px dashed transparent; }
+.dev-bars::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--es-line); }
+.dev { position: relative; flex: 1; height: 100%; }
+.dev > div { position: absolute; left: 10%; right: 10%; border-radius: 2px; }
+.dev .neg { background: var(--es-warn); }
+.dev .pos { background: var(--es-house); }
+.pbars { display: flex; align-items: flex-end; gap: 2px; height: 110px; margin: 10px 0 22px; }
+.pbar2 { position: relative; flex: 1; display: flex; align-items: flex-end; gap: 1px; height: 100%; }
+.pbar2 > div { flex: 1; border-radius: 2px 2px 0 0; }
+.pbar2 .w, .legend .sw-work { background: var(--es-house); }
+.pbar2 .o, .legend .sw-off { background: color-mix(in srgb, var(--es-house) 40%, transparent); }
+.pbar2 small { position: absolute; bottom: -16px; left: 0; font-size: 10px; color: var(--es-muted); }
+.learn-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.learn-log li { display: grid; grid-template-columns: 20px 92px minmax(0, 1fr); column-gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--es-line); --mdc-icon-size: 16px; }
+.learn-log li small { grid-column: 3; }
+.learn-log time { font-size: 12px; color: var(--es-muted); font-variant-numeric: tabular-nums; }
+.text-btn.danger { color: var(--es-bad); }
+.advice-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.adv { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--es-line) 60%, transparent); --mdc-icon-size: 20px; }
+.adv.lv-warn { background: color-mix(in srgb, var(--es-warn) 14%, transparent); }
+.adv.lv-warn ha-icon { color: var(--es-warn); }
+.adv.lv-tip ha-icon { color: var(--primary-color); }
+.adv.lv-good ha-icon { color: var(--es-ok); }
+.adv p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.adv-value { margin-left: 8px; font-size: 12px; font-weight: 500; color: var(--es-ok); }
+@media (max-width: 600px) { .lt-row { grid-template-columns: minmax(0, 1fr) auto; } .lt-row .lt-spark, .lt-row > span:last-child { display: none; } }
 .est { display: grid; gap: 2px; }
 .est-row { display: grid; grid-template-columns: 1fr 100px 110px; gap: 8px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--es-line); }
 .est-row > :not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }

@@ -55,7 +55,13 @@ from .const import (
 )
 from .controller import _number
 from .learn import PowerLearner
-from .water_plan import best_block, cheapest_hours, profile, spot_prices
+from .water_plan import (
+    best_block,
+    cheapest_hours,
+    hours_between,
+    profile,
+    spot_prices,
+)
 
 if TYPE_CHECKING:
     from .load import LoadController
@@ -125,6 +131,8 @@ class WaterHeater:
         self.session: dict[str, Any] | None = None
         self._smart_last: datetime | None = None
         self.last_full: datetime | None = None
+        self.history: list[dict[str, Any]] = []  # siste målinger av varmetid
+        self.plan_reason: dict[str, dict[str, Any]] = {}
 
     @property
     def configured(self) -> bool:
@@ -149,6 +157,7 @@ class WaterHeater:
             "plan": self.plan,
             "session": self.session,
             "last_full": self.last_full.isoformat() if self.last_full else None,
+            "history": self.history,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -165,6 +174,7 @@ class WaterHeater:
         self.session = data.get("session")
         full = dt_util.parse_datetime(str(data.get("last_full") or ""))
         self.last_full = dt_util.as_utc(full) if full else None
+        self.history = list(data.get("history") or [])
 
     @property
     def is_on(self) -> bool:
@@ -248,7 +258,7 @@ class WaterHeater:
                     self.last_full is not None
                     and self._day_key(self.last_full) == self.day
                 )
-                self._learn("spot", self.runtime + (0 if full else 1800))
+                self._learn("spot", self.runtime + (0 if full else 1800), "day")
             self.day = day
             self.runtime = 0.0
         if self._last_sample is not None and self._was_running:
@@ -259,6 +269,15 @@ class WaterHeater:
         self._was_running = self.running
         # Høyeste målte effekt. Mye høyere må holde seg et minutt (se learn.py).
         self.learned_power = self._learner.update(self.learned_power, self.power, now)
+        if self.learned_power:
+            self.load.rotation.learn.track(
+                "water",
+                "water_power",
+                "Bereder: effekt",
+                self.learned_power,
+                "W",
+                "høyeste effekt berederen har trukket",
+            )
 
     # ------------------------------------------------------------------ behov
 
@@ -359,9 +378,43 @@ class WaterHeater:
             return timedelta(0)
         return timedelta(hours=float(self.option(OPT_WATER_HOURS)))
 
-    def _learn(self, block: str, seconds: float) -> None:
+    def forget(self) -> None:
+        """Glem det lærte (ny bereder)."""
+        self.needs = {"night": [], "day": [], "spot": []}
+        self.full_temp = None
+        self.learned_power = None
+        self._learner = PowerLearner()
+        self.history = []
+        self.plan = {}
+        self.session = None
+        self.last_full = None
+
+    def _learn(self, block: str, seconds: float, why: str = "") -> None:
+        before = self.need(block) if self.needs.get(block) else None
         values = [*self.needs.get(block, []), max(0.0, min(seconds, 12 * 3600))]
         self.needs[block] = values[-KEEP_NEEDS:]
+        self.history.append(
+            {
+                "time": dt_util.utcnow().isoformat(),
+                "block": block,
+                "minutes": round(seconds / 60),
+                "full": why == "full",
+            }
+        )
+        self.history = self.history[-30:]
+        names = {"night": "natt", "day": "dagpåfylling", "spot": "behov per døgn"}
+        self.load.rotation.learn.note(
+            "water",
+            f"Bereder {names.get(block, block)}",
+            None if before is None else before.total_seconds() / 60,
+            self.need(block).total_seconds() / 60,
+            "min",
+            {
+                "full": f"ble full etter {seconds / 60:.0f} min",
+                "not_full": "ble ikke full i tide, trenger mer",
+                "day": "driftstid forrige døgn",
+            }.get(why, why),
+        )
 
     def _windows(self, now: datetime) -> dict[str, tuple[datetime, datetime]]:
         """Neste (eller nåværende) natt- og dagvindu."""
@@ -396,6 +449,7 @@ class WaterHeater:
         prof = profile(rotation.cost.hourly, now)
         rated_kw = self.rated / 1000
         plan: dict[str, list[str]] = {}
+        reasons: dict[str, dict[str, Any]] = {}
         prices = self._prices() if mode == "spot" else []
         if prices:
             need = (
@@ -425,9 +479,25 @@ class WaterHeater:
                 ) <= now < dt_util.parse_datetime(current[1]):
                     plan[block] = current  # ikke flytt en blokk som pågår
                     continue
+                # Hverdag eller fridag for døgnet blokken slutter i
+                prof = profile(rotation.cost.hourly, now, workday=end.weekday() < 5)
                 s, e = best_block(max(start, now), end, length, prof, rated_kw)
                 plan[block] = [s.isoformat(), e.isoformat()]
+                window = {
+                    h: prof[h] for h in hours_between(max(start, now), end) if h in prof
+                }
+                inside = hours_between(s, e)
+                if window and inside:
+                    busiest = max(window, key=window.get)
+                    reasons[block] = {
+                        "at_block": round(
+                            sum(prof.get(h, 0.0) for h in inside) / len(inside), 2
+                        ),
+                        "busiest_hour": busiest,
+                        "busiest": round(window[busiest], 2),
+                    }
         self.plan = plan
+        self.plan_reason = reasons
         self._plan_at = now
 
     def _prices(self) -> list:
@@ -480,10 +550,10 @@ class WaterHeater:
                 )
         if block != "spot" and self.power_source:
             if full:
-                self._learn(block, s["heat"])
+                self._learn(block, s["heat"], "full")
             elif s["blocked"] < 600:
                 # Ble ikke full: trenger mer neste gang
-                self._learn(block, s["heat"] + 1800)
+                self._learn(block, s["heat"] + 1800, "not_full")
         self.load._save()
 
     async def _smart_step(

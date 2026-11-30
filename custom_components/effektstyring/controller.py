@@ -33,6 +33,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PowerConverter
 
+from .analysis import Inputs, analyse
 from .const import (
     CONF_CONSUMERS,
     CONF_HEATER_POWER,
@@ -47,18 +48,24 @@ from .const import (
     EVENT_DEVIATION,
     HEATER_MODES,
     OPT_ALARM_DELAY,
+    OPT_CHARGE_MODE,
     OPT_COLD_LIMIT,
     OPT_HEATER_RATED,
     OPT_HOUR_LIMIT,
     OPT_NORGES_CAP,
     OPT_NORGESPRIS,
     OPT_SPOT_VAT,
+    OPT_TIER_PRICES,
+    OPT_TIERS,
     OPT_WARM_LIMIT,
+    OPT_WATER_MODE,
 )
 from .cost import CostTracker
 from .energy import EnergyCounter
 from .heaterlist import HeaterList
 from .learn import PowerLearner
+from .learning import LearnLog
+from .tariff import parse_numbers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -220,6 +227,8 @@ class RotationController:
         self.hour = HourMeter()
         self.cost = CostTracker()
         self.energy = EnergyCounter()
+        self.learn = LearnLog()
+        self._tips: tuple[datetime, list[dict[str, Any]]] | None = None
         self._hour_seen: tuple[datetime | None, float] = (None, 0.0)
         self._cost_last: datetime | None = None
         self._meter_stale = False
@@ -317,6 +326,7 @@ class RotationController:
         self.hour.restore(data.get("hour", {}))
         self.cost.restore(data.get("cost") or {})
         self.energy.restore(data.get("energy") or {})
+        self.learn.restore(data.get("learn") or {})
         self.heater_list.restore(data.get("list_changed") or {})
         self._hour_seen = (self.hour.hour_start, self.hour.energy)
 
@@ -336,6 +346,7 @@ class RotationController:
             "hour": self.hour.as_dict(),
             "cost": self.cost.as_dict(),
             "energy": self.energy.as_dict(),
+            "learn": self.learn.as_dict(),
             "list_changed": self.heater_list.as_dict(),
             "modes": {
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
@@ -549,6 +560,78 @@ class RotationController:
         state = self.hass.states.get(entity_id)
         return state.name if state else entity_id
 
+    def tips(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Analyse av forbruket (mellomlagret i 5 minutter)."""
+        now = now or dt_util.utcnow()
+        cached = self._tips
+        if cached is not None and (now - cached[0]).total_seconds() < 300:
+            return cached[1]
+        load = self.load
+        if load is None:
+            return []
+        names = {k: name for k, (_s, name) in self.consumers().items()}
+        flexible = [k for k in ("water", "charger") if k in names]
+        flexible += [s for s in self.data.get(CONF_CONSUMERS) or [] if s in names]
+        inp = Inputs(
+            now=now,
+            hourly=self.cost.hourly,
+            names=names,
+            flexible=flexible,
+            heaters={
+                h.entity_id: {
+                    "rated": h.max_power,
+                    "deviation": h.deviation,
+                    "on_today": h.on_today,
+                }
+                for h in self.heaters.values()
+            },
+            daily_peaks=load.daily_peaks,
+            tiers=parse_numbers(load.option(OPT_TIERS)),
+            prices=parse_numbers(load.option(OPT_TIER_PRICES)),
+            status=load.tariff_status(now) if self.house_source else None,
+            is_cheap=load.is_cheap_hour,
+            water_mode=load.water.option(OPT_WATER_MODE)
+            if load.water.configured
+            else None,
+            charge_mode=load.option(OPT_CHARGE_MODE) if load.charger else None,
+            meter=bool(self.data.get(CONF_METER_ENERGY)),
+            meter_deviation=self.learn.meter_deviation(),
+            water_history=load.water.history,
+            water_power=bool(load.water.power_source),
+        )
+        result = analyse(inp)
+        self._tips = (now, result)
+        return result
+
+    def learned_values(self) -> dict[str, Any]:
+        """Alle lærte verdier nå, til døgnbildet."""
+        values: dict[str, Any] = {
+            f"heater:{h.entity_id}": round(h.learned_power)
+            for h in self.heaters.values()
+            if h.learned_power
+        }
+        load = self.load
+        if load is not None:
+            water = load.water
+            if water.configured:
+                values["water_power"] = round(water.rated)
+                for block in ("night", "day", "spot"):
+                    if water.needs.get(block):
+                        values[f"water_{block}"] = round(
+                            water.need(block).total_seconds() / 60
+                        )
+                if water.full_temp is not None:
+                    values["water_full_temp"] = water.full_temp
+            tuner = load.tuner
+            for kind in ("stable", "buffer", "step"):
+                value = getattr(tuner, kind)
+                if value is not None:
+                    values[f"tune_{kind}"] = value
+        deviation = self.learn.meter_deviation()
+        if deviation is not None:
+            values["meter_dev"] = deviation
+        return values
+
     def _meter_hour(self, start: datetime, kwh: float) -> None:
         """Måleren har gitt en hel time: bruk den i kapasitetsleddet og kostnaden."""
         if not 0 <= kwh < 100:
@@ -582,6 +665,7 @@ class RotationController:
             self._meter_day = [day, 0.0, 0.0]
         self._meter_day[1] += estimate
         self._meter_day[2] += measured
+        self.learn.meter_day(day, estimate, measured)
 
     def _check_meter(self, now: datetime) -> None:
         """Varsle når målerens teller ikke har oppdatert seg på over to timer."""
@@ -670,6 +754,7 @@ class RotationController:
         if measured is not None:
             self._meter_hour(*measured)
         self._check_meter(now)
+        self.learn.snapshot(now, self.learned_values())
         parts = self._consumer_kwh(now)
         if 0 < used < 50:
             self.cost.add(
@@ -710,6 +795,15 @@ class RotationController:
             heater.learned_power = self._learners.setdefault(
                 heater.entity_id, PowerLearner()
             ).update(heater.learned_power, heater.power, now)
+            if heater.learned_power and not heater.manual_power:
+                self.learn.track(
+                    "heaters",
+                    f"heater:{heater.entity_id}",
+                    self.load.name(heater.entity_id) if self.load else heater.entity_id,
+                    heater.learned_power,
+                    "W",
+                    "høyeste effekt ovnen har trukket",
+                )
 
         cold = float(self.option(OPT_COLD_LIMIT))
         warm = float(self.option(OPT_WARM_LIMIT))
