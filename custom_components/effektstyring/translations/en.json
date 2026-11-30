@@ -14,71 +14,20 @@
       "sensors": {
         "title": "Sensors (optional)",
         "data": {
-          "house_power": "Whole-house power",
+          "house_power": "House power (W)",
           "spot_sensor": "Spot price",
           "norgespris_sensor": "Norgespris (optional)",
           "consumers": "Consumers to track",
-          "meter_energy": "Meter kWh counter (optional)"
+          "meter_energy": "Meter kWh counter (optional)",
+          "meter_mode": "The meter updates"
         },
         "data_description": {
-          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
+          "house_power": "Current power from the HAN meter (W). Used for all control and for «this hour».",
           "spot_sensor": "Price in NOK/kWh (or øre). Either just the energy, or everything included (grid, fees, markup and subsidy). Then choose the same for Norgespris.",
           "norgespris_sensor": "Sensor with the price you pay with Norgespris, e.g. everything included. Without it the fixed price from the settings is used.",
           "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
-          "meter_energy": "Total imported energy from the HAN meter. «House energy» counts in real time and is corrected to this every hour, so it matches the meter and lands in the right hour in the Energy dashboard."
-        }
-      },
-      "reconfigure": {
-        "title": "Change heaters and sensors",
-        "data": {
-          "heaters": "Heaters",
-          "house_power": "Whole-house power",
-          "current_sensor": "Current (A)",
-          "voltage_sensor": "Voltage (optional)",
-          "fuse_amps": "Main fuse",
-          "label_low": "Low priority label",
-          "label_medium": "Medium priority label",
-          "charger_device": "Easee charger",
-          "charger_status": "Charger status",
-          "charger_power": "Charger power",
-          "soc_sensor": "Car battery level (optional)",
-          "workday_sensor": "Workday (optional)",
-          "charger_cap": "Extra charging cap (optional)",
-          "water_heater": "Water heater",
-          "water_power": "Water heater power",
-          "water_temp": "Water temperature",
-          "comfort_entity": "Heat pump (comfort schedule)",
-          "setback_entities": "Night setback while charging",
-          "price_sensor": "Electricity price (optional)",
-          "spot_sensor": "Spot price",
-          "norgespris_sensor": "Norgespris (optional)",
-          "consumers": "Consumers to track",
-          "meter_energy": "Meter kWh counter (optional)"
-        },
-        "data_description": {
-          "heaters": "The heaters to control. Those furthest below their setpoint are turned on first, up to the power limit.",
-          "house_power": "E.g. grid import from your meter. Enables hourly usage and peak warning.",
-          "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
-          "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
-          "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
-          "label_low": "Shed first. Applies to everything with the label.",
-          "label_medium": "Shed after low.",
-          "charger_device": "The device from the Easee integration. Controlled via set_circuit_dynamic_limit (phase 1).",
-          "charger_status": "E.g. the charger status sensor.",
-          "charger_power": "Power drawn by the car.",
-          "soc_sensor": "E.g. the car's state of charge.",
-          "workday_sensor": "Days off are cheap all day.",
-          "charger_cap": "Sensor or number in amps. Never charges above it.",
-          "water_heater": "Switch, water_heater or climate. Shed before the heaters.",
-          "water_power": "Optional.",
-          "water_temp": "Optional. Without it the heater runs by hours.",
-          "comfort_entity": "Gets three temperatures per day.",
-          "setback_entities": "Preferably only the heat pump.",
-          "price_sensor": "Price per kWh. Gives the charging cost.",
-          "spot_sensor": "Price in NOK/kWh (or øre). Either just the energy, or everything included (grid, fees, markup and subsidy). Then choose the same for Norgespris.",
-          "norgespris_sensor": "Sensor with the price you pay with Norgespris, e.g. everything included. Without it the fixed price from the settings is used.",
-          "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
-          "meter_energy": "Total imported energy from the HAN meter. «House energy» counts in real time and is corrected to this every hour, so it matches the meter and lands in the right hour in the Energy dashboard."
+          "meter_energy": "Total imported energy (kWh) from the HAN meter. Makes the capacity peaks, «House energy» and the cost match the meter and the bill.",
+          "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously."
         }
       },
       "load": {
@@ -126,6 +75,101 @@
       },
       "extras": {
         "title": "Water heater and heat pump (optional)",
+        "data": {
+          "water_heater": "Water heater",
+          "water_power": "Water heater power",
+          "water_temp": "Water temperature",
+          "comfort_entity": "Heat pump (comfort schedule)",
+          "setback_entities": "Night setback while charging"
+        },
+        "data_description": {
+          "water_heater": "Switch, water_heater or climate. Shed before the heaters.",
+          "water_power": "Optional.",
+          "water_temp": "Optional. Without it the heater runs by hours.",
+          "comfort_entity": "Gets three temperatures per day.",
+          "setback_entities": "Preferably only the heat pump."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure",
+        "description": "Choose what to change. Changes are saved when you choose «Save and restart».",
+        "menu_options": {
+          "re_heaters": "Heaters and power sensors",
+          "re_sensors": "Metering, prices and consumers",
+          "re_load": "Fuse and load shedding",
+          "re_charger": "EV charger",
+          "re_extras": "Water heater, comfort and night setback",
+          "re_save": "Save and restart"
+        }
+      },
+      "re_heaters": {
+        "title": "Heaters",
+        "data": {
+          "heaters": "Heaters"
+        },
+        "data_description": {
+          "heaters": "The heaters to control. Those furthest below their setpoint are turned on first, up to the power limit."
+        }
+      },
+      "re_sensors": {
+        "title": "Metering, prices and consumers",
+        "data": {
+          "house_power": "House power (W)",
+          "spot_sensor": "Spot price",
+          "norgespris_sensor": "Norgespris (optional)",
+          "consumers": "Consumers to track",
+          "meter_energy": "Meter kWh counter (optional)",
+          "meter_mode": "The meter updates"
+        },
+        "data_description": {
+          "house_power": "Current power from the HAN meter (W). Used for all control and for «this hour».",
+          "spot_sensor": "Price in NOK/kWh (or øre). Either just the energy, or everything included (grid, fees, markup and subsidy). Then choose the same for Norgespris.",
+          "norgespris_sensor": "Sensor with the price you pay with Norgespris, e.g. everything included. Without it the fixed price from the settings is used.",
+          "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
+          "meter_energy": "Total imported energy (kWh) from the HAN meter. Makes the capacity peaks, «House energy» and the cost match the meter and the bill.",
+          "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously."
+        }
+      },
+      "re_load": {
+        "title": "Fuse and load shedding",
+        "data": {
+          "current_sensor": "Current (A)",
+          "voltage_sensor": "Voltage (optional)",
+          "fuse_amps": "Main fuse",
+          "label_low": "Low priority label",
+          "label_medium": "Medium priority label"
+        },
+        "data_description": {
+          "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
+          "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
+          "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
+          "label_low": "Shed first. Applies to everything with the label.",
+          "label_medium": "Shed after low."
+        }
+      },
+      "re_charger": {
+        "title": "EV charger",
+        "data": {
+          "charger_device": "Easee charger",
+          "charger_status": "Charger status",
+          "charger_power": "Charger power",
+          "soc_sensor": "Car battery level (optional)",
+          "workday_sensor": "Workday (optional)",
+          "charger_cap": "Extra charging cap (optional)",
+          "price_sensor": "Electricity price (optional)"
+        },
+        "data_description": {
+          "charger_device": "The device from the Easee integration. Controlled via set_circuit_dynamic_limit (phase 1).",
+          "charger_status": "E.g. the charger status sensor.",
+          "charger_power": "Power drawn by the car.",
+          "soc_sensor": "E.g. the car's state of charge.",
+          "workday_sensor": "Days off are cheap all day.",
+          "charger_cap": "Sensor or number in amps. Never charges above it.",
+          "price_sensor": "Price per kWh. Gives the charging cost."
+        }
+      },
+      "re_extras": {
+        "title": "Water heater, comfort and night setback",
         "data": {
           "water_heater": "Water heater",
           "water_power": "Water heater power",
@@ -303,7 +347,10 @@
               "notify_script_enabled": "Use notification script",
               "notify_script": "Notification script (optional)",
               "notify_script_min": "Script gets from",
-              "notify_tts_alarm": "Speakers on alarm"
+              "notify_tts_alarm": "Speakers on alarm",
+              "notify_kinds": "What to notify",
+              "notify_persistent": "Persistent notifications in Home Assistant",
+              "notify_sticky": "Sticky alarms on mobile"
             },
             "data_description": {
               "notify_all": "Phones and other notify services that get everything, including info. All notifications are always shown on the Effektstyring page.",
@@ -312,7 +359,10 @@
               "notify_script_enabled": "Also send to the script below. Can be toggled from the page.",
               "notify_script": "Extra receiver for your own script. Gets title, message, priority, tts_message and tts (plus Norwegian names).",
               "notify_script_min": "Lowest priority sent to the script.",
-              "notify_tts_alarm": "Sends tts=true to the script only for alarms."
+              "notify_tts_alarm": "Sends tts=true to the script only for alarms.",
+              "notify_kinds": "Applies to phones, notify services, scripts and persistent notifications. Everything is still shown in the log on the page.",
+              "notify_persistent": "Notification in Home Assistant (the bell) from this priority. Stays until the problem is solved, e.g. until the meter is back.",
+              "notify_sticky": "Alarms stay on Android until the problem is solved, then they are removed automatically."
             }
           }
         },
@@ -364,6 +414,33 @@
     "max_tier": {
       "options": {
         "auto": "Automatic (stay in current tier)"
+      }
+    },
+    "meter_mode": {
+      "options": {
+        "hourly": "Hourly (HAN)",
+        "live": "Live"
+      }
+    },
+    "notify_kinds": {
+      "options": {
+        "tier": "Capacity tier",
+        "shed": "Load shedding",
+        "fuse": "Fuse at risk",
+        "meter": "Meter lost and back",
+        "sensor": "Sensors and meter deviation",
+        "charger": "Charger not responding",
+        "comfort": "Night setback and comfort",
+        "week": "Weekly summary",
+        "month": "Monthly report"
+      }
+    },
+    "notify_persistent": {
+      "options": {
+        "off": "Off",
+        "info": "All",
+        "advarsel": "Warnings and alarms",
+        "alarm": "Alarms only"
       }
     }
   },

@@ -42,6 +42,8 @@ class CostTracker:
         # Forbrukere: {dag/måned: {nøkkel: {"kwh", "kr"}}}
         self.use_days: dict[str, dict[str, dict[str, float]]] = {}
         self.use_months: dict[str, dict[str, dict[str, float]]] = {}
+        # Siste timer: {timestart: {"kwh", "norges", "spot", "spot_kwh"}} for snittpris
+        self.hours: dict[str, dict[str, float]] = {}
 
     def add(
         self,
@@ -73,8 +75,44 @@ class CostTracker:
             if spot_price is not None:
                 bucket["spot"] += kwh * spot_price
                 bucket["norges_s"] += norges
+        hour = now.replace(minute=0, second=0, microsecond=0).isoformat()
+        h = self.hours.setdefault(
+            hour, {"kwh": 0.0, "norges": 0.0, "spot": 0.0, "spot_kwh": 0.0}
+        )
+        h["kwh"] += kwh
+        h["norges"] += norges
+        if spot_price is not None:
+            h["spot"] += kwh * spot_price
+            h["spot_kwh"] += kwh
+        self.hours = dict(sorted(self.hours.items())[-4:])
         self._add_consumers(day, month, kwh, norges / kwh, consumers or {})
         self._prune(month)
+
+    def correct(self, hour_start: datetime, kwh: float) -> None:
+        """Rett en hel time etter måleren (kan være negativ), med timens snittpris.
+
+        Legges på døgnet og måneden timen hørte til, og på «resten av huset».
+        """
+        h = self.hours.get(hour_start.isoformat())
+        if not kwh or h is None or h["kwh"] <= 0:
+            return
+        norges = kwh * h["norges"] / h["kwh"]
+        spot = kwh * h["spot"] / h["spot_kwh"] if h["spot_kwh"] > 0 else None
+        local = dt_util.as_local(hour_start)
+        day = local.date().isoformat()
+        month = day[:7]
+        for bucket in (self.months.get(month), self.days.get(day)):
+            if bucket is None:
+                continue
+            bucket["kwh"] = max(0.0, bucket["kwh"] + kwh)
+            bucket["norges"] += norges
+            if spot is not None:
+                bucket["spot"] += spot
+                bucket["norges_s"] += norges
+        for store, key in ((self.use_days, day), (self.use_months, month)):
+            rest = store.setdefault(key, {}).setdefault(REST, {"kwh": 0.0, "kr": 0.0})
+            rest["kwh"] = max(0.0, rest["kwh"] + kwh)
+            rest["kr"] = max(0.0, rest["kr"] + norges)
 
     def _add_consumers(
         self,
@@ -175,6 +213,7 @@ class CostTracker:
             "months": self.months,
             "use_days": self.use_days,
             "use_months": self.use_months,
+            "hours": self.hours,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -189,3 +228,4 @@ class CostTracker:
                 bucket["norges_s"] = bucket["norges"]
         self.use_days = data.get("use_days") or {}
         self.use_months = data.get("use_months") or {}
+        self.hours = data.get("hours") or {}

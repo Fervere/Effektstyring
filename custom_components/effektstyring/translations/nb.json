@@ -14,71 +14,20 @@
       "sensors": {
         "title": "Sensorer (valgfritt)",
         "data": {
-          "house_power": "Husets totale effekt",
+          "house_power": "Husets effekt (W)",
           "spot_sensor": "Spotpris",
           "norgespris_sensor": "Norgespris (valgfritt)",
           "consumers": "Forbrukere å følge",
-          "meter_energy": "Målerens kWh-teller (valgfritt)"
+          "meter_energy": "Målerens kWh-teller (valgfritt)",
+          "meter_mode": "Måleren oppdaterer"
         },
         "data_description": {
-          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
+          "house_power": "Effekten nå fra HAN-måleren (W). Brukes til all styring og til «denne timen».",
           "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
           "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
           "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
-          "meter_energy": "Total importert energi fra HAN-måleren. «Husets energi» teller i sanntid og rettes etter denne hver time, så den blir lik måleren og havner i riktig time i Energi-dashbordet."
-        }
-      },
-      "reconfigure": {
-        "title": "Endre ovner og sensorer",
-        "data": {
-          "heaters": "Ovner",
-          "house_power": "Husets totale effekt",
-          "current_sensor": "Strøm (A)",
-          "voltage_sensor": "Spenning (valgfritt)",
-          "fuse_amps": "Hovedsikring",
-          "label_low": "Etikett lav prioritet",
-          "label_medium": "Etikett medium prioritet",
-          "charger_device": "Easee-lader",
-          "charger_status": "Laderstatus",
-          "charger_power": "Laderens effekt",
-          "soc_sensor": "Batterinivå bil (valgfritt)",
-          "workday_sensor": "Arbeidsdag (valgfritt)",
-          "charger_cap": "Ekstra ladetak (valgfritt)",
-          "water_heater": "Varmtvannsbereder",
-          "water_power": "Berederens effekt",
-          "water_temp": "Vanntemperatur",
-          "comfort_entity": "Varmepumpe (komfortplan)",
-          "setback_entities": "Nattsenk mens bilen lader",
-          "price_sensor": "Strømpris (valgfri)",
-          "spot_sensor": "Spotpris",
-          "norgespris_sensor": "Norgespris (valgfritt)",
-          "consumers": "Forbrukere å følge",
-          "meter_energy": "Målerens kWh-teller (valgfritt)"
-        },
-        "data_description": {
-          "heaters": "Ovnene som styres. De med størst avvik under settpunktet slås på først, opp til effektgrensen.",
-          "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
-          "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
-          "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
-          "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
-          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten.",
-          "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium.",
-          "charger_device": "Enheten fra Easee-integrasjonen. Styres med set_circuit_dynamic_limit (fase 1).",
-          "charger_status": "F.eks. sensor.garasje_status. Lading stoppes ved «disconnected».",
-          "charger_power": "Effekten bilen trekker. Trengs for å vite hvor mye resten av huset bruker.",
-          "soc_sensor": "F.eks. sensor.polestar_2_battery_charge_level.",
-          "workday_sensor": "Fridager regnes som billige hele døgnet.",
-          "charger_cap": "Sensor eller tall i ampere. Bilen lader aldri over denne.",
-          "water_heater": "Bryter, water_heater eller climate. Kobles ut før ovnene.",
-          "water_power": "Valgfri. Gir driftstid og lært effekt.",
-          "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
-          "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
-          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres.",
-          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen.",
-          "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
-          "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
-          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
-          "meter_energy": "Total importert energi fra HAN-måleren. «Husets energi» teller i sanntid og rettes etter denne hver time, så den blir lik måleren og havner i riktig time i Energi-dashbordet."
+          "meter_energy": "Total importert energi (kWh) fra HAN-måleren. Gjør døgntoppene i kapasitetsleddet, «Husets energi» og kostnaden lik måleren og fakturaen.",
+          "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende."
         }
       },
       "load": {
@@ -126,6 +75,101 @@
       },
       "extras": {
         "title": "Bereder og varmepumpe (valgfritt)",
+        "data": {
+          "water_heater": "Varmtvannsbereder",
+          "water_power": "Berederens effekt",
+          "water_temp": "Vanntemperatur",
+          "comfort_entity": "Varmepumpe (komfortplan)",
+          "setback_entities": "Nattsenk mens bilen lader"
+        },
+        "data_description": {
+          "water_heater": "Bryter, water_heater eller climate. Kobles ut før ovnene.",
+          "water_power": "Valgfri. Gir driftstid og lært effekt.",
+          "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
+          "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
+          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres."
+        }
+      },
+      "reconfigure": {
+        "title": "Konfigurer på nytt",
+        "description": "Velg hva du vil endre. Endringene lagres først når du velger «Lagre og start på nytt».",
+        "menu_options": {
+          "re_heaters": "Ovner og effektsensorer",
+          "re_sensors": "Måling, priser og forbrukere",
+          "re_load": "Sikring og utkobling",
+          "re_charger": "Billader",
+          "re_extras": "Bereder, komfort og nattsenk",
+          "re_save": "Lagre og start på nytt"
+        }
+      },
+      "re_heaters": {
+        "title": "Ovner",
+        "data": {
+          "heaters": "Ovner"
+        },
+        "data_description": {
+          "heaters": "Ovnene som styres. De med størst avvik under settpunktet slås på først, opp til effektgrensen."
+        }
+      },
+      "re_sensors": {
+        "title": "Måling, priser og forbrukere",
+        "data": {
+          "house_power": "Husets effekt (W)",
+          "spot_sensor": "Spotpris",
+          "norgespris_sensor": "Norgespris (valgfritt)",
+          "consumers": "Forbrukere å følge",
+          "meter_energy": "Målerens kWh-teller (valgfritt)",
+          "meter_mode": "Måleren oppdaterer"
+        },
+        "data_description": {
+          "house_power": "Effekten nå fra HAN-måleren (W). Brukes til all styring og til «denne timen».",
+          "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
+          "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
+          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
+          "meter_energy": "Total importert energi (kWh) fra HAN-måleren. Gjør døgntoppene i kapasitetsleddet, «Husets energi» og kostnaden lik måleren og fakturaen.",
+          "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende."
+        }
+      },
+      "re_load": {
+        "title": "Sikring og utkobling",
+        "data": {
+          "current_sensor": "Strøm (A)",
+          "voltage_sensor": "Spenning (valgfritt)",
+          "fuse_amps": "Hovedsikring",
+          "label_low": "Etikett lav prioritet",
+          "label_medium": "Etikett medium prioritet"
+        },
+        "data_description": {
+          "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
+          "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
+          "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
+          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten.",
+          "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium."
+        }
+      },
+      "re_charger": {
+        "title": "Billader",
+        "data": {
+          "charger_device": "Easee-lader",
+          "charger_status": "Laderstatus",
+          "charger_power": "Laderens effekt",
+          "soc_sensor": "Batterinivå bil (valgfritt)",
+          "workday_sensor": "Arbeidsdag (valgfritt)",
+          "charger_cap": "Ekstra ladetak (valgfritt)",
+          "price_sensor": "Strømpris (valgfri)"
+        },
+        "data_description": {
+          "charger_device": "Enheten fra Easee-integrasjonen. Styres med set_circuit_dynamic_limit (fase 1).",
+          "charger_status": "F.eks. sensor.garasje_status. Lading stoppes ved «disconnected».",
+          "charger_power": "Effekten bilen trekker. Trengs for å vite hvor mye resten av huset bruker.",
+          "soc_sensor": "F.eks. sensor.polestar_2_battery_charge_level.",
+          "workday_sensor": "Fridager regnes som billige hele døgnet.",
+          "charger_cap": "Sensor eller tall i ampere. Bilen lader aldri over denne.",
+          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen."
+        }
+      },
+      "re_extras": {
+        "title": "Bereder, komfort og nattsenk",
         "data": {
           "water_heater": "Varmtvannsbereder",
           "water_power": "Berederens effekt",
@@ -303,7 +347,10 @@
               "notify_script_enabled": "Bruk varslingsskript",
               "notify_script": "Varslingsskript (valgfritt)",
               "notify_script_min": "Skriptet får fra",
-              "notify_tts_alarm": "Høyttaler ved alarm"
+              "notify_tts_alarm": "Høyttaler ved alarm",
+              "notify_kinds": "Hva som varsles",
+              "notify_persistent": "Faste varsler i Home Assistant",
+              "notify_sticky": "Faste alarmer på mobil"
             },
             "data_description": {
               "notify_all": "Mobiler og andre notify-tjenester som skal få alt, også info (lading ferdig, ukesoppsummering). Alle varsler vises uansett på Effektstyring-siden.",
@@ -312,7 +359,10 @@
               "notify_script_enabled": "Send også til skriptet under. Kan slås av og på fra siden.",
               "notify_script": "Ekstra mottaker for ditt eget skript. Får title, message, priority/prioritet (info/advarsel/alarm), tts_message/tts_melding og tts/varsle_tts.",
               "notify_script_min": "Laveste prioritet som sendes til skriptet.",
-              "notify_tts_alarm": "Sender tts=true (varsle_tts) til skriptet bare ved alarm."
+              "notify_tts_alarm": "Sender tts=true (varsle_tts) til skriptet bare ved alarm.",
+              "notify_kinds": "Gjelder mobiler, notify-tjenester, skript og faste varsler. Alt vises fortsatt i loggen på siden.",
+              "notify_persistent": "Varsel i Home Assistant (klokka) fra denne prioriteten. Blir liggende til problemet er løst, f.eks. til målingen er tilbake.",
+              "notify_sticky": "Alarmer blir liggende på Android til problemet er løst, og fjernes da automatisk."
             }
           }
         },
@@ -364,6 +414,33 @@
     "max_tier": {
       "options": {
         "auto": "Automatisk (bli i dagens trinn)"
+      }
+    },
+    "meter_mode": {
+      "options": {
+        "hourly": "Hver time (HAN)",
+        "live": "Løpende"
+      }
+    },
+    "notify_kinds": {
+      "options": {
+        "tier": "Kapasitetstrinn",
+        "shed": "Utkobling av laster",
+        "fuse": "Sikring truet",
+        "meter": "Måling borte og tilbake",
+        "sensor": "Sensorer og måleravvik",
+        "charger": "Lader svarer ikke",
+        "comfort": "Nattsenk og komfort",
+        "week": "Ukesoppsummering",
+        "month": "Månedsrapport"
+      }
+    },
+    "notify_persistent": {
+      "options": {
+        "off": "Av",
+        "info": "Alle",
+        "advarsel": "Advarsler og alarmer",
+        "alarm": "Bare alarmer"
       }
     }
   },

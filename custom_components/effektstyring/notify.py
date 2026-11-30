@@ -17,7 +17,10 @@ from .const import (
     DOMAIN,
     OPT_NOTIFY_ALARM,
     OPT_NOTIFY_ALL,
+    OPT_NOTIFY_KINDS,
+    OPT_NOTIFY_PERSISTENT,
     OPT_NOTIFY_SCRIPT,
+    OPT_NOTIFY_STICKY,
     OPT_NOTIFY_TTS,
     OPT_NOTIFY_WARNING,
     OPT_SCRIPT_ENABLED,
@@ -127,8 +130,21 @@ class Notifier:
 
     # ------------------------------------------------------------------ sending
 
-    def send(self, title: str, message: str, priority: str | None = None) -> None:
-        """Logg, send hendelse og varsle mottakerne."""
+    def send(
+        self,
+        title: str,
+        message: str,
+        priority: str | None = None,
+        kind: str | None = None,
+        group: str | None = None,
+        resolves: bool = False,
+    ) -> None:
+        """Logg, send hendelse og varsle mottakerne.
+
+        kind velger om varselet sendes ut (alt logges på siden). group knytter
+        et problem og «løst»-varselet sammen: et faste varsel fjernes når
+        problemet er løst.
+        """
         priority = priority or priority_of(title)
         entry = {
             "id": self._next_id,
@@ -144,7 +160,28 @@ class Notifier:
             "notification", title=title, message=message, priority=priority
         )
         calls: list[tuple[str, str, dict[str, Any]]] = []
-        for name, minimum in self.targets().items():
+        kinds = self.load.option(OPT_NOTIFY_KINDS)
+        wanted = kind is None or kinds is None or kind in kinds
+        group = group or kind
+        sticky = bool(self.load.option(OPT_NOTIFY_STICKY))
+        calls += self._persistent(title, message, priority, group, resolves, wanted)
+        if resolves and sticky and group:
+            # Fjern et fast alarmvarsel på mobilen
+            for name in self.targets():
+                if name.startswith("mobile_app_") and self.hass.services.has_service(
+                    "notify", name
+                ):
+                    calls.append(
+                        (
+                            "notify",
+                            name,
+                            {
+                                "message": "clear_notification",
+                                "data": {"tag": f"{DOMAIN}_{group}"},
+                            },
+                        )
+                    )
+        for name, minimum in self.targets().items() if wanted else ():
             if rank(priority) < rank(minimum):
                 continue
             if not self.hass.services.has_service("notify", name):
@@ -153,8 +190,17 @@ class Notifier:
             data: dict[str, Any] = {"title": title, "message": message}
             if name.startswith("mobile_app_"):
                 data["data"] = self._mobile_data(priority)
+                if priority == "alarm" and sticky and group:
+                    # Android: blir liggende til problemet er løst
+                    data["data"].update(
+                        {
+                            "sticky": "true",
+                            "persistent": True,
+                            "tag": f"{DOMAIN}_{group}",
+                        }
+                    )
             calls.append(("notify", name, data))
-        if script := self._script_call(title, message, priority):
+        if wanted and (script := self._script_call(title, message, priority)):
             calls.append(script)
         for domain, service, data in calls:
             self.load.entry.async_create_background_task(
@@ -162,6 +208,42 @@ class Notifier:
             )
         self.load._notify()
         self.load._save()
+
+    def _persistent(
+        self,
+        title: str,
+        message: str,
+        priority: str,
+        group: str | None,
+        resolves: bool,
+        wanted: bool,
+    ) -> list[tuple[str, str, dict[str, Any]]]:
+        """Faste varsler i Home Assistant (klokka), ett per gruppe."""
+        level = str(self.load.option(OPT_NOTIFY_PERSISTENT) or "off")
+        if level == "off":
+            return []
+        notification_id = f"{DOMAIN}_{self.load.entry.entry_id}_{group or 'info'}"
+        if resolves:
+            return [
+                (
+                    "persistent_notification",
+                    "dismiss",
+                    {"notification_id": notification_id},
+                )
+            ]
+        if not wanted or rank(priority) < rank(level):
+            return []
+        return [
+            (
+                "persistent_notification",
+                "create",
+                {
+                    "notification_id": notification_id,
+                    "title": f"Effektstyring: {_plain(title)}",
+                    "message": message,
+                },
+            )
+        ]
 
     @staticmethod
     def _mobile_data(priority: str) -> dict[str, Any]:

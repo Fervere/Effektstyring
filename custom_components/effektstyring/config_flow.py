@@ -31,6 +31,7 @@ from .const import (
     CONF_LABEL_LOW,
     CONF_LABEL_MEDIUM,
     CONF_METER_ENERGY,
+    CONF_METER_MODE,
     CONF_NORGES_SENSOR,
     CONF_PRICE,
     CONF_SETBACK_ENTITIES,
@@ -46,6 +47,8 @@ from .const import (
     DOMAIN,
     HOUR_MODES,
     LIST_SWAPS,
+    METER_MODES,
+    NOTIFY_KINDS,
     NOTIFY_PRIORITIES,
     OPT_ADJUST_TARGET,
     OPT_ALARM_DELAY,
@@ -77,7 +80,10 @@ from .const import (
     OPT_NORGESPRIS,
     OPT_NOTIFY_ALARM,
     OPT_NOTIFY_ALL,
+    OPT_NOTIFY_KINDS,
+    OPT_NOTIFY_PERSISTENT,
     OPT_NOTIFY_SCRIPT,
+    OPT_NOTIFY_STICKY,
     OPT_NOTIFY_TTS,
     OPT_NOTIFY_WARNING,
     OPT_RESTORE_DELAY,
@@ -101,6 +107,7 @@ from .const import (
     OPT_WATER_OFF_WINDOWS,
     OPT_WATER_ORDER,
     OPT_WATER_YIELD,
+    PERSISTENT_LEVELS,
 )
 from .controller import find_power_sensor
 from .notify import notify_services
@@ -121,6 +128,11 @@ SENSOR_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_HOUSE_POWER): _entities("sensor", device_class="power"),
         vol.Optional(CONF_METER_ENERGY): _entities("sensor", device_class="energy"),
+        vol.Optional(CONF_METER_MODE, default="hourly"): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=METER_MODES, translation_key="meter_mode"
+            )
+        ),
         vol.Optional(CONF_SPOT): _entities("sensor"),
         vol.Optional(CONF_NORGES_SENSOR): _entities("sensor"),
         vol.Optional(CONF_CONSUMERS): _entities(
@@ -303,9 +315,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
             chosen.update({k: v for k, v in user_input.items() if k in heaters and v})
             self._data[CONF_HEATER_POWER] = chosen
             if reconfigure:
-                return self.async_update_and_abort(
-                    self._get_reconfigure_entry(), data=self._data
-                )
+                return await self.async_step_reconfigure()
             return await self.async_step_load()
         return self.async_show_form(
             step_id="heater_power",
@@ -360,38 +370,110 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         return self.async_show_form(step_id="extras", data_schema=EXTRAS_SCHEMA)
 
+    # ------------------------------------------------------------ konfigurer på nytt
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Endre ovner, sensorer, lader og ekstra."""
-        entry = self._get_reconfigure_entry()
+        """Meny: velg hva som skal endres, lagre til slutt."""
+        if not self._data or CONF_HEATERS not in self._data:
+            self._data = dict(self._get_reconfigure_entry().data)
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=[
+                "re_heaters",
+                "re_sensors",
+                "re_load",
+                "re_charger",
+                "re_extras",
+                "re_save",
+            ],
+        )
+
+    def _re_form(
+        self, step_id: str, schema: vol.Schema, errors: dict[str, str] | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(schema, self._data),
+            errors=errors or {},
+        )
+
+    def _re_update(self, schema: vol.Schema, user_input: dict[str, Any]) -> None:
+        """Ta inn skjemaet; tomme valgfrie felt fjernes."""
+        for key in schema.schema:
+            name = str(key)
+            if name in user_input:
+                self._data[name] = user_input[name]
+            else:
+                self._data.pop(name, None)
+
+    async def async_step_re_heaters(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ovnene, så effektsensor per ovn."""
         schema = vol.Schema(
-            {
-                vol.Required(CONF_HEATERS): _heaters(list(self._used_elsewhere())),
-                **SENSOR_SCHEMA.schema,
-                **LOAD_SCHEMA.schema,
-                **CHARGER_SCHEMA.schema,
-                **EXTRAS_SCHEMA.schema,
-            }
+            {vol.Required(CONF_HEATERS): _heaters(list(self._used_elsewhere()))}
         )
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = self._validate_heaters(
-                user_input.get(CONF_HEATERS)
-            ) or _validate_load(user_input)
+            errors = self._validate_heaters(user_input.get(CONF_HEATERS))
             if not errors:
-                # Videre til effektsensorer per ovn; lagres der
-                self._data = {
-                    **user_input,
-                    CONF_HEATER_POWER: entry.data.get(CONF_HEATER_POWER) or {},
-                }
+                self._re_update(schema, user_input)
                 return await self.async_step_heater_power()
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(
-                schema, user_input or entry.data
-            ),
-            errors=errors,
+        return self._re_form("re_heaters", schema, errors)
+
+    async def async_step_re_sensors(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Måling, priser og forbrukere."""
+        if user_input is not None:
+            self._re_update(SENSOR_SCHEMA, user_input)
+            return await self.async_step_reconfigure()
+        return self._re_form("re_sensors", SENSOR_SCHEMA)
+
+    async def async_step_re_load(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Sikring og utkobling."""
+        if user_input is not None:
+            self._re_update(LOAD_SCHEMA, user_input)
+            return await self.async_step_reconfigure()
+        return self._re_form("re_load", LOAD_SCHEMA)
+
+    async def async_step_re_charger(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Billader."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            trial = dict(self._data)
+            for key in CHARGER_SCHEMA.schema:
+                trial.pop(str(key), None)
+            errors = _validate_load({**trial, **user_input})
+            if not errors:
+                self._re_update(CHARGER_SCHEMA, user_input)
+                return await self.async_step_reconfigure()
+        return self._re_form("re_charger", CHARGER_SCHEMA, errors)
+
+    async def async_step_re_extras(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Bereder, komfort og nattsenk."""
+        if user_input is not None:
+            self._re_update(EXTRAS_SCHEMA, user_input)
+            return await self.async_step_reconfigure()
+        return self._re_form("re_extras", EXTRAS_SCHEMA)
+
+    async def async_step_re_save(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Lagre og start på nytt."""
+        errors = _validate_load(self._data)
+        if errors:
+            return self._re_form("re_charger", CHARGER_SCHEMA, errors)
+        return self.async_update_and_abort(
+            self._get_reconfigure_entry(), data=self._data
         )
 
 
@@ -498,6 +580,17 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
             )
         ),
         vol.Required(OPT_NOTIFY_TTS): selector.BooleanSelector(),
+        vol.Required(OPT_NOTIFY_KINDS): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=NOTIFY_KINDS, multiple=True, translation_key="notify_kinds"
+            )
+        ),
+        vol.Required(OPT_NOTIFY_PERSISTENT): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=PERSISTENT_LEVELS, translation_key="notify_persistent"
+            )
+        ),
+        vol.Required(OPT_NOTIFY_STICKY): selector.BooleanSelector(),
     },
 }
 NOTIFY_LISTS = (OPT_NOTIFY_ALL, OPT_NOTIFY_WARNING, OPT_NOTIFY_ALARM)

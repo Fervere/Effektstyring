@@ -215,3 +215,41 @@ async def test_missing_power_repair(hass, entry):
     await flow.async_step_confirm({h: "sensor.stue_w" for h in (A[1], *B)})
     await hass.async_block_till_done()
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_reconfigure_menu(hass, entry):
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] == "menu"
+    assert "re_sensors" in result["menu_options"]
+    # Måling: legg til målerens teller, fjern ingenting annet
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_sensors"}
+    )
+    assert result["step_id"] == "re_sensors"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "house_power": "sensor.hus",
+            "meter_energy": "sensor.han",
+            "meter_mode": "hourly",
+        },
+    )
+    assert result["type"] == "menu"
+    # Ovner: fjern én, så effektsensorer, tilbake til menyen
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_heaters"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"heaters": A}
+    )
+    assert result["step_id"] == "heater_power"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] == "menu"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_save"}
+    )
+    assert result["type"] == "abort"
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["meter_energy"] == "sensor.han"
+    assert entry.data["heaters"] == A
+    assert entry.data["house_power"] == "sensor.hus"

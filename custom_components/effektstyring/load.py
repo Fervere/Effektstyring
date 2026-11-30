@@ -79,6 +79,7 @@ from .const import (
     OPT_CHEAP_END,
     OPT_CHEAP_START,
     OPT_DEPARTURE,
+    OPT_FIXED_FEE,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
@@ -97,6 +98,7 @@ from .const import (
     OPT_WATER_ORDER,
 )
 from .controller import _number
+from .cost import CostTracker
 from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
 from .notify import Notifier
@@ -220,6 +222,9 @@ class LoadController:
         self.allowed: float | None = None
         self.voltage = NOMINAL_VOLTAGE
         self.daily_peaks: dict[str, float] = {}
+        # Timene i dag og i går: {dag: {"HH": [kWh, målt av måleren]}}
+        self.hour_log: dict[str, dict[str, list]] = {}
+        self.peak_measured: dict[str, bool] = {}  # døgnets topp er fra måleren
 
         self._missing_since: datetime | None = None
         self._over_since: datetime | None = None
@@ -302,6 +307,8 @@ class LoadController:
             self.snapshot = {int(k): v for k, v in stored.get("snapshot", {}).items()}
             self.drop = {int(k): v for k, v in stored.get("drop", {}).items()}
             self.daily_peaks = stored.get("daily_peaks", {})
+            self.hour_log = stored.get("hour_log") or {}
+            self.peak_measured = stored.get("peak_measured") or {}
             self._last_completed = stored.get("last_completed")
             self.water.restore(stored.get("water", {}))
             self.stats.restore(stored.get("stats", {}))
@@ -430,6 +437,8 @@ class LoadController:
             "snapshot": {str(k): v for k, v in self.snapshot.items()},
             "drop": {str(k): v for k, v in self.drop.items()},
             "daily_peaks": self.daily_peaks,
+            "hour_log": self.hour_log,
+            "peak_measured": self.peak_measured,
             "last_completed": self._last_completed,
             "water": self.water.as_dict(),
             "stats": self.stats.as_dict(),
@@ -557,7 +566,7 @@ class LoadController:
             data["extra_on"] = data.get("extra_on", 0) + heater.extra_today
         text = summary_text(data, status.label if status else None, names)
         self._event("summary", **self.stats.current)
-        self._send("📊 Ukesoppsummering", text)
+        self._send("📊 Ukesoppsummering", text, kind="week")
 
     @callback
     def request(self) -> None:
@@ -696,6 +705,7 @@ class LoadController:
                     self._send(
                         "⚠️ Effektstyring uten måling",
                         "Strømmåleren svarer ikke. Billadingen er stoppet.",
+                        kind="meter",
                     )
                 self.reason = "sensor_fault" if self.charger else self.reason
                 await self._set_charger(0, force=True)
@@ -719,6 +729,7 @@ class LoadController:
                     self._send(
                         "⚠️ Ovner koblet inn uten måling",
                         "Måleren har vært borte i 30 minutter. Billading er fortsatt stoppet.",
+                        kind="meter",
                     )
             self._notify()
             self._save()
@@ -727,7 +738,12 @@ class LoadController:
         if self.fault:
             self.fault = False
             self._event("sensor_ok")
-            self._send("✅ Måling tilbake", "Effektstyringen styrer igjen.")
+            self._send(
+                "✅ Måling tilbake",
+                "Effektstyringen styrer igjen.",
+                kind="meter",
+                resolves=True,
+            )
 
         amps, house, voltage = measured
         car_w = self._charger_power(now)
@@ -802,6 +818,7 @@ class LoadController:
                     f"🔥 Trinn {self.level}: laster koblet ut",
                     f"Forbruk {house:.0f} W, uten bil {base:.0f} W. {why}. "
                     f"Utkoblet: {self.names(self.snapshot.get(self.level, []))}.",
+                    kind="shed",
                 )
         else:
             self._over_since = None
@@ -832,7 +849,10 @@ class LoadController:
                 await self._restore(self.level)
                 self._under_since = self._room_since = None
                 self._send(
-                    "✅ Normal last", f"Trinn {self.level + 1} koblet inn igjen."
+                    "✅ Normal last",
+                    f"Trinn {self.level + 1} koblet inn igjen.",
+                    kind="shed",
+                    resolves=self.level == 0,
                 )
         else:
             self._under_since = self._room_since = None
@@ -873,6 +893,7 @@ class LoadController:
             self._send(
                 "🚨 Sikring truet",
                 f"{amps:.1f} A. Billading stoppet og alle prioriterte laster koblet ut.",
+                kind="fuse",
             )
 
     def _check_drop(self, now: datetime, base: float) -> None:
@@ -1420,6 +1441,7 @@ class LoadController:
                 self._send(
                     "⚠️ Laderen svarer ikke",
                     f"Fikk ikke satt ladestrømmen til {amps} A. Prøver igjen.",
+                    kind="charger",
                 )
             self.request()
             return
@@ -1537,9 +1559,50 @@ class LoadController:
             d: v for d, v in self.daily_peaks.items() if d.startswith(month)
         }
         iso = day.isoformat()
-        self.daily_peaks[iso] = round(max(self.daily_peaks.get(iso, 0.0), energy), 3)
+        self._log_hour(start, energy, measured=False)
+        local = dt_util.as_local(start)
+        logged = self.hour_log.get(iso, {}).get(f"{local.hour:02d}")
+        if not (logged and logged[1]) and energy > self.daily_peaks.get(iso, 0.0):
+            self.daily_peaks[iso] = round(energy, 3)
+            self.peak_measured[iso] = False
         self.stats.peak(energy)
         self._tune_hour(start, energy)
+
+    def _log_hour(self, start: datetime, energy: float, measured: bool) -> str:
+        """Husk timen; behold i dag og i går."""
+        local = dt_util.as_local(start)
+        day = local.date().isoformat()
+        hours = self.hour_log.setdefault(day, {})
+        old = hours.get(f"{local.hour:02d}")
+        if not measured and old and old[1]:
+            return day  # måleren har allerede gitt timen
+        hours[f"{local.hour:02d}"] = [round(energy, 3), measured]
+        for key in sorted(self.hour_log)[:-2]:
+            del self.hour_log[key]
+        return day
+
+    def meter_hour(self, start: datetime, energy: float) -> None:
+        """Målerens tall for en hel time erstatter estimatet i døgntoppen."""
+        day = self._log_hour(start, energy, measured=True)
+        hours = self.hour_log.get(day, {})
+        values = {h: v[0] for h, v in hours.items()}
+        if "00" in hours:
+            # Hele døgnet er fulgt: toppen er høyeste time, målt eller estimert
+            peak_hour = max(values, key=values.get)
+            peak = values[peak_hour]
+            measured = bool(hours[peak_hour][1])
+        else:
+            peak = max(self.daily_peaks.get(day, 0.0), energy)
+            measured = peak == round(energy, 3)
+        if day[:7] == dt_util.now().strftime("%Y-%m") or day in self.daily_peaks:
+            self.daily_peaks[day] = round(peak, 3)
+            self.peak_measured[day] = measured
+            self.peak_measured = {
+                d: v for d, v in self.peak_measured.items() if d in self.daily_peaks
+            }
+        self._save()
+        self._notify()
+        self.request()
 
     def _tune_hour(self, start: datetime, energy: float) -> None:
         """Lær av timen som er over, og nullstill tellingen for den nye."""
@@ -1617,6 +1680,51 @@ class LoadController:
             "top_days": [{"date": d, "kwh": v} for d, v in top],
         }
         self._save()
+        self._month_report(last, status, top)
+
+    def _month_report(self, month: str, status: TariffStatus, top: list) -> None:
+        """Rapport for måneden som er over."""
+        rotation = self.rotation
+        bucket = CostTracker._round(rotation.cost.months.get(month))
+        uses = rotation.cost._uses(rotation.cost.use_months.get(month))
+        names = {k: name for k, (_s, name) in rotation.consumers().items()}
+        names["rest"] = "resten av huset"
+        fee = float(self.option(OPT_FIXED_FEE) or 0)
+        lines = [
+            f"Kapasitetsledd: {status.label}, {status.cost:.0f} kr "
+            f"(snitt {status.average:.2f} kWh)."
+            if status.cost is not None
+            else f"Kapasitetsledd: {status.label} (snitt {status.average:.2f} kWh).",
+            "Toppdøgn: "
+            + ", ".join(f"{d[8:10]}.{d[5:7]} {v:.2f} kWh" for d, v in top)
+            + ".",
+        ]
+        if bucket is not None:
+            bill = bucket["norges"] + (status.cost or 0) + fee
+            lines.append(
+                f"Strøm {bucket['kwh']:.0f} kWh: {bucket['norges']:.0f} kr. "
+                f"Regning ca. {bill:.0f} kr"
+                + (" med fastledd." if fee else " (uten fastledd).")
+            )
+            if bucket["saved"] is not None:
+                saved = bucket["saved"]
+                lines.append(
+                    f"Norgespris {'sparte' if saved >= 0 else 'kostet'} "
+                    f"{abs(saved):.0f} kr mot spotpris."
+                )
+        biggest = sorted(
+            ((k, v) for k, v in uses.items() if k != "rest"),
+            key=lambda kv: -kv[1]["kr"],
+        )[:3]
+        if biggest:
+            lines.append(
+                "Mest: "
+                + ", ".join(f"{names.get(k, k)} {v['kr']:.0f} kr" for k, v in biggest)
+                + "."
+            )
+        self._send(
+            f"🗓️ Månedsrapport {month[5:7]}.{month[:4]}", " ".join(lines), kind="month"
+        )
 
     @property
     def tier_limit(self) -> float | None:
@@ -1678,7 +1786,7 @@ class LoadController:
         if self._tier is not None and status.tier != self._tier:
             self.stats.add("tier_changes")
             self._event("tier", tier=status.label, reason=status.reason)
-            self._send("📈 Nytt kapasitetstrinn", status.reason)
+            self._send("📈 Nytt kapasitetstrinn", status.reason, kind="tier")
         self._tier = status.tier
         projected = self.rotation.hour_projected
         hour_key = dt_util.as_local(now).strftime("%Y-%m-%dT%H")
@@ -1694,6 +1802,8 @@ class LoadController:
                 "⚠️ Timen gir nytt trinn",
                 f"Timen ligger an til {projected:.1f} kWh, {over:.1f} kWh over det "
                 f"den tåler. {status.reason}",
+                kind="tier",
+                group="tier_hour",
             )
 
     def _check_health(self, now: datetime) -> None:
@@ -1711,11 +1821,16 @@ class LoadController:
             )
         if new:
             lines = "\n".join(f"{m.role} ({m.entity_id}): {m.consequence}" for m in new)
-            self._send("⚠️ Sensor mangler", lines)
+            self._send("⚠️ Sensor mangler", lines, kind="sensor")
         for entity_id in back:
             self._event("sensor_back", entity_id=entity_id)
         if back:
-            self._send("✅ Sensor tilbake", ", ".join(back))
+            self._send(
+                "✅ Sensor tilbake",
+                ", ".join(back),
+                kind="sensor",
+                resolves=not self.health.as_list(),
+            )
         if new or back:
             self._notify()
 
@@ -1789,9 +1904,17 @@ class LoadController:
             return f"Komfortplan: {self.name(data.get('entity', ''))} til {data.get('temperature')}°"
         return None
 
-    def _send(self, title: str, message: str, priority: str | None = None) -> None:
+    def _send(
+        self,
+        title: str,
+        message: str,
+        priority: str | None = None,
+        kind: str | None = None,
+        group: str | None = None,
+        resolves: bool = False,
+    ) -> None:
         """Logg på siden og varsle valgte mottakere."""
-        self.notifier.send(title, message, priority)
+        self.notifier.send(title, message, priority, kind, group, resolves)
 
     @callback
     def async_options_updated(self) -> None:

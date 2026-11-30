@@ -125,6 +125,17 @@ forbruk minus forbrukerne. Hver forbruker får samme pris per kWh som huset hadd
 
 Sensorene `sensor.effektstyring_stromkostnad_i_dag` og `_stromkostnad_maned` har kostnad per forbruker som
 attributter, og `_spart_norgespris_maned` viser hva Norgespris har spart denne måneden (krever spotpris).
+### Målerens tall i kapasitetsleddet
+
+Med **Målerens kWh-teller** valgt får hver hele time målerens kWh når HAN melder like etter timeskiftet. Døgntoppene,
+snittet og trinnet blir da det samme som på fakturaen, og på Trinn-grafen står det om døgnets topp er «målt av
+måleren» eller «estimert». Kostnaden rettes også: avviket mot estimatet legges i riktig time og døgn, til timens
+snittpris, under «Resten av huset». **Måleren oppdaterer** er «Hver time (HAN)» for Aidon, Kaifa og Kamstrup; velg
+«Løpende» bare hvis leseren (f.eks. AMS-leser) regner ut telleren fortløpende.
+
+Integrasjonen varsler hvis telleren ikke har oppdatert seg på over to timer, og hvis effektsensoren og måleren er
+uenige med mer enn 5 % et døgn.
+
 ### Husets energi til Energi-dashbordet
 
 HAN-måleren sender timens total noen sekunder etter timeskiftet, så Home Assistant legger forbruket i timen etter.
@@ -136,6 +147,15 @@ går aldri baklengs). Attributtene `ahead_kwh` og `corrected_kwh` viser hvor mye
 har hoppet opp totalt. Etter en omstart fylles tiden Home Assistant var nede med snittet av effekten før stopp og
 etter start, fordelt på riktig time (også for kapasitetsleddet). Bruk den som **Strømnett** i Energi-dashbordet, og pluggenes egne
 kWh-sensorer under Individuelle enheter.
+
+### Varsler
+
+Under ⚙ → Varsler velges mottakere etter prioritet, og **Hva som varsles**: kapasitetstrinn, utkobling, sikring,
+måling, sensorer og måleravvik, lader, nattsenk, ukesoppsummering og månedsrapport. Alt logges på siden uansett.
+**Faste varsler i Home Assistant** legger varselet i klokka fra valgt prioritet, og fjerner det når problemet er løst
+(f.eks. «Måling tilbake»). **Faste alarmer på mobil** gjør at alarmer blir liggende på Android til de er løst.
+Rett etter månedsskiftet kommer en **månedsrapport** med trinn, toppdøgn, strømregning, spart med Norgespris og hva
+som brukte mest.
 
 ### Tidslinje og av/på-statistikk
 
@@ -219,6 +239,12 @@ forsvinner: intervall, pause, «Bytt nå», behovsstyring, sperrer, egne effekts
 bereder» (læres nå alltid), handlingene `effektstyring.rotate_now` / `set_active_group` / `generate_dashboard`
 og sensorene for aktiv gruppe, neste/forrige bytte, bytter i dag, ovnsbudsjett, ekstra ovner og per gruppe.
 Automasjoner og dashbord som bruker dem må oppdateres. Siden i menyen erstatter det genererte dashbordet.
+
+## Konfigurer på nytt
+
+Effektstyring → ⋮ → **Konfigurer på nytt** er en meny: Ovner og effektsensorer · Måling, priser og forbrukere ·
+Sikring og utkobling · Billader · Bereder, komfort og nattsenk. Endringene lagres når du velger **Lagre og start på
+nytt**.
 
 ## Installasjon
 

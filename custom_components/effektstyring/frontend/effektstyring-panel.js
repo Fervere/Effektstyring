@@ -967,6 +967,14 @@ class EffektstyringPanel extends HTMLElement {
           })
           .join("")}</select>`;
         break;
+      case "multi": {
+        stack = true;
+        const chosen = new Set(value || []);
+        control = `<div class="checks">${f.options
+          .map((o) => `<label class="check"><input type="checkbox" data-change="opt-list" data-key="${key}" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}><span>${esc(this._t(`selector.${f.translation_key}.options.${o}`, o))}</span></label>`)
+          .join("")}</div>`;
+        break;
+      }
       case "receivers": {
         stack = true;
         const chosen = new Set(value || []);
@@ -1799,7 +1807,9 @@ class EffektstyringPanel extends HTMLElement {
     for (let d = 1; d <= days; d++) {
       const v = values[d];
       const xPos = left + (d - 1) * step;
-      bars.push({ label: `${d}. ${now.toLocaleDateString("nb-NO", { month: "long" })}`, value: v ?? null, top: topSet.has(d) });
+      const iso = `${month}-${String(d).padStart(2, "0")}`;
+      const note = v === undefined ? "" : !e.meter ? "" : (e.peak_measured || {})[iso] ? "målt av måleren" : "estimert";
+      bars.push({ label: `${d}. ${now.toLocaleDateString("nb-NO", { month: "long" })}`, value: v ?? null, top: topSet.has(d), note });
       if (v !== undefined) {
         svg += `<rect x="${(xPos + step * 0.15).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(step * 0.7).toFixed(1)}" height="${(y(0) - y(v)).toFixed(1)}" rx="2" class="dbar ${topSet.has(d) ? "top" : ""}"/>`;
       }

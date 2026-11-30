@@ -237,6 +237,7 @@ class ComfortController:
             "🌙 Nattsenk",
             f"Bilen lader. Temperaturen er senket {deg:g}° til bilen har fått "
             f"{float(self.option(OPT_SETBACK_KWH)):g} kWh.",
+            kind="comfort",
         )
 
     async def _end(self, reason: str) -> None:

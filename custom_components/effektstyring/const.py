@@ -59,6 +59,21 @@ OPT_NOTIFY_TTS = "notify_tts_alarm"
 OPT_NOTIFY_ALL = "notify_all"
 OPT_NOTIFY_WARNING = "notify_warning"
 OPT_NOTIFY_ALARM = "notify_alarm"
+OPT_NOTIFY_KINDS = "notify_kinds"
+OPT_NOTIFY_PERSISTENT = "notify_persistent"
+OPT_NOTIFY_STICKY = "notify_sticky"
+NOTIFY_KINDS = [
+    "tier",
+    "shed",
+    "fuse",
+    "meter",
+    "sensor",
+    "charger",
+    "comfort",
+    "week",
+    "month",
+]
+PERSISTENT_LEVELS = ["off", "info", "advarsel", "alarm"]
 OPT_SCRIPT_ENABLED = "notify_script_enabled"
 OPT_SCRIPT_MIN = "notify_script_min"
 NOTIFY_PRIORITIES = ["info", "advarsel", "alarm"]
@@ -86,6 +101,9 @@ DEFAULTS.update(
         OPT_NOTIFY_ALL: [],
         OPT_NOTIFY_WARNING: [],
         OPT_NOTIFY_ALARM: [],
+        OPT_NOTIFY_KINDS: list(NOTIFY_KINDS),
+        OPT_NOTIFY_PERSISTENT: "off",
+        OPT_NOTIFY_STICKY: False,
         OPT_SCRIPT_ENABLED: True,
         OPT_SCRIPT_MIN: "info",
     }
@@ -203,6 +221,8 @@ CONF_SPOT = "spot_sensor"
 CONF_NORGES_SENSOR = "norgespris_sensor"
 CONF_CONSUMERS = "consumers"
 CONF_METER_ENERGY = "meter_energy"
+CONF_METER_MODE = "meter_mode"
+METER_MODES = ["hourly", "live"]
 OPT_FIXED_FEE = "grid_fixed_fee"
 OPT_NORGESPRIS = "norgespris"
 OPT_NORGES_CAP = "norgespris_cap"

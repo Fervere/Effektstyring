@@ -891,3 +891,70 @@ async def test_water_last_switch_is_stored(hass, full_entry):
     water._last_switch = None
     water.restore(data)
     assert water._last_switch == now
+
+
+async def test_notification_kinds_persistent_and_sticky(hass, full_entry):
+    got: list = []
+    persistent: list = []
+
+    async def mobile(call):
+        got.append(dict(call.data))
+
+    async def note(call):
+        persistent.append((call.service, dict(call.data)))
+
+    hass.services.async_register("notify", "mobile_app_x", mobile)
+    for service in ("create", "dismiss"):
+        hass.services.async_register("persistent_notification", service, note)
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={
+            **full_entry.options,
+            "notify_all": ["mobile_app_x"],
+            "notify_kinds": ["meter", "fuse"],
+            "notify_persistent": "advarsel",
+            "notify_sticky": True,
+        },
+    )
+    load = full_entry.runtime_data.load
+    load._send("📈 Nytt kapasitetstrinn", "5-10", kind="tier")  # ikke valgt
+    load._send("🚨 Sikring truet", "57 A.", kind="fuse")
+    load._send("✅ Måling tilbake", "OK", kind="meter", resolves=True)
+    await hass.async_block_till_done()
+    titles = [m.get("title") for m in got]
+    assert "📈 Nytt kapasitetstrinn" not in titles
+    assert load.notifier.log[-3]["title"] == "📈 Nytt kapasitetstrinn"  # logges likevel
+    alarm = next(m for m in got if m.get("title") == "🚨 Sikring truet")
+    assert alarm["data"]["sticky"] == "true"
+    assert alarm["data"]["tag"] == "effektstyring_fuse"
+    assert any(m["message"] == "clear_notification" for m in got)
+    created = [d for s, d in persistent if s == "create"]
+    assert [d["title"] for d in created] == ["Effektstyring: Sikring truet"]
+    assert created[0]["notification_id"].endswith("_fuse")
+    assert any(
+        s == "dismiss" and d["notification_id"].endswith("_meter")
+        for s, d in persistent
+    )
+
+
+async def test_month_report(hass, full_entry):
+    load = full_entry.runtime_data.load
+    c = full_entry.runtime_data
+    load.daily_peaks = {"2026-11-03": 6.2, "2026-11-10": 7.1, "2026-11-20": 5.0}
+    c.cost.months["2026-11"] = {
+        "kwh": 1500.0,
+        "norges": 750.0,
+        "spot": 1200.0,
+        "norges_s": 750.0,
+    }
+    c.cost.use_months["2026-11"] = {
+        "water": {"kwh": 300, "kr": 150},
+        "rest": {"kwh": 1200, "kr": 600},
+    }
+    load._close_month("2026-12")
+    report = load.notifier.latest
+    assert report["title"].startswith("🗓️ Månedsrapport 11.2026")
+    assert "Toppdøgn" in report["message"]
+    assert "Regning ca." in report["message"]
+    assert "sparte 450 kr" in report["message"]
+    assert "Bereder 150 kr" in report["message"]

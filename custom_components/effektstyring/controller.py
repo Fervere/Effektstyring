@@ -39,6 +39,7 @@ from .const import (
     CONF_HEATERS,
     CONF_HOUSE_POWER,
     CONF_METER_ENERGY,
+    CONF_METER_MODE,
     CONF_NORGES_SENSOR,
     CONF_SPOT,
     DEFAULTS,
@@ -221,6 +222,9 @@ class RotationController:
         self.energy = EnergyCounter()
         self._hour_seen: tuple[datetime | None, float] = (None, 0.0)
         self._cost_last: datetime | None = None
+        self._meter_stale = False
+        # Avvik mot måleren per døgn: [dag, estimert, målt]
+        self._meter_day: list = [None, 0.0, 0.0]
         # Laststyringen (load.LoadController) settes av __init__.py
         self.load: Any = None
         # Ovnene i én liste etter avvik
@@ -545,6 +549,66 @@ class RotationController:
         state = self.hass.states.get(entity_id)
         return state.name if state else entity_id
 
+    def _meter_hour(self, start: datetime, kwh: float) -> None:
+        """Måleren har gitt en hel time: bruk den i kapasitetsleddet og kostnaden."""
+        if not 0 <= kwh < 100:
+            return
+        completed = self.hour.completed
+        estimate = completed[1] if completed and completed[0] == start else None
+        if self.load is not None:
+            self.load.meter_hour(start, kwh)
+        if estimate is not None and abs(kwh - estimate) <= max(1.0, estimate):
+            self.cost.correct(start, kwh - estimate)
+        if estimate is not None:
+            self._track_deviation(start, estimate, kwh)
+
+    def _track_deviation(
+        self, start: datetime, estimate: float, measured: float
+    ) -> None:
+        """Varsle når effekten og måleren er uenige med mer enn 5 % et døgn."""
+        day = dt_util.as_local(start).date().isoformat()
+        current, est, met = self._meter_day
+        if current is not None and current != day and met > 5:
+            share = abs(est - met) / met
+            if share > 0.05 and self.load is not None:
+                self.load._send(
+                    "⚠️ Effekt og måler er uenige",
+                    f"{current}: effektsensoren ga {est:.1f} kWh, måleren {met:.1f} kWh "
+                    f"({share * 100:.0f} % avvik). Sjekk husets effektsensor.",
+                    kind="sensor",
+                    group="meter_deviation",
+                )
+        if current != day:
+            self._meter_day = [day, 0.0, 0.0]
+        self._meter_day[1] += estimate
+        self._meter_day[2] += measured
+
+    def _check_meter(self, now: datetime) -> None:
+        """Varsle når målerens teller ikke har oppdatert seg på over to timer."""
+        if not self.data.get(CONF_METER_ENERGY) or self.energy.meter_at is None:
+            return
+        stale = now - self.energy.meter_at > timedelta(hours=2, minutes=10)
+        if stale == self._meter_stale or self.load is None:
+            return
+        self._meter_stale = stale
+        if stale:
+            self.load._send(
+                "⚠️ Måleren oppdaterer seg ikke",
+                f"Målerens kWh-teller har ikke endret seg siden "
+                f"{dt_util.as_local(self.energy.meter_at):%H:%M}. Kapasitetsleddet bruker "
+                "estimater til den er tilbake.",
+                kind="sensor",
+                group="meter_counter",
+            )
+        else:
+            self.load._send(
+                "✅ Måleren er tilbake",
+                "Målerens kWh-teller oppdaterer seg igjen.",
+                kind="sensor",
+                group="meter_counter",
+                resolves=True,
+            )
+
     def _add_energy(self, kwh: float) -> None:
         if 0 <= kwh < 50:
             self.energy.add(kwh)
@@ -598,7 +662,14 @@ class RotationController:
             self.energy.boundary()
             self._add_energy(hour.energy)
         self._hour_seen = (hour.hour_start, hour.energy)
-        self.energy.meter(self._meter_kwh())
+        measured = self.energy.meter(
+            self._meter_kwh(),
+            hour.hour_start,
+            self.data.get(CONF_METER_MODE) == "live",
+        )
+        if measured is not None:
+            self._meter_hour(*measured)
+        self._check_meter(now)
         parts = self._consumer_kwh(now)
         if 0 < used < 50:
             self.cost.add(

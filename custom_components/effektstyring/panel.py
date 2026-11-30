@@ -18,6 +18,7 @@ import voluptuous as vol
 from .comfort import parse_time
 from .config_flow import NOTIFY_LISTS, OPTION_SECTIONS, _notify_list, tier_options
 from .const import (
+    CONF_METER_ENERGY,
     CONF_NORGES_SENSOR,
     CONF_SPOT,
     DEFAULTS,
@@ -146,7 +147,7 @@ def _field(key: str, field: Any, entry: Any = None) -> dict[str, Any]:
         c = field.config
         return {
             "key": key,
-            "type": "select",
+            "type": "multi" if c.get("multiple") else "select",
             "options": [o if isinstance(o, str) else o["value"] for o in c["options"]],
             "translation_key": c.get("translation_key"),
         }
@@ -344,6 +345,8 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "charger_failed": load.charger_failed,
         "order": load.order,
         "daily_peaks": dict(sorted(load.daily_peaks.items())),
+        "peak_measured": load.peak_measured,
+        "meter": bool(c.data.get(CONF_METER_ENERGY)),
         "tiers": parse_numbers(load.option(OPT_TIERS)),
         "tier_prices": parse_numbers(load.option(OPT_TIER_PRICES)),
         "tariff": None
