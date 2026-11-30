@@ -204,6 +204,8 @@ class LoadController:
         self.fault = False
         self.amps: float | None = None
         self.house: float | None = None
+        # Høyeste i dag: {"day", "house", "house_t", "amps", "amps_t"}
+        self.day_max: dict[str, Any] = {}
         self.base: float | None = None
         self.allowed: float | None = None
         self.voltage = NOMINAL_VOLTAGE
@@ -302,6 +304,7 @@ class LoadController:
             self.charge_stats.restore(stored.get("charge_stats"))
             self.tuner.restore(stored.get("tuning"))
             self.last_month = stored.get("last_month")
+            self.day_max = stored.get("day_max") or {}
         self.comfort.start()
         if not self.active:
             return
@@ -422,10 +425,24 @@ class LoadController:
             "charge_stats": self.charge_stats.as_store(),
             "tuning": self.tuner.as_store(),
             "last_month": self.last_month,
+            "day_max": self.day_max,
         }
 
     def _save(self) -> None:
         self._store.async_delay_save(self._as_dict, 10)
+
+    def _track_day_max(self, now: datetime, amps: float, house: float) -> None:
+        """Husk høyeste strøm og effekt siden midnatt."""
+        day = dt_util.as_local(now).date().isoformat()
+        if self.day_max.get("day") != day:
+            self.day_max = {"day": day}
+        stamp = now.isoformat()
+        for key, value in (("amps", amps), ("house", house)):
+            if value is None:
+                continue
+            if value > (self.day_max.get(key) or float("-inf")):
+                self.day_max[key] = round(value, 2)
+                self.day_max[f"{key}_t"] = stamp
 
     @callback
     def async_add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
@@ -692,6 +709,7 @@ class LoadController:
         allowed = self._allowed(now, voltage)
         self.amps, self.house, self.voltage = amps, house, voltage
         self.base, self.allowed = base, allowed
+        self._track_day_max(now, amps, house)
         self.car_w = car_w
         self._count(now, car_w)
 

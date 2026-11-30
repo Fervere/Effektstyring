@@ -648,3 +648,20 @@ async def test_no_shedding_when_hour_fits_in_kwh(
         await wait(hass, freezer, 5, 6750 + i % 2)
     assert load.level == 0
     assert not any(c[0] == "turn_off" for c in calls)
+
+
+async def test_day_max_resets_at_midnight(hass, load_entry, freezer):
+    load = load_entry.runtime_data.load
+    await wait(hass, freezer, 30, 3000)
+    await wait(hass, freezer, 30, 6000)
+    await wait(hass, freezer, 30, 2000)
+    assert load.day_max["house"] == pytest.approx(6000, abs=1)
+    assert load.day_max["amps"] == pytest.approx(6000 / V, abs=0.1)
+    first = load.day_max["house_t"]
+    # Ny dag: starter på nytt
+    day = load.day_max["day"]
+    freezer.move_to("2026-12-03 12:00:05+00:00")
+    await wait(hass, freezer, 30, 2500)
+    assert load.day_max["day"] != day
+    assert load.day_max["house"] == pytest.approx(2500, abs=1)
+    assert load.day_max["house_t"] != first

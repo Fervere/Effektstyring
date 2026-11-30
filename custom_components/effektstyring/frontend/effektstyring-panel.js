@@ -7,7 +7,6 @@
 const INFO_EVERY = 20000;
 const HISTORY_EVERY = 300000;
 const RENDER_MIN_GAP = 1000;
-const PEAK_WINDOW = 15 * 60 * 1000;
 const VIEWS = { "/innstillinger": "settings", "/lading": "charge", "/grafer": "graphs", "/kostnad": "cost" };
 const PATHS = { settings: "/innstillinger", charge: "/lading", graphs: "/grafer", cost: "/kostnad", "": "" };
 const GRAPH_COLORS = ["#2196f3", "#ff9800", "#4caf50", "#e91e63", "#9c27b0", "#00bcd4", "#795548", "#607d8b", "#cddc39", "#ff5722"];
@@ -32,12 +31,6 @@ const HOLDS = {
   soft_limit: "sparer kall",
   pause: "pause fra Easee",
   step: "mindre enn minste steg",
-};
-// Historikk som fyller «høyeste siste 15 min» når siden åpnes
-const PEAK_SEED = {
-  house: (e) => e?.sources.house,
-  amps: (e) => e?.sources.current,
-  hour: (e) => e?.entities.hour_projected,
 };
 
 const REASONS = {
@@ -287,7 +280,6 @@ class EffektstyringPanel extends HTMLElement {
           .filter((p) => Number.isFinite(p[0]));
       }
       this._history = history;
-      this._peaks = null; // fylles på nytt fra historikken
     } catch (err) {
       // Historikk er ikke tilgjengelig (recorder av): grafene viser bare levende verdier
       this._history = this._history || {};
@@ -669,24 +661,6 @@ class EffektstyringPanel extends HTMLElement {
   // ------------------------------------------------------------------ kort: nå
 
   // Høyeste verdi siste 15 min: fra historikken, så fra hver oppdatering
-  _peak(key, value, since = 0) {
-    const now = Date.now();
-    const keep = Math.max(now - PEAK_WINDOW, since);
-    let list = this._peaks?.[key];
-    if (!this._peaks) this._peaks = {};
-    if (!list) {
-      list = this._peaks[key] = [];
-      const id = PEAK_SEED[key]?.(this.entry);
-      for (const [t, v] of (id && this._history[id]) || []) if (t >= now - PEAK_WINDOW && v !== null) list.push([t, v]);
-    }
-    if (value !== null && value !== undefined && Number.isFinite(value)) {
-      const last = list[list.length - 1];
-      if (!last || last[1] !== value || now - last[0] > 5000) list.push([now, value]);
-    }
-    while (list.length && list[0][0] < keep) list.shift();
-    return list.length ? Math.max(...list.map((p) => p[1])) : null;
-  }
-
   _cardNow(e) {
     const house = this._val(e.sources.house) ?? e.measured.house_w;
     const allowed = this._val(e.entities.allowed_power) ?? e.measured.allowed_w;
@@ -701,13 +675,18 @@ class EffektstyringPanel extends HTMLElement {
     const t = e.tariff;
     const hourRate = e.measured.hour_rate_w ?? null;
     const hourBar = t && hourEst !== null ? Math.min(hourEst / Math.max(t.hour_allows, 0.01), 1.2) : null;
-    const hourStart = new Date();
-    hourStart.setMinutes(0, 0, 0);
-    const houseMax = this._peak("house", house);
-    const ampsLive = Math.max(this._val(e.sources.current) ?? 0, house !== null ? house / (e.measured.voltage || 230) : 0) || amps;
-    const ampsMax = this._peak("amps", ampsLive);
-    const estMax = this._peak("hour", hourEst, hourStart.getTime());
-    const peakText = (v, f) => (v === null ? "" : `Høyeste siste 15 min: ${f(v)}`);
+    // Høyeste i dag (fra midnatt), husket av integrasjonen
+    const dm = e.measured.day_max || {};
+    const top = (stored, live) => {
+      const vals = [stored, live].filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+      return vals.length ? Math.max(...vals) : null;
+    };
+    const houseMax = top(dm.house, house);
+    const ampsMax = top(dm.amps, amps);
+    const todayKey = new Date().toLocaleDateString("sv-SE");
+    const estMax = (e.daily_peaks || {})[todayKey] ?? null;
+    const at = (iso) => (iso ? ` kl. ${clock(new Date(iso))}` : "");
+    const peakText = (v, f, iso) => (v === null ? "" : `Høyeste i dag: ${f(v)}${at(iso)}`);
     const out = (e.order || ["low", "medium"]).slice(0, level).map((x) => ORDER_NAMES[x] || x);
     const levelText = out.length ? `Ute: ${out.join(", ")}` : "Ingen laster ute";
     return `<section class="card wide now">
@@ -717,21 +696,21 @@ class EffektstyringPanel extends HTMLElement {
           <div class="label">Forbruk</div>
           <div class="value">${kw(house)}</div>
           <div class="muted">av ${kw(allowed)} tillatt · ${limitBy}</div>
-          ${meter(share, share > 1 ? "bad" : share > 0.85 ? "warn" : "ok", allowed && houseMax !== null ? houseMax / allowed : null, peakText(houseMax, kw))}
+          ${meter(share, share > 1 ? "bad" : share > 0.85 ? "warn" : "ok", allowed && houseMax !== null ? houseMax / allowed : null, peakText(houseMax, kw, houseMax === dm.house ? dm.house_t : null))}
           <div class="row-split inline"><span>Ledig</span><b class="${free !== null && free < 0 ? "neg" : ""}">${kw(free)}</b></div>
         </div>
         <div class="big">
           <div class="label">Strøm mot sikring</div>
           <div class="value">${fmt(amps, 1, "A")}</div>
           <div class="muted">sikring ${fmt(e.fuse, 0, "A")} · ${levelText}</div>
-          ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok", ampsMax !== null ? ampsMax / e.fuse : null, peakText(ampsMax, (v) => fmt(v, 1, "A")))}
+          ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok", ampsMax !== null ? ampsMax / e.fuse : null, peakText(ampsMax, (v) => fmt(v, 1, "A"), ampsMax === dm.amps ? dm.amps_t : null))}
           <div class="row-split inline"><span>Spenning</span><b>${fmt(e.measured.voltage, 0, "V")}</b></div>
         </div>
         <div class="big">
           <div class="label">Denne timen</div>
           <div class="value">${fmt(hourUsed, 2, "kWh")}</div>
           <div class="muted">estimat ${fmt(hourEst, 2, "kWh")}${t ? ` · tåler ${fmt(t.hour_allows, 2, "kWh")}` : ""}${hourRate !== null ? ` · ${fmt(hourRate / 1000, 1, "kW")} resten av timen` : ""}</div>
-          ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok", estMax !== null ? estMax / Math.max(t.hour_allows, 0.01) : null, peakText(estMax, (v) => `estimat ${fmt(v, 2, "kWh")}`)) : ""}
+          ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok", estMax !== null ? estMax / Math.max(t.hour_allows, 0.01) : null, peakText(estMax, (v) => `hele time ${fmt(v, 2, "kWh")}`)) : ""}
           <div class="row-split inline"><span>Kapasitetstrinn</span><b>${t ? `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}` : "–"}</b>${t ? `<button class="link-btn" data-action="open-cost" title="${esc(t.reason)}">Kostnad<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>
         </div>
       </div>

@@ -318,6 +318,9 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "voltage": load.voltage,
             "fault": load.fault,
             "hour_rate_w": load.hour_rate,
+            "day_max": load.day_max
+            if load.day_max.get("day") == dt_util.now().date().isoformat()
+            else {},
         },
         "cost": {
             **c.cost.summary(dt_util.now()),
