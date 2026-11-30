@@ -18,14 +18,15 @@ import voluptuous as vol
 from .comfort import parse_time
 from .config_flow import NOTIFY_LISTS, OPTION_SECTIONS, _notify_list, tier_options
 from .const import (
+    CONF_NORGES_SENSOR,
     CONF_SPOT,
     DEFAULTS,
     DOMAIN,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
+    OPT_FIXED_FEE,
     OPT_MAX_TIER,
     OPT_NORGES_CAP,
-    OPT_NORGESPRIS,
     OPT_SPOT_VAT,
     OPT_TIER_PRICES,
     OPT_TIERS,
@@ -324,12 +325,19 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         },
         "cost": {
             **c.cost.summary(dt_util.now()),
+            "has_spot": bool(c.data.get(CONF_SPOT)),
             "spot_now": c.spot_price,
-            "norgespris": float(c.option(OPT_NORGESPRIS)),
+            "norgespris": c.norgespris,
+            "norges_sensor": bool(c.data.get(CONF_NORGES_SENSOR)),
             "cap": float(c.option(OPT_NORGES_CAP)),
             "vat": bool(c.option(OPT_SPOT_VAT)),
+            "fixed_fee": float(c.option(OPT_FIXED_FEE)),
+            "names": {
+                **{k: name for k, (_s, name) in c.consumers().items()},
+                "rest": "Resten av huset",
+            },
         }
-        if c.data.get(CONF_SPOT)
+        if c.house_source
         else None,
         "level": load.level,
         "health": load.health.as_list(),

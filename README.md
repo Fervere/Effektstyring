@@ -111,7 +111,21 @@ riktige. Kostnad-siden viser i dag, denne og forrige måned, hva du har spart (e
 | Tak for Norgespris per måned | 5000 kWh. Forbruk over taket koster spotpris i begge regnestykkene |
 | Legg til mva på spotprisen | Av. Slå på hvis sensoren viser pris uten mva |
 
-Bare selve strømprisen sammenlignes; nettleie og påslag er like i begge. Statistikken starter når sensoren er valgt.
+Med bare spotpris og fast Norgespris sammenlignes selve strømprisen. Vil du ha hele prisen, velg sensorer med alt
+inkludert (nettleiens energiledd, avgifter, påslag og strømstøtte) både for **Spotpris** og **Norgespris (valgfritt)**
+under Konfigurer på nytt. Da blir estimatet for strømregningen nesten hele regningen; legg inn **Fastledd i
+nettleien** (kr/mnd) under ⚙ → Kapasitetsledd for resten. Statistikken starter når husets effektsensor er valgt.
+
+### Hva bruker mest
+
+Kostnad-fanen viser kWh og kr per forbruker i dag, denne og forrige måned, sortert etter kr eller kWh. Ovner
+(med effektsensor), bereder og billader tas med automatisk; flere apparater velges under Konfigurer på nytt →
+**Forbrukere å følge** (effektsensorer i W, f.eks. en smartplugg på vaskemaskinen). «Resten av huset» er husets
+forbruk minus forbrukerne. Hver forbruker får samme pris per kWh som huset hadde det minuttet.
+
+Sensorene `sensor.effektstyring_stromkostnad_i_dag` og `_stromkostnad_maned` har kostnad per forbruker som
+attributter, og `_spart_norgespris_maned` viser hva Norgespris har spart denne måneden (krever spotpris).
+Til Energi-dashbordet bør kWh komme fra målerens egen teller (HAN) og pluggenes egne kWh-sensorer.
 
 ### Tidslinje og av/på-statistikk
 

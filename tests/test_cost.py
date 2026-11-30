@@ -92,3 +92,75 @@ async def test_cost_from_house_meter(hass, calls, freezer):
     # Minst 3 kWh på 30 minutter med 6 kW (timen før start er estimert)
     assert today["kwh"] > 2.9
     assert abs(today["saved"] - today["kwh"] * 1.0) < 0.05
+
+
+def test_without_spot_and_consumers():
+    c = CostTracker()
+    # Uten spotpris: bare Norgespris, ingen «spart»
+    c.add(at(5), 2, None, 0.5, 5000, False, {"water": 0.5, "climate.stue": 1.0})
+    s = c.summary(at(5))
+    assert s["today"]["norges"] == 1.0
+    assert s["today"]["saved"] is None
+    uses = s["uses"]["today"]
+    assert uses["water"] == {"kwh": 0.5, "kr": 0.25}
+    assert uses["climate.stue"]["kr"] == 0.5
+    assert uses["rest"]["kwh"] == 0.5
+    # Forbrukere over huset skaleres ned, resten blir 0
+    c.add(at(5), 1, 1.0, 0.5, 5000, False, {"water": 2.0})
+    uses = c.summary(at(5))["uses"]["today"]
+    assert uses["water"]["kwh"] == 1.5
+    assert uses["rest"]["kwh"] == 0.5
+    # Spart regnes bare for minuttene med spotpris
+    assert c.summary(at(5))["today"]["saved"] == 0.5
+    assert c.total(at(5), "month", "norges") == 1.5
+
+
+def test_restore_old_format():
+    c = CostTracker()
+    c.restore(
+        {
+            "days": {"2026-11-05": {"kwh": 10, "norges": 5, "spot": 12}},
+            "months": {"2026-11": {"kwh": 10, "norges": 5, "spot": 12}},
+        }
+    )
+    assert c.summary(at(5))["month"]["saved"] == 7.0
+
+
+async def test_consumers_and_sensors(hass, calls, freezer):
+    set_heater(hass, "climate.stue", "off")
+    set_power(hass, "sensor.hus", 3000)
+    hass.states.async_set(
+        "sensor.vask", "1000", {"unit_of_measurement": "W", "device_class": "power"}
+    )
+    hass.states.async_set("sensor.np", "1.20", {"unit_of_measurement": "NOK/kWh"})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Effektstyring",
+        version=2,
+        data={
+            "heaters": ["climate.stue"],
+            "house_power": "sensor.hus",
+            "norgespris_sensor": "sensor.np",
+            "consumers": ["sensor.vask"],
+        },
+        options={**DEFAULTS, "grid_fixed_fee": 300},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    c = entry.runtime_data
+    assert c.norgespris == 1.2
+    for i in range(20):
+        freezer.tick(timedelta(seconds=60))
+        set_power(hass, "sensor.hus", 3000 + i % 2)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    uses = c.cost.uses(dt_util.utcnow(), "today")
+    # Vaskemaskinen: 1 kW i ca. 19 minutter
+    assert 0.28 < uses["sensor.vask"]["kwh"] < 0.34
+    assert abs(uses["sensor.vask"]["kr"] - uses["sensor.vask"]["kwh"] * 1.2) < 0.01
+    assert uses["rest"]["kwh"] > uses["sensor.vask"]["kwh"]
+    state = hass.states.get("sensor.effektstyring_stromkostnad_i_dag")
+    assert float(state.state) > 0
+    assert "sensor.vask" in state.attributes or "Resten av huset" in state.attributes
+    assert hass.states.get("sensor.effektstyring_spart_norgespris_maned") is None

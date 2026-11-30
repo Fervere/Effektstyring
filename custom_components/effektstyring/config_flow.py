@@ -22,6 +22,7 @@ from .const import (
     CONF_CHARGER_POWER,
     CONF_CHARGER_STATUS,
     CONF_COMFORT,
+    CONF_CONSUMERS,
     CONF_CURRENT,
     CONF_FUSE,
     CONF_HEATER_POWER,
@@ -29,6 +30,7 @@ from .const import (
     CONF_HOUSE_POWER,
     CONF_LABEL_LOW,
     CONF_LABEL_MEDIUM,
+    CONF_NORGES_SENSOR,
     CONF_PRICE,
     CONF_SETBACK_ENTITIES,
     CONF_SOC,
@@ -58,6 +60,7 @@ from .const import (
     OPT_COLD_LIMIT,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
+    OPT_FIXED_FEE,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
@@ -117,6 +120,10 @@ SENSOR_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_HOUSE_POWER): _entities("sensor", device_class="power"),
         vol.Optional(CONF_SPOT): _entities("sensor"),
+        vol.Optional(CONF_NORGES_SENSOR): _entities("sensor"),
+        vol.Optional(CONF_CONSUMERS): _entities(
+            "sensor", device_class="power", multiple=True
+        ),
     }
 )
 
@@ -432,6 +439,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "tariff": {
         OPT_TIERS: _text(),
         OPT_TIER_PRICES: _text(),
+        OPT_FIXED_FEE: _number(0, 5000, 1, "kr"),
         OPT_NORGESPRIS: _number(0, 5, 0.01, "kr/kWh"),
         OPT_NORGES_CAP: _number(0, 100000, 100, "kWh"),
         OPT_SPOT_VAT: selector.BooleanSelector(),

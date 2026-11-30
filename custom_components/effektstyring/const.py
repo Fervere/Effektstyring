@@ -200,7 +200,17 @@ HEATER_MODES = ("auto", "on", "off")
 
 # Norgespris mot spotpris
 CONF_SPOT = "spot_sensor"
+CONF_NORGES_SENSOR = "norgespris_sensor"
+CONF_CONSUMERS = "consumers"
+OPT_FIXED_FEE = "grid_fixed_fee"
 OPT_NORGESPRIS = "norgespris"
 OPT_NORGES_CAP = "norgespris_cap"
 OPT_SPOT_VAT = "spot_vat"
-DEFAULTS.update({OPT_NORGESPRIS: 0.5, OPT_NORGES_CAP: 5000.0, OPT_SPOT_VAT: False})
+DEFAULTS.update(
+    {
+        OPT_FIXED_FEE: 0.0,
+        OPT_NORGESPRIS: 0.5,
+        OPT_NORGES_CAP: 5000.0,
+        OPT_SPOT_VAT: False,
+    }
+)

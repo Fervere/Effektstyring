@@ -23,6 +23,7 @@ from homeassistant.const import (
     UnitOfPower,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -33,9 +34,11 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PowerConverter
 
 from .const import (
+    CONF_CONSUMERS,
     CONF_HEATER_POWER,
     CONF_HEATERS,
     CONF_HOUSE_POWER,
+    CONF_NORGES_SENSOR,
     CONF_SPOT,
     DEFAULTS,
     DOMAIN,
@@ -206,6 +209,7 @@ class RotationController:
         self.hour = HourMeter()
         self.cost = CostTracker()
         self._hour_seen: tuple[datetime | None, float] = (None, 0.0)
+        self._cost_last: datetime | None = None
         # Laststyringen (load.LoadController) settes av __init__.py
         self.load: Any = None
         # Ovnene i én liste etter avvik
@@ -479,16 +483,67 @@ class RotationController:
             self.hour.update(now, self.house_power)
             self._add_cost(now)
 
-    @property
-    def spot_price(self) -> float | None:
-        """Spotprisen nå i kr/kWh (øre regnes om)."""
-        source = self.data.get(CONF_SPOT)
+    def _price(self, source: str | None) -> float | None:
+        """Pris i kr/kWh fra en sensor (øre regnes om)."""
         state = self.hass.states.get(source) if source else None
         value = _number(state.state) if state is not None else None
         if value is None:
             return None
         unit = str(state.attributes.get("unit_of_measurement") or "").lower()
         return value / 100 if unit.startswith("øre") else value
+
+    @property
+    def spot_price(self) -> float | None:
+        """Spotprisen nå i kr/kWh."""
+        return self._price(self.data.get(CONF_SPOT))
+
+    @property
+    def norgespris(self) -> float | None:
+        """Norgespris nå: fra sensoren hvis valgt, ellers innstillingen."""
+        if self.data.get(CONF_NORGES_SENSOR):
+            return self._price(self.data[CONF_NORGES_SENSOR])
+        return float(self.option(OPT_NORGESPRIS))
+
+    def consumers(self) -> dict[str, tuple[str, str]]:
+        """Forbrukere med effektsensor: nøkkel -> (sensor, navn)."""
+        out: dict[str, tuple[str, str]] = {}
+        load = self.load
+        for heater in self.heaters.values():
+            if heater.power_source:
+                name = load.name(heater.entity_id) if load else heater.entity_id
+                out[heater.entity_id] = (heater.power_source, name)
+        if load is not None and load.water.power_source:
+            out["water"] = (load.water.power_source, "Bereder")
+        if load is not None and load.charger_power_source:
+            out["charger"] = (load.charger_power_source, "Billader")
+        used = {source for source, _ in out.values()}
+        for source in self.data.get(CONF_CONSUMERS) or []:
+            if source not in used:
+                out[source] = (source, self._device_name(source))
+        return out
+
+    def _device_name(self, entity_id: str) -> str:
+        """Enhetens navn (f.eks. «Vaskemaskin»), ellers sensorens."""
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is not None and entry.device_id:
+            device = dr.async_get(self.hass).async_get(entry.device_id)
+            if device is not None and (device.name_by_user or device.name):
+                return device.name_by_user or device.name
+        state = self.hass.states.get(entity_id)
+        return state.name if state else entity_id
+
+    def _consumer_kwh(self, now: datetime) -> dict[str, float]:
+        """kWh per forbruker siden forrige minutt."""
+        last, self._cost_last = self._cost_last, now
+        if last is None:
+            return {}
+        hours = min((now - last).total_seconds(), 300) / 3600
+        result = {}
+        for key, (source, _name) in self.consumers().items():
+            power = self._power_of(source)
+            if power is not None and power > 0:
+                result[key] = power / 1000 * hours
+        return result
 
     def _add_cost(self, now: datetime) -> None:
         """Forbruket siden sist, med prisen nå."""
@@ -501,14 +556,16 @@ class RotationController:
         else:
             used = hour.energy
         self._hour_seen = (hour.hour_start, hour.energy)
-        if self.data.get(CONF_SPOT) and 0 < used < 50:
+        parts = self._consumer_kwh(now)
+        if 0 < used < 50:
             self.cost.add(
                 now,
                 used,
                 self.spot_price,
-                float(self.option(OPT_NORGESPRIS)),
+                self.norgespris,
                 float(self.option(OPT_NORGES_CAP)),
                 bool(self.option(OPT_SPOT_VAT)),
+                parts,
             )
 
     # ------------------------------------------------------------------ avvik

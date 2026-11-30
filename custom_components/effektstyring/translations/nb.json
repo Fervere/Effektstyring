@@ -15,11 +15,15 @@
         "title": "Sensorer (valgfritt)",
         "data": {
           "house_power": "Husets totale effekt",
-          "spot_sensor": "Spotpris"
+          "spot_sensor": "Spotpris",
+          "norgespris_sensor": "Norgespris (valgfritt)",
+          "consumers": "Forbrukere å følge"
         },
         "data_description": {
           "house_power": "F.eks. import fra AMS-måleren. Gir timesforbruk og varsel om effekttopp.",
-          "spot_sensor": "Sensor med spotprisen i kr/kWh (eller øre/kWh). Brukes til å sammenligne med Norgespris på Kostnad-siden."
+          "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
+          "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
+          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk."
         }
       },
       "reconfigure": {
@@ -44,7 +48,9 @@
           "comfort_entity": "Varmepumpe (komfortplan)",
           "setback_entities": "Nattsenk mens bilen lader",
           "price_sensor": "Strømpris (valgfri)",
-          "spot_sensor": "Spotpris"
+          "spot_sensor": "Spotpris",
+          "norgespris_sensor": "Norgespris (valgfritt)",
+          "consumers": "Forbrukere å følge"
         },
         "data_description": {
           "heaters": "Ovnene som styres. De med størst avvik under settpunktet slås på først, opp til effektgrensen.",
@@ -66,7 +72,9 @@
           "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
           "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres.",
           "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen.",
-          "spot_sensor": "Sensor med spotprisen i kr/kWh (eller øre/kWh). Brukes til å sammenligne med Norgespris på Kostnad-siden."
+          "spot_sensor": "Pris i kr/kWh (eller øre). Kan være bare strømmen, eller alt inkludert (nettleie, avgifter, påslag og strømstøtte). Velg i så fall det samme for Norgespris.",
+          "norgespris_sensor": "Sensor med prisen du betaler med Norgespris, f.eks. alt inkludert. Uten den brukes fast pris fra innstillingene.",
+          "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk."
         }
       },
       "load": {
@@ -208,14 +216,16 @@
               "tier_prices": "Trinnpriser (kr/mnd)",
               "norgespris": "Norgespris",
               "norgespris_cap": "Tak for Norgespris per måned",
-              "spot_vat": "Legg til mva på spotprisen"
+              "spot_vat": "Legg til mva på spotprisen",
+              "grid_fixed_fee": "Fastledd i nettleien"
             },
             "data_description": {
               "tiers": "Kommaseparert, fra nettselskapet. F.eks. 2,5,10,15,20.",
               "tier_prices": "Én mer enn grensene. F.eks. 170,290,465,715,965,1215.",
-              "norgespris": "Kr/kWh med mva. 0,50 i 2025–2026 (40 øre + mva).",
+              "norgespris": "Kr/kWh med mva, brukes når Norgespris-sensor ikke er valgt. 0,50 i 2025–2026 (40 øre + mva).",
               "norgespris_cap": "Forbruk over taket koster spotpris. 5000 kWh for bolig, 1000 for fritidsbolig.",
-              "spot_vat": "Slå på hvis spotpris-sensoren viser pris uten mva (25 % legges til)."
+              "spot_vat": "Slå på hvis spotpris-sensoren viser pris uten mva (25 % legges til).",
+              "grid_fixed_fee": "Kr per måned. Tas med i estimatet for strømregningen."
             }
           },
           "car": {
@@ -491,6 +501,15 @@
       },
       "heater_energy": {
         "name": "Ovner energi i dag"
+      },
+      "cost_today": {
+        "name": "Strømkostnad i dag"
+      },
+      "cost_month": {
+        "name": "Strømkostnad denne måneden"
+      },
+      "saved_month": {
+        "name": "Spart med Norgespris denne måneden"
       }
     },
     "binary_sensor": {

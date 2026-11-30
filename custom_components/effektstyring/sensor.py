@@ -25,6 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
+from .const import CONF_SPOT
 from .controller import RotationController
 from .entity import LoadEntity, RotationEntity, heater_name
 from .load import REASONS, LoadController
@@ -51,6 +52,15 @@ class RotationSensorDescription(SensorEntityDescription):
     object_id: str
     value: Callable[[RotationController], Any]
     attributes: Callable[[RotationController], dict[str, Any]] | None = None
+
+
+def _uses(c: RotationController, period: str) -> dict[str, Any]:
+    """Kostnad per forbruker som attributter, dyreste først."""
+    names = {k: name for k, (_s, name) in c.consumers().items()}
+    names["rest"] = "Resten av huset"
+    uses = c.cost.uses(dt_util.utcnow(), period)
+    ordered = sorted(uses.items(), key=lambda kv: -kv[1]["kr"])
+    return {names.get(k, k): round(v["kr"], 2) for k, v in ordered}
 
 
 def _share(c: RotationController) -> float | None:
@@ -198,6 +208,41 @@ def _descriptions(
                 ),
             ),
         ]
+        # Kostnad: monetary uten state_class, nullstilles ved ny dag/måned
+        items += [
+            RotationSensorDescription(
+                key="cost_today",
+                object_id="stromkostnad_i_dag",
+                translation_key="cost_today",
+                device_class=SensorDeviceClass.MONETARY,
+                native_unit_of_measurement="NOK",
+                suggested_display_precision=2,
+                value=lambda c: c.cost.total(dt_util.utcnow(), "today", "norges"),
+                attributes=lambda c: _uses(c, "today"),
+            ),
+            RotationSensorDescription(
+                key="cost_month",
+                object_id="stromkostnad_maned",
+                translation_key="cost_month",
+                device_class=SensorDeviceClass.MONETARY,
+                native_unit_of_measurement="NOK",
+                suggested_display_precision=0,
+                value=lambda c: c.cost.total(dt_util.utcnow(), "month", "norges"),
+                attributes=lambda c: _uses(c, "month"),
+            ),
+        ]
+        if c.data.get(CONF_SPOT):
+            items.append(
+                RotationSensorDescription(
+                    key="saved_month",
+                    object_id="spart_norgespris_maned",
+                    translation_key="saved_month",
+                    device_class=SensorDeviceClass.MONETARY,
+                    native_unit_of_measurement="NOK",
+                    suggested_display_precision=0,
+                    value=lambda c: c.cost.total(dt_util.utcnow(), "month", "saved"),
+                )
+            )
     return items
 
 

@@ -400,6 +400,14 @@ class EffektstyringPanel extends HTMLElement {
       case "open-tiers":
         this._showView("tiers");
         break;
+      case "use-period":
+        this._usePeriod = data.value;
+        this._schedule(true);
+        break;
+      case "use-sort":
+        this._useSort = data.value;
+        this._schedule(true);
+        break;
       case "tab":
         this._showView(data.view || "");
         break;
@@ -1573,14 +1581,51 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _costPage(e) {
-    const parts = [this._cardEstimate(e), e.cost ? this._cardNorges(e) : this._cardNoSpot()].filter(Boolean);
+    const parts = [this._cardEstimate(e), this._cardUses(e), e.cost?.has_spot ? this._cardNorges(e) : this._cardNoSpot()].filter(Boolean);
     return `<div class="grid">${parts.join("")}</div>`;
+  }
+
+  _cardUses(e) {
+    const c = e.cost;
+    if (!c) return "";
+    const period = this._usePeriod || "month";
+    const sort = this._useSort || "kr";
+    const rows = Object.entries(c.uses?.[period] || {})
+      .filter(([, v]) => v.kwh > 0.0005)
+      .map(([k, v]) => ({ key: k, name: c.names?.[k] || k, ...v }));
+    const rest = rows.filter((x) => x.key === "rest");
+    const list = rows.filter((x) => x.key !== "rest").sort((a, b) => b[sort] - a[sort]);
+    const all = [...list, ...rest];
+    const total = all.reduce((s, x) => s + x[sort], 0);
+    const top = Math.max(0, ...all.map((x) => x[sort]));
+    const seg = (name, items, cur) =>
+      `<div class="seg-btns">${items
+        .map(([v, label]) => `<button class="${v === cur ? "active" : ""}" data-action="${name}" data-value="${v}">${label}</button>`)
+        .join("")}</div>`;
+    const body = all.length
+      ? `<div class="uses">${all
+          .map((x) => {
+            const share = total > 0 ? (x[sort] / total) * 100 : 0;
+            const width = top > 0 ? (x[sort] / top) * 100 : 0;
+            return `<div class="use ${x.key === "rest" ? "rest" : ""}">
+              <div class="use-head"><span>${esc(x.name)}</span><b>${sort === "kr" ? fmt(x.kr, 0, "kr") : fmt(x.kwh, 1, "kWh")}</b><small>${fmt(share, 0, "%")}</small></div>
+              <div class="use-bar"><div style="width:${width.toFixed(1)}%"></div></div>
+              <small class="muted">${sort === "kr" ? fmt(x.kwh, 1, "kWh") : fmt(x.kr, 0, "kr")}</small>
+            </div>`;
+          })
+          .join("")}</div>`
+      : `<div class="nodata">Ingen målinger for perioden ennå</div>`;
+    return `<section class="card wide">
+      <header><ha-icon icon="mdi:podium"></ha-icon><h2>Hva bruker mest</h2><span class="spacer"></span>${seg("use-period", [["today", "I dag"], ["month", "Måned"], ["last_month", "Forrige"]], period)}${seg("use-sort", [["kr", "kr"], ["kwh", "kWh"]], sort)}</header>
+      ${body}
+      <p class="muted small top-gap">Ovner, bereder og lader tas med automatisk. Flere apparater velges under Konfigurer på nytt → Forbrukere å følge. «Resten av huset» er det som ikke måles for seg.</p>
+    </section>`;
   }
 
   _cardNoSpot() {
     return `<section class="card wide">
       <header><ha-icon icon="mdi:cash-multiple"></ha-icon><h2>Norgespris mot spotpris</h2></header>
-      <p>Velg en spotpris-sensor for å se hva Norgespris sparer deg, og hva strømmen koster denne måneden.</p>
+      <p>Velg en spotpris-sensor for å se hva Norgespris sparer deg mot spotpris.</p>
       <p class="muted small">Innstillinger → Enheter og tjenester → Effektstyring → ⋮ → Konfigurer på nytt → Spotpris</p>
       <div class="controls"><a class="text-btn" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog"></ha-icon> Åpne integrasjonen</a></div>
     </section>`;
@@ -1598,18 +1643,20 @@ class EffektstyringPanel extends HTMLElement {
     const energyFull = energy !== null && factor ? energy * factor : null;
     const kwhFull = m && factor ? m.kwh * factor : null;
     const cap = t ? t.cost : null;
-    const sum = (a, b) => (a === null && b === null ? null : (a || 0) + (b || 0));
+    const fee = e.cost?.fixed_fee || null;
+    const sum = (...v) => (v.every((x) => x === null) ? null : v.reduce((a, x) => a + (x || 0), 0));
     const row = (label, so, full, note = "") =>
       `<div class="est-row"><span>${label}${note ? `<small>${note}</small>` : ""}</span><b>${so === null ? "–" : fmt(so, 0, "kr")}</b><b>${full === null ? "–" : fmt(full, 0, "kr")}</b></div>`;
     return `<section class="card wide">
       <header><ha-icon icon="mdi:calculator-variant-outline"></ha-icon><h2>Strømregning ${now.toLocaleDateString("nb-NO", { month: "long" })}</h2><span class="muted">estimat</span></header>
       <div class="est">
         <div class="est-row head"><span></span><span>Så langt</span><span>Hele måneden</span></div>
-        ${row("Strøm med Norgespris", energy, energyFull, m ? `${fmt(m.kwh, 0, "kWh")} så langt${kwhFull ? ` · ca. ${fmt(kwhFull, 0, "kWh")} totalt` : ""}` : "krever spotpris-sensor")}
+        ${row("Strøm med Norgespris", energy, energyFull, m ? `${fmt(m.kwh, 0, "kWh")} så langt${kwhFull ? ` · ca. ${fmt(kwhFull, 0, "kWh")} totalt` : ""}` : "måles fra nå")}
         ${row("Kapasitetsledd", cap, cap, t ? esc(t.label) : "")}
-        <div class="est-row total"><span>Sum</span><b>${fmt(sum(energy, cap), 0, "kr")}</b><b>${fmt(sum(energyFull, cap), 0, "kr")}</b></div>
+        ${fee ? row("Fastledd", fee, fee) : ""}
+        <div class="est-row total"><span>Sum</span><b>${fmt(sum(energy, cap, fee), 0, "kr")}</b><b>${fmt(sum(energyFull, cap, fee), 0, "kr")}</b></div>
       </div>
-      <p class="muted small top-gap">Hele måneden er regnet ut fra forbruket så langt. Energiledd og fastledd i nettleien, påslag og strømstøtte er ikke med. Kapasitetsleddet er trinnet du er i nå, og kan bli høyere.</p>
+      <p class="muted small top-gap">Hele måneden er regnet ut fra forbruket så langt. ${e.cost?.norges_sensor ? "Strømprisen er fra Norgespris-sensoren, så det som er med i den er med her." : "Bare Norgespris-prisen: energiledd, avgifter og påslag er ikke med. Velg en Norgespris-sensor med alt inkludert for hele regningen."}${fee ? "" : " Fastleddet kan legges inn under ⚙ → Kapasitetsledd."} Kapasitetsleddet er trinnet du er i nå, og kan bli høyere.</p>
     </section>`;
   }
 
@@ -1665,7 +1712,9 @@ class EffektstyringPanel extends HTMLElement {
     if (!c) return "";
     const col = (title, b) =>
       b
-        ? `<div class="cost-col"><span>${title}</span><b class="${b.saved >= 0 ? "pos" : "neg"}">${b.saved >= 0 ? "spart " : "tapt "}${fmt(Math.abs(b.saved), 0, "kr")}</b><small>${fmt(b.kwh, 0, "kWh")} · Norgespris ${fmt(b.norges, 0, "kr")} · spot ${fmt(b.spot, 0, "kr")}</small></div>`
+        ? b.saved === null || b.saved === undefined
+          ? `<div class="cost-col"><span>${title}</span><b>–</b><small>${fmt(b.kwh, 0, "kWh")} · Norgespris ${fmt(b.norges, 0, "kr")}</small></div>`
+          : `<div class="cost-col"><span>${title}</span><b class="${b.saved >= 0 ? "pos" : "neg"}">${b.saved >= 0 ? "spart " : "tapt "}${fmt(Math.abs(b.saved), 0, "kr")}</b><small>${fmt(b.kwh, 0, "kWh")} · Norgespris ${fmt(b.norges, 0, "kr")} · spot ${fmt(b.spot, 0, "kr")}</small></div>`
         : `<div class="cost-col"><span>${title}</span><b>–</b><small>ingen data ennå</small></div>`;
     let spotLine = "Spotprisen er ikke tilgjengelig";
     if (c.spot_now !== null && c.spot_now !== undefined) {
@@ -1675,7 +1724,7 @@ class EffektstyringPanel extends HTMLElement {
     }
     const capLeft = c.month && c.cap > 0 ? c.cap - c.month.kwh : null;
     return `<section class="card wide">
-      <header><ha-icon icon="mdi:cash-multiple"></ha-icon><h2>Norgespris mot spotpris</h2><span class="muted">bare strømmen, uten nettleie og påslag</span></header>
+      <header><ha-icon icon="mdi:cash-multiple"></ha-icon><h2>Norgespris mot spotpris</h2><span class="muted">${c.norges_sensor ? "med prisene fra sensorene" : "bare strømprisen"}</span></header>
       <p class="muted small">${esc(spotLine)}${capLeft !== null ? ` · ${fmt(Math.max(0, capLeft), 0, "kWh")} igjen av taket denne måneden` : ""}</p>
       <div class="cost-cols">${col("I dag", c.today)}${col("Denne måneden", c.month)}${col("Forrige måned", c.last_month)}</div>
       ${this._savedChart(c)}
@@ -1686,7 +1735,7 @@ class EffektstyringPanel extends HTMLElement {
     const now = new Date();
     const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const values = {};
-    for (const [d, v] of Object.entries(c.days || {})) values[Number(d.slice(8, 10))] = v;
+    for (const [d, v] of Object.entries(c.days || {})) if (v.saved !== null && v.saved !== undefined) values[Number(d.slice(8, 10))] = v;
     if (!Object.keys(values).length) return `<div class="nodata">Søylene per døgn kommer når det er målt en stund</div>`;
     const w = this._chartWidth();
     const height = 160;
@@ -1988,6 +2037,18 @@ const CSS = `
 .tab { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 10px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--app-header-text-color, var(--secondary-text-color)); opacity: .75; font: inherit; font-size: 14px; cursor: pointer; --mdc-icon-size: 18px; }
 .tab:hover { opacity: 1; }
 .tab.active { opacity: 1; border-bottom-color: var(--primary-color); color: var(--app-header-text-color, var(--primary-text-color)); font-weight: 500; }
+.seg-btns { display: inline-flex; border: 1px solid var(--es-line); border-radius: 8px; overflow: hidden; margin-left: 6px; }
+.seg-btns button { border: 0; background: none; padding: 4px 10px; font: inherit; font-size: 12px; color: var(--es-muted); cursor: pointer; }
+.seg-btns button.active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); color: var(--primary-text-color); font-weight: 500; }
+.uses { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 24px; margin-top: 4px; }
+.use-head { display: flex; align-items: baseline; gap: 8px; }
+.use-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.use-head b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.use-head small { width: 36px; text-align: right; color: var(--es-muted); }
+.use-bar { height: 6px; margin: 4px 0 2px; border-radius: 3px; background: var(--es-line); overflow: hidden; }
+.use-bar div { height: 100%; border-radius: 3px; background: var(--es-house); }
+.use.rest .use-bar div { background: color-mix(in srgb, var(--es-house) 35%, transparent); }
+.use small.muted { font-size: 12px; }
 .est { display: grid; gap: 2px; }
 .est-row { display: grid; grid-template-columns: 1fr 100px 110px; gap: 8px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--es-line); }
 .est-row > :not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }

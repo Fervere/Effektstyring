@@ -103,6 +103,15 @@
       },
       "deviation_avg": {
         "default": "mdi:thermometer-alert"
+      },
+      "cost_today": {
+        "default": "mdi:cash"
+      },
+      "cost_month": {
+        "default": "mdi:cash-multiple"
+      },
+      "saved_month": {
+        "default": "mdi:piggy-bank-outline"
       }
     },
     "number": {

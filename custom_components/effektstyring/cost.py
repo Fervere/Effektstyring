@@ -1,9 +1,13 @@
-"""Hva strømmen koster med Norgespris, og hva den ville kostet med spotpris.
+"""Hva strømmen koster, med Norgespris og med spotpris, og hva som bruker mest.
 
 Forbruket tas fra timesmåleren (samme tall som kapasitetsleddet), og prisen
 leses samtidig, så 15-minutterspriser blir riktige. Norgespris gjelder opp til
-taket per måned; forbruk over taket koster spotpris i begge regnestykkene.
-Nettleie og påslag er like i begge og tas ikke med.
+taket per måned; forbruk over taket koster spotpris. Uten spotpris regnes bare
+Norgespris. Prisene kan være bare strømmen eller alt inkludert (nettleie,
+avgifter og påslag), så lenge begge regnes likt.
+
+Forbrukerne (ovner, bereder, lader og egne sensorer) får kWh fra effekten og
+samme pris per kWh som huset hadde det minuttet. «Resten» er huset minus dem.
 """
 
 from __future__ import annotations
@@ -15,70 +19,124 @@ from homeassistant.util import dt as dt_util
 
 VAT = 1.25
 KEEP_MONTHS = 13
+REST = "rest"
 
 
 def _empty() -> dict[str, float]:
-    return {"kwh": 0.0, "norges": 0.0, "spot": 0.0}
+    # norges_s: Norgespris for de minuttene spotprisen var kjent (for «spart»)
+    return {"kwh": 0.0, "norges": 0.0, "spot": 0.0, "norges_s": 0.0}
+
+
+def _previous(month: str) -> str:
+    year, mon = int(month[:4]), int(month[5:7])
+    return f"{year - 1}-12" if mon == 1 else f"{year}-{mon - 1:02d}"
 
 
 class CostTracker:
-    """Summerer kWh og kostnad per døgn og måned."""
+    """Summerer kWh og kostnad per døgn og måned, og per forbruker."""
 
     def __init__(self) -> None:
         """Tom."""
         self.days: dict[str, dict[str, float]] = {}
         self.months: dict[str, dict[str, float]] = {}
+        # Forbrukere: {dag/måned: {nøkkel: {"kwh", "kr"}}}
+        self.use_days: dict[str, dict[str, dict[str, float]]] = {}
+        self.use_months: dict[str, dict[str, dict[str, float]]] = {}
 
     def add(
         self,
         now: datetime,
         kwh: float,
         spot: float | None,
-        norgespris: float,
+        norgespris: float | None,
         cap: float,
         vat: bool,
+        consumers: dict[str, float] | None = None,
     ) -> None:
-        """Legg til forbruk med prisen nå (kr/kWh)."""
-        if kwh <= 0 or spot is None:
+        """Legg til husets forbruk med prisene nå (kr/kWh)."""
+        if kwh <= 0 or (spot is None and norgespris is None):
             return
         local = dt_util.as_local(now)
         day = local.date().isoformat()
         month = day[:7]
-        spot_price = spot * VAT if vat else spot
+        spot_price = None if spot is None else (spot * VAT if vat else spot)
         m = self.months.setdefault(month, _empty())
-        under = max(0.0, min(kwh, cap - m["kwh"])) if cap > 0 else kwh
-        norges = under * norgespris + (kwh - under) * spot_price
+        if norgespris is None:
+            norges = kwh * spot_price
+        else:
+            under = max(0.0, min(kwh, cap - m["kwh"])) if cap > 0 else kwh
+            over_price = spot_price if spot_price is not None else norgespris
+            norges = under * norgespris + (kwh - under) * over_price
         for bucket in (m, self.days.setdefault(day, _empty())):
             bucket["kwh"] += kwh
             bucket["norges"] += norges
-            bucket["spot"] += kwh * spot_price
+            if spot_price is not None:
+                bucket["spot"] += kwh * spot_price
+                bucket["norges_s"] += norges
+        self._add_consumers(day, month, kwh, norges / kwh, consumers or {})
         self._prune(month)
+
+    def _add_consumers(
+        self,
+        day: str,
+        month: str,
+        house: float,
+        price: float,
+        consumers: dict[str, float],
+    ) -> None:
+        parts = {k: max(0.0, v) for k, v in consumers.items() if v and v > 0}
+        total = sum(parts.values())
+        if total > house:
+            # Målt mer enn huset (forsinkede sensorer): skaler ned
+            parts = {k: v * house / total for k, v in parts.items()}
+            total = house
+        parts[REST] = house - total
+        for store, key in ((self.use_days, day), (self.use_months, month)):
+            bucket = store.setdefault(key, {})
+            for name, value in parts.items():
+                item = bucket.setdefault(name, {"kwh": 0.0, "kr": 0.0})
+                item["kwh"] += value
+                item["kr"] += value * price
 
     def _prune(self, month: str) -> None:
         keep = sorted(self.months)[-KEEP_MONTHS:]
         self.months = {k: self.months[k] for k in keep}
-        year, mon = int(month[:4]), int(month[5:7])
-        previous = f"{year - 1}-12" if mon == 1 else f"{year}-{mon - 1:02d}"
-        self.days = {d: v for d, v in self.days.items() if d[:7] in (month, previous)}
+        self.use_months = {k: v for k, v in self.use_months.items() if k in keep}
+        recent = (month, _previous(month))
+        self.days = {d: v for d, v in self.days.items() if d[:7] in recent}
+        self.use_days = {d: v for d, v in self.use_days.items() if d[:7] in recent}
 
     @staticmethod
-    def _round(bucket: dict[str, float] | None) -> dict[str, float] | None:
+    def _round(bucket: dict[str, float] | None) -> dict[str, Any] | None:
         if bucket is None:
             return None
+        has_spot = bucket["spot"] > 0
         return {
             "kwh": round(bucket["kwh"], 3),
             "norges": round(bucket["norges"], 2),
-            "spot": round(bucket["spot"], 2),
-            "saved": round(bucket["spot"] - bucket["norges"], 2),
+            "spot": round(bucket["spot"], 2) if has_spot else None,
+            "saved": round(bucket["spot"] - bucket["norges_s"], 2)
+            if has_spot
+            else None,
         }
 
+    @staticmethod
+    def _uses(
+        bucket: dict[str, dict[str, float]] | None,
+    ) -> dict[str, dict[str, float]]:
+        return {
+            k: {"kwh": round(v["kwh"], 3), "kr": round(v["kr"], 2)}
+            for k, v in (bucket or {}).items()
+        }
+
+    def keys(self, now: datetime) -> tuple[str, str, str]:
+        """Dag, måned og forrige måned."""
+        day = dt_util.as_local(now).date().isoformat()
+        return day, day[:7], _previous(day[:7])
+
     def summary(self, now: datetime) -> dict[str, Any]:
-        """I dag, denne og forrige måned, og døgnene i måneden."""
-        local = dt_util.as_local(now)
-        day = local.date().isoformat()
-        month = day[:7]
-        year, mon = local.year, local.month
-        previous = f"{year - 1}-12" if mon == 1 else f"{year}-{mon - 1:02d}"
+        """I dag, denne og forrige måned, døgnene i måneden og forbrukerne."""
+        day, month, previous = self.keys(now)
         return {
             "today": self._round(self.days.get(day)),
             "month": self._round(self.months.get(month)),
@@ -88,12 +146,36 @@ class CostTracker:
                 for d, v in sorted(self.days.items())
                 if d[:7] == month
             },
-            "months": {m: self._round(v) for m, v in sorted(self.months.items())},
+            "uses": {
+                "today": self._uses(self.use_days.get(day)),
+                "month": self._uses(self.use_months.get(month)),
+                "last_month": self._uses(self.use_months.get(previous)),
+            },
         }
+
+    def total(self, now: datetime, period: str, field: str) -> float | None:
+        """Én verdi for sensorene: period «today»/«month», field «norges»/«saved»/«kwh»."""
+        day, month, _ = self.keys(now)
+        bucket = self.days.get(day) if period == "today" else self.months.get(month)
+        rounded = self._round(bucket)
+        return None if rounded is None else rounded[field]
+
+    def uses(self, now: datetime, period: str) -> dict[str, dict[str, float]]:
+        """Forbrukerne for en periode."""
+        day, month, _ = self.keys(now)
+        store = (
+            self.use_days.get(day) if period == "today" else self.use_months.get(month)
+        )
+        return self._uses(store)
 
     def as_dict(self) -> dict[str, Any]:
         """Til lagring."""
-        return {"days": self.days, "months": self.months}
+        return {
+            "days": self.days,
+            "months": self.months,
+            "use_days": self.use_days,
+            "use_months": self.use_months,
+        }
 
     def restore(self, data: dict[str, Any]) -> None:
         """Fra lagring."""
@@ -101,3 +183,9 @@ class CostTracker:
         self.months = {
             k: {**_empty(), **v} for k, v in (data.get("months") or {}).items()
         }
+        # Lagret før «norges_s» fantes: alt hadde spotpris
+        for bucket in (*self.days.values(), *self.months.values()):
+            if not bucket["norges_s"] and bucket["spot"]:
+                bucket["norges_s"] = bucket["norges"]
+        self.use_days = data.get("use_days") or {}
+        self.use_months = data.get("use_months") or {}
