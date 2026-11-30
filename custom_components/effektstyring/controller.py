@@ -131,6 +131,7 @@ class HourMeter:
         self.estimated = False
         self._until: datetime | None = None
         self._power: float | None = None
+        self._last_power: float | None = None  # siste effekt før omstart
         # (timestart, kWh, delvis estimert) for siste hele time
         self.completed: tuple[datetime, float, bool] | None = None
 
@@ -138,6 +139,11 @@ class HourMeter:
         """Legg til forbruk frem til nå og husk ny effekt (W)."""
         hour_start = now.replace(minute=0, second=0, microsecond=0)
         value = self._power if self._power is not None else power
+        if self._power is None and self._last_power is not None and power is not None:
+            # Etter omstart: snittet av effekten før stopp og etter start
+            value = (self._last_power + power) / 2
+        if power is not None:
+            self._last_power = None
         if hour_start != self.hour_start:
             previous = self.hour_start
             if previous is not None and hour_start - previous == timedelta(hours=1):
@@ -175,6 +181,7 @@ class HourMeter:
             "until": self._until.isoformat() if self._until else None,
             "energy": self.energy,
             "estimated": self.estimated,
+            "power": self._power,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -185,6 +192,7 @@ class HourMeter:
         self._until = dt_util.parse_datetime(data["until"])
         self.energy = data.get("energy", 0.0)
         self.estimated = data.get("estimated", False)
+        self._last_power = data.get("power")
 
 
 class RotationController:
@@ -537,6 +545,10 @@ class RotationController:
         state = self.hass.states.get(entity_id)
         return state.name if state else entity_id
 
+    def _add_energy(self, kwh: float) -> None:
+        if 0 <= kwh < 50:
+            self.energy.add(kwh)
+
     def _meter_kwh(self) -> float | None:
         """Målerens totale import i kWh (Wh regnes om)."""
         source = self.data.get(CONF_METER_ENERGY)
@@ -572,15 +584,22 @@ class RotationController:
         hour = self.hour
         if hour.hour_start == start:
             used = hour.energy - energy
+            self._add_energy(used)
         elif hour.completed is not None and hour.completed[0] == start:
-            used = hour.completed[1] - energy + hour.energy
+            # Ny time: resten av forrige time, timeskiftet, så den nye timen
+            before = hour.completed[1] - energy
+            used = before + hour.energy
+            self._add_energy(before)
+            self.energy.boundary()
+            self._add_energy(hour.energy)
         else:
+            # Første start, eller nede mer enn en time: måleren retter resten
             used = hour.energy
+            self.energy.boundary()
+            self._add_energy(hour.energy)
         self._hour_seen = (hour.hour_start, hour.energy)
-        parts = self._consumer_kwh(now)
-        if 0 <= used < 50:
-            self.energy.add(used)
         self.energy.meter(self._meter_kwh())
+        parts = self._consumer_kwh(now)
         if 0 < used < 50:
             self.cost.add(
                 now,

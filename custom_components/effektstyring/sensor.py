@@ -221,7 +221,8 @@ def _descriptions(
                 value=lambda c: round(c.energy.total, 4),
                 attributes=lambda c: {
                     "meter": c.data.get(CONF_METER_ENERGY),
-                    "deviation_kwh": c.energy.deviation,
+                    "ahead_kwh": c.energy.deviation,
+                    "corrected_kwh": round(c.energy.jumped, 3),
                 },
             )
         )
