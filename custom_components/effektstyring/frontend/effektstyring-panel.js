@@ -1026,7 +1026,8 @@ class EffektstyringPanel extends HTMLElement {
       rotation: "mdi:radiator",
       limits: "mdi:tune-vertical",
       tariff: "mdi:stairs-up",
-      price: "mdi:tag-outline",
+      price: "mdi:bank-outline",
+      supplier: "mdi:lightning-bolt-outline",
       car: "mdi:ev-station",
       water: "mdi:water-boiler",
       comfort: "mdi:home-thermometer",
@@ -1873,26 +1874,34 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _cardPriceNow(e) {
-    const p = e.cost?.prices?.agreement;
+    const c = e.cost;
+    const p = c?.prices?.agreement;
     if (!p) return "";
-    const names = {
-      energy: { norgespris: "Norgespris", spot: "Spotpris", fixed: "Fastpris" }[e.cost.agreement] || "Strøm",
-      markup: "Påslag strømselskap",
-      grid: e.cost.prices.night ? "Energiledd natt/helg" : "Energiledd dag",
-      consumption_tax: "Forbruksavgift",
-      enova: "Enova-avgift",
-      support: "Strømstøtte",
-      vat: "Mva",
-    };
-    const rows = Object.entries(p.parts || {})
-      .filter(([, v]) => Math.abs(v) > 0.00005)
-      .map(([k, v]) => `<div class="pp-row"><span>${esc(names[k] || k)}</span><b>${fmt(v * 100, 2)} øre</b></div>`)
-      .join("");
+    const parts = p.parts || {};
+    const energyName = { norgespris: "Norgespris", spot: "Spotpris", fixed: "Fastpris" }[c.agreement] || "Strøm";
+    const øre = (v) => `${fmt(v * 100, 2)} øre`;
+    const groups = [
+      [c.supplier_name, [["energy", energyName], ["markup", "Påslag"]]],
+      [c.grid_name, [["grid", c.prices.night ? "Energiledd natt/helg" : "Energiledd dag"]]],
+      ["Staten", [["consumption_tax", "Forbruksavgift"], ["enova", "Enova-avgift"], ["support", "Strømstøtte"]]],
+    ];
+    const body = Object.keys(parts).length
+      ? groups
+          .map(([name, items]) => {
+            const rows = items.filter(([k]) => Math.abs(parts[k] || 0) > 0.00005);
+            if (!rows.length) return "";
+            const sum = rows.reduce((a, [k]) => a + parts[k], 0);
+            return `<div class="pp-group"><div class="pp-row head"><span>${esc(name)}</span><b>${øre(sum)}</b></div>${rows
+              .map(([k, label]) => `<div class="pp-row"><span>${esc(label)}</span><span>${øre(parts[k])}</span></div>`)
+              .join("")}</div>`;
+          })
+          .join("")
+      : `<p class="muted small">Fra sensoren du har valgt.</p>`;
     return `<section class="card">
-      <header><ha-icon icon="mdi:tag-outline"></ha-icon><h2>Pris nå</h2><span class="muted">${e.cost.prices.night ? "natt/helg" : "dag"}</span></header>
+      <header><ha-icon icon="mdi:tag-outline"></ha-icon><h2>Pris nå</h2><span class="muted">${c.prices.night ? "natt/helg" : "dag"}, med mva</span></header>
       <div class="value big-price">${fmt(p.total, 2, "kr/kWh")}</div>
-      ${rows ? `<div class="pp">${rows}</div>` : `<p class="muted small">Fra sensoren du har valgt.</p>`}
-      <p class="muted small top-gap">Postene er uten mva, mva for seg. Satsene endres under ⚙ → Strømpris.</p>
+      ${body}
+      <p class="muted small top-gap">${parts.of_which_vat ? `Herav mva ${øre(parts.of_which_vat)}. ` : ""}Satsene endres under ⚙ → Strømselskap, Nettselskap og Staten.</p>
     </section>`;
   }
 
@@ -2390,6 +2399,10 @@ const CSS = `
 .pp { display: grid; gap: 0; }
 .pp-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--es-line); font-size: 14px; }
 .pp-row b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.pp-group { margin-bottom: 6px; }
+.pp-row.head { border-bottom: 0; padding-bottom: 0; font-weight: 500; }
+.pp-group .pp-row:not(.head) { padding-left: 12px; color: var(--es-muted); border-bottom: 0; padding-top: 2px; padding-bottom: 2px; }
+.pp-group { border-bottom: 1px solid var(--es-line); padding-bottom: 6px; }
 .est { display: grid; gap: 2px; }
 .est-row { display: grid; grid-template-columns: 1fr 100px 110px; gap: 8px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--es-line); }
 .est-row > :not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }

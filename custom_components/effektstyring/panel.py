@@ -27,15 +27,14 @@ from .const import (
     OPT_BUFFER_AUTO,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
-    OPT_FIXED_FEE,
     OPT_GRID_DAY,
+    OPT_GRID_NAME,
     OPT_GRID_NIGHT,
     OPT_MAX_TIER,
     OPT_NORGES_CAP,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
-    OPT_SUPPLIER_MONTHLY,
-    OPT_TIER_PRICES,
+    OPT_SUPPLIER_NAME,
     OPT_TIERS,
     OPT_WATER_DAY_END,
     OPT_WATER_HOURS,
@@ -196,8 +195,9 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
     shown = {
         "rotation": True,
         "limits": load.active,
-        "tariff": load.active and bool(c.house_source),
+        "tariff": bool(c.house_source),
         "price": bool(c.house_source),
+        "supplier": bool(c.house_source),
         "car": bool(load.charger),
         "water": load.water.configured,
         "comfort": load.comfort.configured,
@@ -439,8 +439,10 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "agreement": c.option(OPT_AGREEMENT),
             "norges_sensor": bool(c.data.get(CONF_NORGES_SENSOR)),
             "cap": float(c.option(OPT_NORGES_CAP)),
-            "fixed_fee": float(c.option(OPT_FIXED_FEE)),
-            "supplier_monthly": float(c.option(OPT_SUPPLIER_MONTHLY)),
+            "fixed_fee": c.monthly_fees()["grid"],
+            "supplier_monthly": c.monthly_fees()["supplier"],
+            "supplier_name": c.option(OPT_SUPPLIER_NAME) or "Strømselskap",
+            "grid_name": c.option(OPT_GRID_NAME) or "Nettselskap",
             "grid_set": bool(
                 float(c.option(OPT_GRID_DAY)) or float(c.option(OPT_GRID_NIGHT))
             ),
@@ -461,7 +463,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "learning": _learning_info(c),
         "meter": bool(c.data.get(CONF_METER_ENERGY)),
         "tiers": parse_numbers(load.option(OPT_TIERS)),
-        "tier_prices": parse_numbers(load.option(OPT_TIER_PRICES)),
+        "tier_prices": load.tier_prices(),
         "tariff": None
         if status is None
         else {

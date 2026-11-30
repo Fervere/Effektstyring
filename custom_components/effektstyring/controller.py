@@ -53,9 +53,11 @@ from .const import (
     OPT_COLD_LIMIT,
     OPT_CONSUMPTION_TAX,
     OPT_ENOVA,
+    OPT_FIXED_FEE,
     OPT_FIXED_PRICE,
     OPT_GRID_DAY,
     OPT_GRID_NIGHT,
+    OPT_GRID_VAT,
     OPT_HEATER_RATED,
     OPT_HOUR_LIMIT,
     OPT_MARKUP,
@@ -64,10 +66,11 @@ from .const import (
     OPT_NORGESPRIS,
     OPT_SPOT_INCL_VAT,
     OPT_SPOT_TOTAL,
+    OPT_SUPPLIER_MONTHLY,
+    OPT_SUPPLIER_VAT,
     OPT_SUPPORT_CAP,
     OPT_SUPPORT_SHARE,
     OPT_SUPPORT_THRESHOLD,
-    OPT_TIER_PRICES,
     OPT_TIERS,
     OPT_VAT,
     OPT_WARM_LIMIT,
@@ -548,13 +551,17 @@ class RotationController:
             norges = float(options[OPT_NORGESPRIS]) / (1 + float(o(OPT_VAT)) / 100)
         else:
             norges = float(o(OPT_NORGES_EX))
+        vat = 1 + float(o(OPT_VAT)) / 100
+        # Strømselskap og nettselskap oppgis gjerne med mva; modellen regner uten
+        sup = vat if o(OPT_SUPPLIER_VAT) else 1.0
+        grid = vat if o(OPT_GRID_VAT) else 1.0
         return PriceSettings(
             agreement=str(o(OPT_AGREEMENT)),
             norgespris=norges,
-            fixed=float(o(OPT_FIXED_PRICE)),
-            markup=float(o(OPT_MARKUP)),
-            grid_day=float(o(OPT_GRID_DAY)),
-            grid_night=float(o(OPT_GRID_NIGHT)),
+            fixed=float(o(OPT_FIXED_PRICE)) / sup,
+            markup=float(o(OPT_MARKUP)) / sup,
+            grid_day=float(o(OPT_GRID_DAY)) / grid,
+            grid_night=float(o(OPT_GRID_NIGHT)) / grid,
             consumption_tax=float(o(OPT_CONSUMPTION_TAX)),
             enova=float(o(OPT_ENOVA)),
             vat=float(o(OPT_VAT)),
@@ -591,6 +598,16 @@ class RotationController:
                 if settings.agreement == "norgespris":
                     result.agreement = result.norgespris
         return result
+
+    def monthly_fees(self) -> dict[str, float]:
+        """Faste beløp per måned, med mva."""
+        vat = 1 + float(self.option(OPT_VAT)) / 100
+        supplier = float(self.option(OPT_SUPPLIER_MONTHLY) or 0)
+        grid = float(self.option(OPT_FIXED_FEE) or 0)
+        return {
+            "supplier": supplier if self.option(OPT_SUPPLIER_VAT) else supplier * vat,
+            "grid": grid if self.option(OPT_GRID_VAT) else grid * vat,
+        }
 
     @property
     def norgespris(self) -> float | None:
@@ -652,7 +669,7 @@ class RotationController:
             },
             daily_peaks=load.daily_peaks,
             tiers=parse_numbers(load.option(OPT_TIERS)),
-            prices=parse_numbers(load.option(OPT_TIER_PRICES)),
+            prices=load.tier_prices(),
             status=load.tariff_status(now) if self.house_source else None,
             is_cheap=load.is_cheap_hour,
             water_mode=load.water.option(OPT_WATER_MODE)

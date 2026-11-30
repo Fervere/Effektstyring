@@ -258,15 +258,26 @@
             }
           },
           "tariff": {
-            "name": "Capacity tariff",
+            "name": "Grid company",
             "data": {
+              "grid_name": "Name",
+              "grid_day": "Grid energy charge, day",
+              "grid_night": "Grid energy charge, night and weekend",
+              "grid_fixed_fee": "Grid fixed fee",
               "tiers": "Tier limits (kWh)",
-              "tier_prices": "Tier prices (per month)"
+              "tier_prices": "Tier prices (per month)",
+              "grid_incl_vat": "Prices here include VAT"
             },
             "data_description": {
+              "grid_name": "Shown on the Cost tab.",
+              "grid_day": "NOK/kWh weekdays 06–22, from the price list (L-nett 2026: 0.32 with VAT).",
+              "grid_night": "NOK/kWh 22–06 and days off (L-nett 2026: 0.17 with VAT).",
+              "grid_fixed_fee": "NOK per month, if the grid company has a fixed fee besides the capacity charge.",
               "tiers": "Comma separated, from your grid company.",
-              "tier_prices": "One more than the limits."
-            }
+              "tier_prices": "One more than the limits.",
+              "grid_incl_vat": "On: energy charge, fixed fee and tier prices include VAT, as the grid company lists them."
+            },
+            "description": "Energy charge, fixed fee and capacity charge. The default is an example (L-nett 2026, with VAT); change to your grid company."
           },
           "car": {
             "name": "EV charging",
@@ -364,17 +375,10 @@
             }
           },
           "price": {
-            "name": "Electricity price",
-            "description": "The full price per kWh, as on the bill. Amounts per kWh without VAT (as the grid company lists them), monthly amounts with VAT.",
+            "name": "Government",
+            "description": "Norgespris, fees, VAT and support. The 2026 rates; they change at New Year. Without VAT, as the tax authority lists them.",
             "data": {
-              "price_agreement": "Electricity agreement",
               "norgespris_ex": "Norgespris",
-              "fixed_price": "Fixed price",
-              "supplier_markup": "Supplier markup",
-              "supplier_monthly": "Supplier monthly fee",
-              "grid_day": "Grid energy charge, day",
-              "grid_night": "Grid energy charge, night and weekend",
-              "grid_fixed_fee": "Grid fixed fee",
               "consumption_tax": "Consumption tax",
               "enova_tax": "Enova fee",
               "vat_percent": "VAT",
@@ -386,14 +390,7 @@
               "spot_is_total": "The spot sensor is the total price"
             },
             "data_description": {
-              "price_agreement": "What you pay for the energy. The other agreements are calculated too, for comparison.",
               "norgespris_ex": "NOK/kWh without VAT. 0.40 in 2025–2026.",
-              "fixed_price": "NOK/kWh without VAT, from the agreement.",
-              "supplier_markup": "NOK/kWh without VAT, from the supplier (also with Norgespris).",
-              "supplier_monthly": "NOK per month with VAT.",
-              "grid_day": "NOK/kWh without VAT, weekdays 06–22. From the grid company's price list.",
-              "grid_night": "NOK/kWh without VAT, 22–06 and days off (workday sensor).",
-              "grid_fixed_fee": "NOK per month with VAT. The capacity charge comes on top from the tiers.",
               "consumption_tax": "NOK/kWh without VAT. 0.0713 in 2026 (all year).",
               "enova_tax": "NOK/kWh without VAT. 0.01.",
               "vat_percent": "25 %, or 0 % in the incentive zone in Nord-Troms and Finnmark.",
@@ -404,17 +401,38 @@
               "spot_incl_vat": "Nord Pool from HACS usually shows without VAT. Turn on if yours includes VAT.",
               "spot_is_total": "Turn on if the spot sensor already is the total price with grid and fees. It is then used as is."
             }
+          },
+          "supplier": {
+            "name": "Electricity supplier",
+            "description": "The agreement and markup. The default is an example (Lyse, Norgespris 2026); change to yours.",
+            "data": {
+              "supplier_name": "Name",
+              "price_agreement": "Electricity agreement",
+              "supplier_markup": "Supplier markup",
+              "supplier_monthly": "Supplier monthly fee",
+              "fixed_price": "Fixed price",
+              "supplier_incl_vat": "Prices here include VAT"
+            },
+            "data_description": {
+              "supplier_name": "Shown on the Cost tab.",
+              "price_agreement": "What you pay for the energy. The other agreements are calculated too, for comparison.",
+              "supplier_markup": "NOK/kWh, as the supplier lists it (e.g. 5.90 øre = 0.059).",
+              "supplier_monthly": "NOK per month.",
+              "fixed_price": "NOK/kWh, fixed price only.",
+              "supplier_incl_vat": "On: enter amounts with VAT, as on the website or bill."
+            }
           }
         },
         "data": {
           "rotation": "Heaters",
           "limits": "Limits and load control",
-          "tariff": "Capacity tariff",
+          "tariff": "Grid company",
           "car": "EV charging",
           "water": "Water heater",
           "comfort": "Comfort schedule and night setback",
           "notify": "Notifications",
-          "price": "Electricity price"
+          "price": "Government",
+          "supplier": "Electricity supplier"
         }
       }
     }

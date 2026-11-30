@@ -248,7 +248,6 @@ def _descriptions(
                         {}
                         if (p := pick(c.prices())) is None
                         else {f"{k}_kr_kwh": v for k, v in p.parts.items()}
-                        | {"vat_note": "postene er uten mva, mva for seg"}
                     ),
                 )
             )

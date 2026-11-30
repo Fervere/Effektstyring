@@ -71,7 +71,9 @@ from .const import (
     OPT_FIXED_FEE,
     OPT_FIXED_PRICE,
     OPT_GRID_DAY,
+    OPT_GRID_NAME,
     OPT_GRID_NIGHT,
+    OPT_GRID_VAT,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
@@ -106,6 +108,8 @@ from .const import (
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
     OPT_SUPPLIER_MONTHLY,
+    OPT_SUPPLIER_NAME,
+    OPT_SUPPLIER_VAT,
     OPT_SUPPORT_CAP,
     OPT_SUPPORT_SHARE,
     OPT_SUPPORT_THRESHOLD,
@@ -538,30 +542,39 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_RESTORE_DELAY: _number(1, 120, 1, "min"),
         OPT_MARGIN: _number(0, 10000, 100, "W"),
     },
-    "tariff": {
-        OPT_TIERS: _text(),
-        OPT_TIER_PRICES: _text(),
-    },
-    "price": {
+    # Strømselskapet: avtalen og påslaget
+    "supplier": {
+        OPT_SUPPLIER_NAME: _text(),
         OPT_AGREEMENT: selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=AGREEMENTS, translation_key="agreement"
             )
         ),
-        OPT_NORGES_EX: _number(0, 5, 0.001, "kr/kWh"),
-        OPT_FIXED_PRICE: _number(0, 10, 0.001, "kr/kWh"),
         OPT_MARKUP: _number(0, 5, "any", "kr/kWh"),
-        OPT_SUPPLIER_MONTHLY: _number(0, 2000, 1, "kr"),
+        OPT_SUPPLIER_MONTHLY: _number(0, 2000, "any", "kr"),
+        OPT_FIXED_PRICE: _number(0, 10, "any", "kr/kWh"),
+        OPT_SUPPLIER_VAT: selector.BooleanSelector(),
+    },
+    # Nettselskapet: energiledd, fastledd og kapasitetsledd
+    "tariff": {
+        OPT_GRID_NAME: _text(),
         OPT_GRID_DAY: _number(0, 5, "any", "kr/kWh"),
         OPT_GRID_NIGHT: _number(0, 5, "any", "kr/kWh"),
-        OPT_FIXED_FEE: _number(0, 5000, 1, "kr"),
+        OPT_FIXED_FEE: _number(0, 5000, "any", "kr"),
+        OPT_TIERS: _text(),
+        OPT_TIER_PRICES: _text(),
+        OPT_GRID_VAT: selector.BooleanSelector(),
+    },
+    # Staten: Norgespris, avgifter, mva og strømstøtte
+    "price": {
+        OPT_NORGES_EX: _number(0, 5, "any", "kr/kWh"),
+        OPT_NORGES_CAP: _number(0, 100000, 100, "kWh"),
         OPT_CONSUMPTION_TAX: _number(0, 1, "any", "kr/kWh"),
         OPT_ENOVA: _number(0, 1, "any", "kr/kWh"),
         OPT_VAT: _number(0, 50, 1, "%"),
         OPT_SUPPORT_THRESHOLD: _number(0, 5, "any", "kr/kWh"),
         OPT_SUPPORT_SHARE: _number(0, 100, 1, "%"),
         OPT_SUPPORT_CAP: _number(0, 100000, 100, "kWh"),
-        OPT_NORGES_CAP: _number(0, 100000, 100, "kWh"),
         OPT_SPOT_INCL_VAT: selector.BooleanSelector(),
         OPT_SPOT_TOTAL: selector.BooleanSelector(),
     },

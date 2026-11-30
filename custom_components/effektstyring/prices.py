@@ -41,7 +41,7 @@ class PriceSettings:
 
 @dataclass
 class Price:
-    """Én pris (kr/kWh med mva) med oppdeling uten mva pluss mva."""
+    """Én pris (kr/kWh med mva) med oppdeling per post (med mva)."""
 
     total: float
     parts: dict[str, float]
@@ -69,9 +69,9 @@ def price(
         "support": -support_ex,
     }
     total_ex = sum(parts_ex.values())
-    # Som på regningen: postene uten mva, og mva for seg; summen er totalen
-    parts = {k: round(val, 4) for k, val in parts_ex.items()}
-    parts["vat"] = round(total_ex * (v - 1), 4)
+    # Postene med mva (slik selskapene viser dem); «of_which_vat» er mva-andelen
+    parts = {k: round(val * v, 4) for k, val in parts_ex.items()}
+    parts["of_which_vat"] = round(total_ex * (v - 1), 4)
     return Price(round(total_ex * v, 4), parts)
 
 

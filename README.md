@@ -125,30 +125,27 @@ timesgrensen. Uten timepriser oppfører den seg som Smart.
 Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen og til analysen som kommer.
 ### Strømpris
 
-Under ⚙ → **Strømpris** regner integrasjonen ut hele prisen per kWh, som på regningen:
+Integrasjonen regner ut hele prisen per kWh, som på regningen:
 
-    pris = (energi + påslag + energiledd + forbruksavgift + Enova − strømstøtte) × (1 + mva)
+    pris = energi + påslag + energiledd + forbruksavgift + Enova − strømstøtte (alt med mva)
 
-| Innstilling | Standard | Merknad |
+Satsene ligger i tre seksjoner under ⚙, så de er lette å oppdatere når et selskap endrer priser. Hos strømselskap og
+nettselskap skriver du inn beløpene **med mva**, slik de står på nettsiden (kan slås av per seksjon).
+
+| Seksjon | Innstillinger | Standard (eksempel, endre til ditt) |
 |---|---|---|
-| Strømavtale | Norgespris | Spotpris eller Fastpris; de andre regnes ut til sammenligning |
-| Norgespris / Fastpris | 0,40 / 0 kr/kWh | uten mva |
-| Påslag strømselskap | 0 kr/kWh | uten mva, også med Norgespris |
-| Fast beløp strømavtale | 0 kr/mnd | med mva |
-| Energiledd dag / natt og helg | 0 kr/kWh | uten mva, fra nettselskapets prisliste; dag = hverdager 06–22 |
-| Fastledd i nettleien | 0 kr/mnd | med mva; kapasitetsleddet kommer fra trinnene |
-| Forbruksavgift / Enova | 0,0713 / 0,01 kr/kWh | 2026-satser, uten mva |
-| Mva | 25 % | 0 % i tiltakssonen |
-| Strømstøtte | 90 % over 0,77 kr/kWh, per time, 5000 kWh/mnd | bare spot |
-| Norgespris: tak per måned | 5000 kWh | over taket: spot uten strømstøtte |
+| **Strømselskap** | navn, avtale (Norgespris / Spotpris / Fastpris), påslag, fast beløp per måned, fastpris | Lyse: 0,059 kr/kWh (5,90 øre) og 55 kr/mnd |
+| **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2026: 0,32 / 0,17 kr/kWh, trinn 150 / 250 / 400 / 650 / 900 / 1150 kr |
+| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 0,40 kr/kWh og 5000 kWh; 0,0713 og 0,01 kr/kWh uten mva; 25 %; 90 % over 0,77 kr/kWh, 5000 kWh |
 
-Eksempel L-nett 2026: energiledd dag 0,256 og natt/helg 0,136 kr/kWh uten mva. Spotpris-sensoren skal være den rå
-Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på **Spotpris-sensoren er totalpris**.
-En valgfri **Norgespris totalpris**-sensor går foran utregningen.
+Spotpris-sensoren skal være den rå Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på
+**Spotpris-sensoren er totalpris**. En valgfri **Norgespris totalpris**-sensor går foran utregningen. Norgespris over
+taket per måned koster spot uten strømstøtte.
 
 Sensorer: `sensor.effektstyring_strompris` (din avtale, oppdeling i attributter, kan brukes som pris i
-Energi-dashbordet), `_strompris_norgespris` og `_strompris_spot`. Kostnad-fanen viser **Pris nå** med oppdeling, og
-estimatet for strømregningen tar med påslag, energiledd, avgifter, mva, kapasitetsledd, fastledd og fast beløp.
+Energi-dashbordet), `_strompris_norgespris` og `_strompris_spot`. Kostnad-fanen viser **Pris nå** gruppert på
+strømselskap, nettselskap og staten, og estimatet for strømregningen tar med alt, også kapasitetsledd, fastledd og
+fast beløp.
 
 ### Norgespris mot spotpris
 
@@ -339,7 +336,30 @@ Integrasjonen erstatter disse. **Deaktiver dem samme dag**, ellers styrer to tin
   `input_number.sikkerhet_bil_lade_tak`, `input_number.car_charger_limit`, `input_number.car_charger_adjustment_threshold`,
   `input_number.car_min_battery_level`, `input_number.target_soc`, `input_number.charger_hourly_kwh_limit`, `input_number.charger_energy_buffer_kwh`, `input_number.charger_hold_seconds`, `input_number.charger_ema_alpha`, `input_number.charger_baseline_load` og `input_select.car_charging_mode`
 
-Ikke slett dem før integrasjonen har gått noen dager.
+
+**Strømpris og kostnad** (fra 3.9). Integrasjonen regner ut hele prisen selv, så disse trengs ikke lenger:
+
+- template-sensorene for totalpris: *Totalpris inkludert grid, el_company og Strømstøtte*
+  (`sensor.nordpool_calculated_price`) og *Totalpris Norgespris-modell* (`sensor.totalpris_norgespris_modell`),
+  med `raw_today`/`raw_tomorrow`-attributtene. Erstattes av `sensor.effektstyring_strompris`, `_strompris_norgespris`
+  og `_strompris_spot`
+- prishjelperne: `input_number.energiledd_dag`, `input_number.energiledd_natt_helg`, `input_number.stroemselskap_paslag`,
+  `input_number.norgespris_kwh`, `input_number.enovaavgift`, `input_number.forbruksavgift_jan_mar` / `_apr_sep` /
+  `_okt_des`, `input_number.stromstotte_prosent`, `input_number.stromstotte_terskel`, `input_number.vat_percent`,
+  `input_number.nettleie_fastledd` og bryterne `input_boolean.include_grid`, `include_el_company`, `include_vat` og
+  `include_government_support`. Verdiene legges i stedet under ⚙ → Strømselskap, Nettselskap og Staten
+- nettleie- og kapasitetsledd-maler som bruker `sensor.average_peak_hour_energy`; bruk
+  `sensor.effektstyring_kapasitetsledd`, `_kapasitetstrinn` og `_kapasitetsledd_kostnad`
+- Node-RED-flyter som teller kWh og kostnad per minutt (f.eks. fanene «Strøm» og «Vaskemaskin»): kostnad per
+  forbruker ligger i `sensor.effektstyring_stromkostnad_i_dag` / `_maned` (attributter) og på Kostnad-fanen
+- Integral-hjelperen for husets kWh: bruk `sensor.effektstyring_husets_energi` som Strømnett i Energi-dashbordet,
+  og `sensor.effektstyring_strompris` som pris
+
+Behold selve Nord Pool-sensoren (spotprisen), arbeidsdag-sensoren og HAN-sensorene; integrasjonen leser dem.
+Integrasjonen *energytariff* kan også fjernes hvis du bare brukte den til kapasitetsleddet.
+
+Ikke slett noe før integrasjonen har gått noen dager og tallene stemmer (sammenlign `sensor.effektstyring_strompris`
+med den gamle totalpris-sensoren, og kapasitetsleddet med nettselskapets side).
 
 ## Oppsett
 
@@ -490,6 +510,12 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `sensor.effektstyring_<ovn>_temperatur` / `_settpunkt` / `_avvik` | Per ovn |
 | `binary_sensor.effektstyring_<ovn>_avviksvarsel` | Temperaturavvik over grensen lenge nok |
 | `sensor.effektstyring_ovner_effekt` / `_ovner_energi` | Alle ovnene (krever effektsensorer) |
+| `sensor.effektstyring_strompris` | Din strømpris nå, alt inkludert (kr/kWh), med oppdeling som attributter |
+| `sensor.effektstyring_strompris_norgespris` / `_strompris_spot` | Samme pris med Norgespris og med spot (med strømstøtte) |
+| `sensor.effektstyring_husets_energi` | kWh i sanntid, rettet etter målerens teller (Energi-dashbordet) |
+| `sensor.effektstyring_stromkostnad_i_dag` / `_stromkostnad_maned` | Kostnad, med kostnad per forbruker som attributter |
+| `sensor.effektstyring_spart_norgespris_maned` | Hva Norgespris har spart mot spot denne måneden |
+| `select.effektstyring_<ovn>_styring` | Auto / Alltid på / Alltid av per ovn |
 
 ## Innstillinger (Konfigurer)
 

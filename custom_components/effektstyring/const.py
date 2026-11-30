@@ -185,7 +185,7 @@ DEFAULTS.update(
         OPT_WATER_DAY_END: 15.0,
         OPT_WATER_TEMP_DROP: 10.0,
         OPT_TIERS: "2,5,10,15,20",
-        OPT_TIER_PRICES: "170,290,465,715,965,1215",
+        OPT_TIER_PRICES: "150,250,400,650,900,1150",
         OPT_HOUR_MODE: "off",
         OPT_CHARGE_STABLE: 1.0,
         OPT_BASE_AVG: 2.0,
@@ -259,16 +259,20 @@ OPT_SUPPORT_SHARE = "support_share"
 OPT_SUPPORT_CAP = "support_cap"
 OPT_SPOT_INCL_VAT = "spot_incl_vat"
 OPT_SPOT_TOTAL = "spot_is_total"
+OPT_SUPPLIER_NAME = "supplier_name"
+OPT_GRID_NAME = "grid_name"
+OPT_SUPPLIER_VAT = "supplier_incl_vat"  # beløpene fra strømselskapet er med mva
+OPT_GRID_VAT = "grid_incl_vat"  # beløpene fra nettselskapet er med mva
 AGREEMENTS = ["norgespris", "spot", "fixed"]
 DEFAULTS.update(
     {
         OPT_AGREEMENT: "norgespris",
         OPT_NORGES_EX: 0.40,
         OPT_FIXED_PRICE: 0.0,
-        OPT_MARKUP: 0.0,
-        OPT_SUPPLIER_MONTHLY: 0.0,
-        OPT_GRID_DAY: 0.0,
-        OPT_GRID_NIGHT: 0.0,
+        OPT_MARKUP: 0.059,
+        OPT_SUPPLIER_MONTHLY: 55.0,
+        OPT_GRID_DAY: 0.32,
+        OPT_GRID_NIGHT: 0.17,
         OPT_CONSUMPTION_TAX: 0.0713,
         OPT_ENOVA: 0.01,
         OPT_VAT: 25.0,
@@ -277,5 +281,10 @@ DEFAULTS.update(
         OPT_SUPPORT_CAP: 5000.0,
         OPT_SPOT_INCL_VAT: False,
         OPT_SPOT_TOTAL: False,
+        # Eksempel: Lyse (Norgespris) og L-nett 2026, med mva. Endre til dine selskaper.
+        OPT_SUPPLIER_NAME: "Lyse",
+        OPT_GRID_NAME: "L-nett",
+        OPT_SUPPLIER_VAT: True,
+        OPT_GRID_VAT: True,
     }
 )

@@ -79,7 +79,7 @@ from .const import (
     OPT_CHEAP_END,
     OPT_CHEAP_START,
     OPT_DEPARTURE,
-    OPT_FIXED_FEE,
+    OPT_GRID_VAT,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
@@ -92,10 +92,10 @@ from .const import (
     OPT_SHED_DELAY,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
-    OPT_SUPPLIER_MONTHLY,
     OPT_TARGET_SOC,
     OPT_TIER_PRICES,
     OPT_TIERS,
+    OPT_VAT,
     OPT_WATER_ORDER,
 )
 from .controller import _number
@@ -1683,7 +1683,7 @@ class LoadController:
             0.0,
             f"{last}-99",
             parse_numbers(self.option(OPT_TIERS)),
-            parse_numbers(self.option(OPT_TIER_PRICES)),
+            self.tier_prices(),
         )
         top = sorted(peaks.items(), key=lambda p: p[1], reverse=True)[:3]
         self.last_month = {
@@ -1704,7 +1704,8 @@ class LoadController:
         uses = rotation.cost._uses(rotation.cost.use_months.get(month))
         names = {k: name for k, (_s, name) in rotation.consumers().items()}
         names["rest"] = "resten av huset"
-        fee = float(self.option(OPT_FIXED_FEE) or 0)
+        fees = rotation.monthly_fees()
+        fee = fees["grid"]
         lines = [
             f"Kapasitetsledd: {status.label}, {status.cost:.0f} kr "
             f"(snitt {status.average:.2f} kWh)."
@@ -1715,7 +1716,7 @@ class LoadController:
             + ".",
         ]
         if bucket is not None:
-            fee += float(self.option(OPT_SUPPLIER_MONTHLY) or 0)
+            fee += fees["supplier"]
             bill = bucket["actual"] + (status.cost or 0) + fee
             lines.append(
                 f"Strøm {bucket['kwh']:.0f} kWh: {bucket['actual']:.0f} kr. "
@@ -1769,6 +1770,14 @@ class LoadController:
         top = self.top_peaks
         return round(sum(v for _, v in top) / len(top), 3) if top else None
 
+    def tier_prices(self) -> list[float]:
+        """Pris per kapasitetstrinn i kr/mnd med mva."""
+        prices = parse_numbers(self.option(OPT_TIER_PRICES))
+        if self.option(OPT_GRID_VAT):
+            return prices
+        vat = 1 + float(self.option(OPT_VAT)) / 100
+        return [round(p * vat, 2) for p in prices]
+
     def tariff_status(self, now: datetime | None = None) -> TariffStatus | None:
         """Trinn og hvor mye timen tåler. Krever husets effektsensor."""
         if not self.rotation.house_source:
@@ -1782,7 +1791,7 @@ class LoadController:
             peaks.get(today, 0.0),
             today,
             parse_numbers(self.option(OPT_TIERS)),
-            parse_numbers(self.option(OPT_TIER_PRICES)),
+            self.tier_prices(),
             self.max_tier,
         )
 
