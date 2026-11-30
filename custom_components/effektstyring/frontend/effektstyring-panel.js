@@ -730,21 +730,21 @@ class EffektstyringPanel extends HTMLElement {
       <header><ha-icon icon="mdi:flash"></ha-icon><h2>Nå</h2>${level ? `<span class="chip warn">Trinn ${level}</span>` : `<span class="chip ok">Normal last</span>`}</header>
       <div class="now-grid">
         <div class="big">
-          <div class="label">Forbruk</div>
+          ${this._label("Forbruk", e.sources.house)}
           <div class="value">${kw(house)}</div>
           <div class="muted">av ${kw(allowed)} tillatt · ${limitBy}</div>
           ${meter(share, share > 1 ? "bad" : share > 0.85 ? "warn" : "ok", allowed && houseMax !== null ? houseMax / allowed : null, peakText(houseMax, kw, houseMax === dm.house ? dm.house_t : null))}
           <div class="row-split inline"><span>Ledig</span><b class="${free !== null && free < 0 ? "neg" : ""}">${kw(free)}</b></div>
         </div>
         <div class="big">
-          <div class="label">Strøm mot sikring</div>
+          ${this._label("Strøm mot sikring", e.sources.current || e.entities.amps)}
           <div class="value">${fmt(amps, 1, "A")}</div>
           <div class="muted">sikring ${fmt(e.fuse, 0, "A")} · ${levelText}</div>
           ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok", ampsMax !== null ? ampsMax / e.fuse : null, peakText(ampsMax, (v) => fmt(v, 1, "A"), ampsMax === dm.amps ? dm.amps_t : null))}
           <div class="row-split inline"><span>Spenning</span><b>${fmt(e.measured.voltage, 0, "V")}</b></div>
         </div>
         <div class="big">
-          <div class="label">Denne timen</div>
+          ${this._label("Denne timen", e.entities.hour_projected || e.entities.hour_energy)}
           <div class="value">${fmt(hourUsed, 2, "kWh")}</div>
           <div class="muted">estimat ${fmt(hourEst, 2, "kWh")}${t ? ` · tåler ${fmt(t.hour_allows, 2, "kWh")}` : ""}${hourRate !== null ? ` · ${fmt(hourRate / 1000, 1, "kW")} resten av timen` : ""}</div>
           ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok", estMax !== null ? estMax / Math.max(t.hour_allows, 0.01) : null, peakText(estMax, (v) => `hele time ${fmt(v, 2, "kWh")}`)) : ""}
@@ -753,6 +753,11 @@ class EffektstyringPanel extends HTMLElement {
       </div>
       ${level ? `<div class="controls">${this._button(e.entities.restore_loads, "Gjenopprett laster", "mdi:restore")}</div>` : ""}
     </section>`;
+  }
+
+  _label(text, entity) {
+    if (!entity) return `<div class="label">${esc(text)}</div>`;
+    return `<button class="label label-link" data-action="more" data-entity="${esc(entity)}" title="Vis ${esc(entity)}">${esc(text)}<ha-icon icon="mdi:chevron-right"></ha-icon></button>`;
   }
 
   _limitBy(e, allowed) {
@@ -2380,6 +2385,11 @@ const CSS = `
 .big .value { font-size: 32px; font-weight: 500; letter-spacing: -.5px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .big .muted { font-size: 13px; min-height: 18px; }
 .row-split { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-top: 6px; color: var(--es-muted); }
+.label-link { display: inline-flex; align-items: center; gap: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; --mdc-icon-size: 16px; }
+.label-link ha-icon { opacity: 0; transition: opacity .15s; color: var(--es-muted); }
+.label-link:hover ha-icon, .label-link:focus-visible ha-icon { opacity: 1; }
+.label-link:hover { color: var(--primary-color); }
+@media (hover: none) { .label-link ha-icon { opacity: .6; } }
 .row-split.inline { justify-content: flex-start; align-items: center; }
 .link-btn { margin-left: auto; display: inline-flex; align-items: center; padding: 0; border: 0; background: none; color: var(--primary-color); font: inherit; font-size: 13px; cursor: pointer; --mdc-icon-size: 16px; }
 .ladder { display: flex; gap: 2px; margin: 8px 0 0; }
