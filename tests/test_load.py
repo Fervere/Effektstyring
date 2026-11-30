@@ -542,6 +542,14 @@ async def test_charger_pause_after_429(hass, load_entry, easee, freezer):
     assert load.charger_paused_until is not None
     await wait(hass, freezer, 60, 3800, amps(easee))
     assert len(calls) == 1  # venter 5 min
+    # Pausen og kalltelleren overlever omstart
+    sent = load.commands_last_hour()
+    until = load.charger_paused_until
+    assert await hass.config_entries.async_reload(load_entry.entry_id)
+    await hass.async_block_till_done()
+    load = load_entry.runtime_data.load
+    assert load.charger_paused_until == until
+    assert load.commands_last_hour() == sent
     await wait(hass, freezer, 260, 3800, amps(easee))
     assert len(calls) == 2
 

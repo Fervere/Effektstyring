@@ -111,6 +111,17 @@ class HeaterList:
             and heater.deviation <= -need
         )
 
+    def as_dict(self) -> dict[str, str]:
+        """Siste bytte per ovn, til lagring."""
+        return {e: t.isoformat() for e, t in self._changed.items()}
+
+    def restore(self, data: dict[str, str]) -> None:
+        """Minste tid på og av gjelder også etter omstart."""
+        for entity_id, value in (data or {}).items():
+            parsed = dt_util.parse_datetime(str(value))
+            if parsed is not None and entity_id in self.rotation.heaters:
+                self._changed[entity_id] = dt_util.as_utc(parsed)
+
     # ------------------------------------------------------------------ kjøring
 
     def request(self) -> None:
@@ -266,3 +277,4 @@ class HeaterList:
         if on and r.load is not None:
             r.load.note_switch_on()
         r.refresh()
+        r._save()

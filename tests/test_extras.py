@@ -879,3 +879,15 @@ async def test_hour_mode_migrated_from_old_switch(hass, calls):
     assert _validate_option("max_tier", "") == "auto"
     with pytest.raises(vol.Invalid):
         _validate_option("max_tier", "x")
+
+
+async def test_water_last_switch_is_stored(hass, full_entry):
+    from homeassistant.util import dt as dt_util
+
+    water = full_entry.runtime_data.load.water
+    now = dt_util.utcnow().replace(microsecond=0)
+    water._last_switch = now
+    data = water.as_dict()
+    water._last_switch = None
+    water.restore(data)
+    assert water._last_switch == now

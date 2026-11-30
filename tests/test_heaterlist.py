@@ -211,3 +211,19 @@ async def test_all_on_skips_always_off(hass, calls, freezer):
     )
     await hass.async_block_till_done()
     assert on(hass) == ["climate.bad", "climate.kjokken", "climate.stue"]
+
+
+async def test_min_time_survives_restart(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang"]
+    changed = entry.runtime_data.heater_list._changed["climate.gang"]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    # Gangen når settpunktet rett etter omstart: står likevel minst 5 min
+    set_heater(hass, "climate.gang", "heat", current=21.3, target=21.0)
+    await step(hass, freezer, entry)
+    assert entry.runtime_data.heater_list._changed["climate.gang"] == changed
+    assert "climate.gang" in on(hass)
+    await step(hass, freezer, entry, seconds=300)
+    assert "climate.gang" not in on(hass)

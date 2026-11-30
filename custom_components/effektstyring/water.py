@@ -113,6 +113,7 @@ class WaterHeater:
             "learned_power": self.learned_power,
             "runtime": self.runtime,
             "day": self.day,
+            "last_switch": self._last_switch.isoformat() if self._last_switch else None,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -120,6 +121,8 @@ class WaterHeater:
         self.learned_power = data.get("learned_power")
         self.runtime = data.get("runtime", 0.0)
         self.day = data.get("day")
+        last = dt_util.parse_datetime(str(data.get("last_switch") or ""))
+        self._last_switch = dt_util.as_utc(last) if last else None
 
     @property
     def is_on(self) -> bool:
@@ -435,6 +438,7 @@ class WaterHeater:
 
     async def _set(self, on: bool, now: datetime) -> None:
         self._last_switch = now
+        self.load._save()
         self.load.timeline.add(
             "water_on" if on else "water_off",
             "Bereder på" if on else "Bereder av",

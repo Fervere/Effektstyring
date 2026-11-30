@@ -297,6 +297,7 @@ class RotationController:
                 self.heaters[entity_id].mode = mode
         self.hour.restore(data.get("hour", {}))
         self.cost.restore(data.get("cost") or {})
+        self.heater_list.restore(data.get("list_changed") or {})
         self._hour_seen = (self.hour.hour_start, self.hour.energy)
 
     def _as_dict(self) -> dict[str, Any]:
@@ -314,6 +315,7 @@ class RotationController:
             },
             "hour": self.hour.as_dict(),
             "cost": self.cost.as_dict(),
+            "list_changed": self.heater_list.as_dict(),
             "modes": {
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },

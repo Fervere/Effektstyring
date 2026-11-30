@@ -168,6 +168,16 @@ REASONS = [
 ]
 
 
+def _times(values: Any) -> list[datetime]:
+    """ISO-tider fra lagring; ugyldige hoppes over."""
+    out = []
+    for value in values or []:
+        parsed = dt_util.parse_datetime(str(value))
+        if parsed is not None:
+            out.append(dt_util.as_utc(parsed))
+    return out
+
+
 class LoadController:
     """Holder lasten under grensene."""
 
@@ -305,6 +315,14 @@ class LoadController:
             self.tuner.restore(stored.get("tuning"))
             self.last_month = stored.get("last_month")
             self.day_max = stored.get("day_max") or {}
+            # Kall til Easee siste time og pause etter «429» overlever omstart
+            hour_ago = dt_util.utcnow() - timedelta(hours=1)
+            self._commands.extend(
+                t for t in _times(stored.get("commands")) if t >= hour_ago
+            )
+            paused = _times([stored.get("charger_paused_until")])
+            if paused and paused[0] > dt_util.utcnow():
+                self.charger_paused_until = paused[0]
         self.comfort.start()
         if not self.active:
             return
@@ -426,6 +444,14 @@ class LoadController:
             "tuning": self.tuner.as_store(),
             "last_month": self.last_month,
             "day_max": self.day_max,
+            "commands": [
+                t.isoformat()
+                for t in self._commands
+                if t >= dt_util.utcnow() - timedelta(hours=1)
+            ],
+            "charger_paused_until": self.charger_paused_until.isoformat()
+            if self.charger_paused_until
+            else None,
         }
 
     def _save(self) -> None:
@@ -1367,6 +1393,7 @@ class LoadController:
     ) -> None:
         now = dt_util.utcnow()
         self._commands.append(now)
+        self._save()
         try:
             async with asyncio.timeout(CHARGER_TIMEOUT):
                 await self.hass.services.async_call(
@@ -1384,6 +1411,7 @@ class LoadController:
                 self.charger_paused_until = self._last_fail + timedelta(
                     seconds=RATE_LIMIT_PAUSE
                 )
+                self._save()
                 self.timeline.add(
                     "charge_stop", "Easee ba om pause (for mange kall): venter 5 min"
                 )
