@@ -1,6 +1,6 @@
 """Tester for bereder, kapasitetsledd, ladeplan, komfortplan og statistikk."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 import pytest
@@ -1088,3 +1088,32 @@ def test_tariff_likely_tier_early_month():
     peaks = {"2026-12-01": 3, "2026-12-02": 3, "2026-12-03": 3}
     status = evaluate(peaks, 0, "2026-12-04", TIERS, PRICES)
     assert status.likely_tier == status.tier
+
+
+async def test_forecast_from_controller(hass, full_entry, freezer):
+    c = full_entry.runtime_data
+    freezer.move_to("2026-12-10 09:30:00+01:00")
+    tz = dt_util.get_default_time_zone()
+    log = {}
+    for n in range(1, 15):
+        day = datetime(2026, 12, 10, tzinfo=tz) - timedelta(days=n)
+        for h in range(24):
+            start = day.replace(hour=h)
+            log[dt_util.as_utc(start).isoformat()] = {
+                "house": 4.0 if h == 17 else 1.0,
+                "price": 1.0,
+            }
+    c.cost.hourly = log
+    c.cost.months["2026-12"] = {
+        "kwh": 240.0,
+        "norges": 240.0,
+        "spot": 0.0,
+        "norges_s": 0.0,
+        "actual": 240.0,
+    }
+    c.load.daily_peaks = {f"2026-12-{d:02d}": 4.0 for d in range(1, 10)}
+    f = c.forecast()
+    assert f["tier"]["label"] == "2–5 kWh"
+    assert f["day"]["peak_hour"] == 17
+    assert f["energy"]["kwh"] == pytest.approx(240 + 22 * 27 - 9.5 * 1.0, abs=3)
+    assert f["bill"]["expected"] > f["energy"]["cost"]

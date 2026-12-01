@@ -268,6 +268,21 @@ dagens trinn. Er forrige måned ukjent, venter timesgrensen og varslene om at ti
 gir nytt trinn til da. Trinngrenser og
 priser legges inn under **Konfigurer → Kapasitetsledd** (standard 2, 5, 10, 15, 20 kWh og 170–1215 kr).
 
+### Prognoser
+
+Etter en uke med timelogg regner integrasjonen fremover ut fra hvordan du bruker strøm (arbeidsdager og fridager
+hver for seg):
+
+| Hvor | Hva |
+|---|---|
+| Trinn-fanen og Nå-kortet | **Trinnet ved månedsslutt** med sannsynlighet, f.eks. «2–5 kWh 72 % · 5–10 kWh 28 %». Resten av måneden simuleres 2000 ganger med døgntopper fra de siste 31 døgnene. |
+| Timeforbruk | **Resten av dagen** som svake søyler og forventet topp, f.eks. «forventet topp 3,8 kWh kl. 17». Knappen **Prognose** skjuler den. |
+| Kostnad-fanen | **Strømregningen for hele måneden**: forbruket så langt pluss resten av måneden time for time, med prisen du har hatt samme klokkeslett. Kapasitetsleddet er veid etter sannsynligheten for hvert trinn, og spennet viser hva det trolig ender på. |
+| Kostnad-fanen | **Norgespris-taket**: hvor mange kWh måneden ligger an til mot taket. |
+| Nå-kortet (spotavtale) | **I morgen**: de billigste tre timene og den dyreste timen. |
+
+Toppene i historikken er allerede styrt av automatikken, så prognosen regner med at den holder som før.
+
 Trinn-fanen viser også **Timeforbruk** for i dag og i går: hver time som søyle, døgnets topp (den som teller),
 timen nå som estimat og streken for det timen tåler. De første tre døgnene i måneden viser kortet og Nå-kortet
 hvilket trinn du **ligger an til** (snittet av døgnene så langt), i tillegg til trinnet så langt.

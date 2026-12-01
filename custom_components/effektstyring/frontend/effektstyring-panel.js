@@ -402,6 +402,17 @@ class EffektstyringPanel extends HTMLElement {
       case "open-tiers":
         this._showView("tiers");
         break;
+      case "hour-forecast": {
+        let cur = "on";
+        try {
+          cur = localStorage.getItem("es-hour-forecast") === "off" ? "off" : "on";
+          localStorage.setItem("es-hour-forecast", cur === "off" ? "on" : "off");
+        } catch (err) {
+          this._fcOff = !this._fcOff;
+        }
+        this._schedule(true);
+        break;
+      }
       case "hour-day":
         this._hourDay = data.value;
         this._schedule(true);
@@ -730,6 +741,20 @@ class EffektstyringPanel extends HTMLElement {
     const peakText = (v, f, iso) => (v === null ? "" : `Høyeste i dag: ${f(v)}${at(iso)}`);
     const out = (e.order || ["low", "medium"]).slice(0, level).map((x) => ORDER_NAMES[x] || x);
     const levelText = out.length ? `Ute: ${out.join(", ")}` : "Ingen laster ute";
+        const fc = e.forecast || {};
+    const ft = fc.tier;
+    const ftShare = ft ? (ft.probabilities.find((p) => p.tier === ft.tier) || {}).share : null;
+    const tierNow = !t
+      ? ""
+      : ft && ft.tier !== t.tier
+        ? `${esc(t.label)} nå · ved månedsslutt ${esc(ft.label)}${ftShare ? ` (${fmt(ftShare * 100, 0)} %)` : ""}`
+        : t.likely_tier > t.tier
+          ? `ligger an til ${esc(t.likely_label)}`
+          : `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}`;
+    const tm = fc.tomorrow;
+    const tomorrow = tm && tm.cheap_start !== null && tm.cheap_start !== undefined
+      ? `<div class="row-split inline"><span>I morgen</span><b>billigst kl. ${String(tm.cheap_start).padStart(2, "0")}–${String(tm.cheap_start + 3).padStart(2, "0")} · dyrest kl. ${String(tm.dear_hour).padStart(2, "0")}</b></div>`
+      : "";
     return `<section class="card wide now">
       <header><ha-icon icon="mdi:flash"></ha-icon><h2>Nå</h2>${level ? `<span class="chip warn">Trinn ${level}</span>` : `<span class="chip ok">Normal last</span>`}</header>
       <div class="now-grid">
@@ -752,7 +777,8 @@ class EffektstyringPanel extends HTMLElement {
           <div class="value">${fmt(hourUsed, 2, "kWh")}</div>
           <div class="muted">estimat ${fmt(hourEst, 2, "kWh")}${t ? ` · tåler ${fmt(t.hour_allows, 2, "kWh")}` : ""}${hourRate !== null ? ` · ${fmt(hourRate / 1000, 1, "kW")} resten av timen` : ""}</div>
           ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok", estMax !== null ? estMax / Math.max(t.hour_allows, 0.01) : null, peakText(estMax, (v) => `hele time ${fmt(v, 2, "kWh")}`)) : ""}
-          <div class="row-split inline"><span>Kapasitetstrinn</span><b>${t ? (t.likely_tier > t.tier ? `ligger an til ${esc(t.likely_label)}` : `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}`) : "–"}</b>${t ? `<button class="link-btn" data-action="open-tiers" title="${esc(t.reason)}">Trinn<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>
+          ${tomorrow}
+          <div class="row-split inline"><span>Kapasitetstrinn</span><b>${t ? tierNow : "–"}</b>${t ? `<button class="link-btn" data-action="open-tiers" title="${esc(t.reason)}">Trinn<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>
         </div>
       </div>
       ${level ? `<div class="controls">${this._button(e.entities.restore_loads, "Gjenopprett laster", "mdi:restore")}</div>` : ""}
@@ -1929,10 +1955,14 @@ class EffektstyringPanel extends HTMLElement {
     const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const elapsed = now.getDate() - 1 + (now.getHours() * 60 + now.getMinutes()) / 1440;
     const factor = elapsed > 0.25 ? days / elapsed : null;
+    const fc = e.forecast || {};
+    const bill = fc.bill;
     const energy = m ? (m.actual ?? m.norges) : null;
-    const energyFull = energy !== null && factor ? energy * factor : null;
-    const kwhFull = m && factor ? m.kwh * factor : null;
+    const energyFull = fc.energy?.cost ?? (energy !== null && factor ? energy * factor : null);
+    const kwhFull = fc.energy?.kwh ?? (m && factor ? m.kwh * factor : null);
     const cap = t ? t.cost : null;
+    const capFull = bill ? bill.capacity : cap;
+    const capNote = fc.tier ? `nå ${esc(t.label)} · ved månedsslutt ${esc(fc.tier.label)}` : t ? esc(t.label) : "";
     const fee = e.cost?.fixed_fee || null;
     const monthly = e.cost?.supplier_monthly || null;
     const agreement = { norgespris: "Norgespris", spot: "spotpris", fixed: "fastpris" }[e.cost?.agreement] || "Norgespris";
@@ -1944,13 +1974,46 @@ class EffektstyringPanel extends HTMLElement {
       <div class="est">
         <div class="est-row head"><span></span><span>Så langt</span><span>Hele måneden</span></div>
         ${row(`Strøm med ${agreement}`, energy, energyFull, m ? `${fmt(m.kwh, 0, "kWh")} så langt${kwhFull ? ` · ca. ${fmt(kwhFull, 0, "kWh")} totalt` : ""}` : "måles fra nå")}
-        ${row("Kapasitetsledd", cap, cap, t ? esc(t.label) : "")}
+        ${row("Kapasitetsledd", cap, capFull, capNote)}
         ${fee ? row("Fastledd", fee, fee) : ""}
         ${monthly ? row("Fast beløp strømavtale", monthly, monthly) : ""}
-        <div class="est-row total"><span>Sum</span><b>${fmt(sum(energy, cap, fee, monthly), 0, "kr")}</b><b>${fmt(sum(energyFull, cap, fee, monthly), 0, "kr")}</b></div>
+        <div class="est-row total"><span>Sum${bill ? `<small>trolig ${fmt(bill.low, 0)}–${fmt(bill.high, 0, "kr")}</small>` : ""}</span><b>${fmt(sum(energy, cap, fee, monthly), 0, "kr")}</b><b>${fmt(bill ? bill.expected : sum(energyFull, capFull, fee, monthly), 0, "kr")}</b></div>
       </div>
-      <p class="muted small top-gap">Hele måneden er regnet ut fra forbruket så langt. Strømmen er med påslag, energiledd, avgifter og mva${e.cost?.grid_set || e.cost?.norges_sensor ? "" : ", men energileddet er ikke lagt inn ennå (⚙ → Strømpris)"}.${fee ? "" : " Fastleddet legges inn under ⚙ → Strømpris."} Kapasitetsleddet er trinnet du er i nå, og kan bli høyere.</p>
+      ${this._capLine(e)}
+      <p class="muted small top-gap">${
+        bill
+          ? "Hele måneden: forbruket så langt, pluss resten av måneden time for time ut fra hvordan du bruker strøm på arbeidsdager og fridager, med prisen du har hatt samme klokkeslett. Kapasitetsleddet er veid etter hvor sannsynlig hvert trinn er (se Trinn)."
+          : "Hele måneden er regnet ut fra forbruket så langt. Prognosen kommer etter en uke med timelogg."
+      } Strømmen er med påslag, energiledd, avgifter og mva${e.cost?.grid_set || e.cost?.norges_sensor ? "" : ", men energileddet er ikke lagt inn ennå (⚙ → Strømpris)"}.${fee ? "" : " Fastleddet legges inn under ⚙ → Strømpris."} ${bill ? "" : " Kapasitetsleddet er trinnet du er i nå, og kan bli høyere."}</p>
     </section>`;
+  }
+
+  _tierOutlook(e) {
+    const f = e.forecast?.tier;
+    if (!f) return "";
+    const n = (e.tiers || []).length + 1;
+    const cells = [];
+    for (let i = 0; i < n; i++) {
+      const p = (f.probabilities.find((x) => x.tier === i) || {}).share || 0;
+      cells.push(`<div class="oc" style="--p:${p.toFixed(3)}" title="${fmt(p * 100, 0)} %">${p >= 0.05 ? `${fmt(p * 100, 0)} %` : ""}</div>`);
+    }
+    const list = f.probabilities
+      .filter((x) => x.share >= 0.05)
+      .sort((a, b) => b.share - a.share)
+      .map((x) => `${esc(x.label)} ${fmt(x.share * 100, 0)} %`)
+      .join(" · ");
+    return `<div class="outlook"><div class="outlook-head"><span>Ved månedsslutt</span><b>${list}</b></div><div class="ladder oc-row">${cells.join("")}</div>
+      <p class="muted small">Resten av måneden er simulert ${"2000"} ganger med døgntopper fra de siste ${f.history_days} døgnene (arbeidsdager og fridager hver for seg). Snitt topp 3 ender mest sannsynlig rundt ${fmt(f.average_p50, 1, "kWh")}, i 9 av 10 under ${fmt(f.average_p90, 1, "kWh")}.</p></div>`;
+  }
+
+  _capLine(e) {
+    const c = e.forecast?.cap;
+    if (!c) return "";
+    const share = Math.min(1, c.kwh / c.cap);
+    const text = c.over > 0
+      ? `Ligger an til ${fmt(c.kwh, 0, "kWh")}, ${fmt(c.over, 0, "kWh")} over taket på ${fmt(c.cap, 0, "kWh")}. Det over taket koster spotpris.`
+      : `Ligger an til ${fmt(c.kwh, 0, "kWh")} av ${fmt(c.cap, 0, "kWh")} med Norgespris${c.kwh_high > c.cap ? `, men kan nå taket (opptil ${fmt(c.kwh_high, 0, "kWh")})` : ""}.`;
+    return `<div class="cap-line"><div class="row-split inline"><span>Norgespris-taket</span><b>${fmt(share * 100, 0)} %</b></div><div class="meter ${c.over > 0 ? "bad" : c.kwh_high > c.cap ? "warn" : "ok"}"><div style="width:${(share * 100).toFixed(1)}%"></div></div><p class="muted small">${text}</p></div>`;
   }
 
   _tierLadder(e) {
@@ -1991,11 +2054,14 @@ class EffektstyringPanel extends HTMLElement {
       <div class="ladder">${segs}</div>
       <div class="ladder-track">${mark(t.average, "avg", `Snitt ${fmt(t.average, 2, "kWh")}`)}${mark(t.hour_allows, "allow", `Timen tåler ${fmt(t.hour_allows, 2, "kWh")}`)}${mark(est, "est", `Estimat denne timen ${fmt(est, 2, "kWh")}`)}</div>
       <div class="legend"><span><i class="sw-mavg"></i>Snitt topp 3</span><span><i class="sw-est"></i>Estimat denne timen</span><span><i class="sw-allow"></i>Timen tåler</span></div>
+      ${this._tierOutlook(e)}
       <div class="stats">
         ${
-          t.likely_tier > t.tier
-            ? `<div><span>Ligger an til</span><b>${esc(t.likely_label)}</b><small>så langt ${esc(t.label)} (${t.days} av 3 døgn)</small></div>`
-            : `<div><span>Trinn nå</span><b>${esc(t.label)}</b><small>${fmt(t.cost, 0, "kr")}/mnd</small></div>`
+          e.forecast?.tier
+            ? `<div><span>Ved månedsslutt</span><b>${esc(e.forecast.tier.label)}</b><small>nå ${esc(t.label)}${t.days < 3 ? ` (${t.days} av 3 døgn)` : ""}</small></div>`
+            : t.likely_tier > t.tier
+              ? `<div><span>Ligger an til</span><b>${esc(t.likely_label)}</b><small>så langt ${esc(t.label)} (${t.days} av 3 døgn)</small></div>`
+              : `<div><span>Trinn nå</span><b>${esc(t.label)}</b><small>${fmt(t.cost, 0, "kr")}/mnd</small></div>`
         }
         <div><span>Snitt topp 3</span><b>${fmt(t.average, 2, "kWh")}</b></div>
         <div><span>Til neste trinn</span><b>${t.to_next !== null ? fmt(t.to_next, 2, "kWh") : "–"}</b><small>${diff !== null ? `+${fmt(diff, 0, "kr")}/mnd` : ""}</small></div>
@@ -2086,6 +2152,13 @@ class EffektstyringPanel extends HTMLElement {
       else if (which === "today" && h === nowHour && est !== null) values.push({ h, v: est, measured: false, live: true });
       else values.push({ h, v: null });
     }
+    let showFc = !this._fcOff;
+    try {
+      showFc = localStorage.getItem("es-hour-forecast") !== "off";
+    } catch (err) {
+      /* ingen lagring */
+    }
+    const fcHours = which === "today" && showFc ? e.forecast?.day?.hours || {} : {};
     const done = values.filter((x) => x.v !== null && !x.live);
     const peak = done.length ? Math.max(...done.map((x) => x.v)) : null;
     const allow = which === "today" ? t.hour_allows : null;
@@ -2096,7 +2169,7 @@ class EffektstyringPanel extends HTMLElement {
     const top = 10;
     const bottom = 24;
     const tiers = (e.tiers || []).slice();
-    const maxVal = Math.max(1, ...values.map((x) => x.v || 0), allow || 0);
+    const maxVal = Math.max(1, ...values.map((x) => x.v || 0), ...Object.values(fcHours), allow || 0);
     const yMax = niceMax(maxVal * 1.1);
     const step = (w - left - right) / 24;
     const y = (v) => top + (1 - v / yMax) * (height - top - bottom);
@@ -2108,7 +2181,12 @@ class EffektstyringPanel extends HTMLElement {
         const cls = x.live ? `dbar live${allow && x.v > allow ? " over" : ""}` : allow && x.v > allow ? "dbar over" : isPeak ? "dbar top" : "dbar";
         svg += `<rect x="${(xPos + step * 0.15).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${(step * 0.7).toFixed(1)}" height="${(y(0) - y(x.v)).toFixed(1)}" rx="2" class="${cls}"/>`;
       }
+      const fv = x.v === null ? fcHours[pad(x.h)] : undefined;
+      if (fv !== undefined) {
+        svg += `<rect x="${(xPos + step * 0.15).toFixed(1)}" y="${y(fv).toFixed(1)}" width="${(step * 0.7).toFixed(1)}" height="${(y(0) - y(fv)).toFixed(1)}" rx="2" class="dbar fc${allow && fv > allow ? " over" : ""}"/>`;
+      }
       if (x.h % 3 === 0) svg += `<text x="${xPos + step / 2}" y="${height - 6}" class="axis" text-anchor="middle">${pad(x.h)}</text>`;
+      if (fv !== undefined) return { label: `kl. ${pad(x.h)}–${pad((x.h + 1) % 24)}`, value: fv, note: "prognose" };
       const note = x.v === null ? "" : x.live ? "pågår, estimat" : [isPeak ? "døgnets topp" : "", e.meter ? (x.measured ? "målt av måleren" : "estimert") : ""].filter(Boolean).join(" · ");
       return { label: `kl. ${pad(x.h)}–${pad((x.h + 1) % 24)}`, value: x.v, note };
     });
@@ -2118,16 +2196,18 @@ class EffektstyringPanel extends HTMLElement {
       .join("");
     const allowLine = allow ? `<line x1="${left}" x2="${w - right}" y1="${y(allow)}" y2="${y(allow)}" class="limitline"/><text x="${w - right}" y="${y(allow) - 4}" class="axis" text-anchor="end">timen tåler ${fmt(allow, 1, "kWh")}</text>` : "";
     this._charts.hourUse = { kind: "bar", bars, step, left, right, w };
+    const fcBtn = which === "today" && e.forecast?.day?.peak ? `<button class="chip-btn ${showFc ? "active" : ""}" data-action="hour-forecast" title="Vis eller skjul prognosen for resten av dagen">Prognose</button>` : "";
+    const fcText = which === "today" && showFc && e.forecast?.day?.peak ? ` · forventet topp ${fmt(e.forecast.day.peak, 1, "kWh")} kl. ${pad(e.forecast.day.peak_hour)}` : "";
     const seg = `<div class="seg-btns">${[["today", "I dag"], ["yesterday", "I går"]]
       .map(([v, label]) => `<button class="${v === which ? "active" : ""}" data-action="hour-day" data-value="${v}">${label}</button>`)
       .join("")}</div>`;
     const total = done.reduce((s, x) => s + x.v, 0);
     return `<section class="card wide">
-      <header><ha-icon icon="mdi:chart-bar"></ha-icon><h2>Timeforbruk</h2><span class="muted">${peak !== null ? `døgnets topp <b>${fmt(peak, 2, "kWh")}</b> · ${fmt(total, 1, "kWh")} totalt` : ""}</span><span class="spacer"></span>${seg}</header>
+      <header><ha-icon icon="mdi:chart-bar"></ha-icon><h2>Timeforbruk</h2><span class="muted">${peak !== null ? `døgnets topp <b>${fmt(peak, 2, "kWh")}</b> · ${fmt(total, 1, "kWh")} totalt` : ""}${fcText}</span><span class="spacer"></span>${fcBtn}${seg}</header>
       ${
         done.length || est !== null
           ? `<div class="chart" data-chart="hourUse"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Timeforbruk">${lines}${svg}${allowLine}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
-            <div class="legend"><span><i class="sw-top"></i>Døgnets topp (teller)</span><span><i class="sw-bar"></i>Andre timer</span><span><i class="sw-live"></i>Timen nå</span>${allow ? `<span><i class="sw-over"></i>Over det timen tåler</span>` : ""}<span><i class="sw-tier"></i>Trinngrenser</span></div></div>
+            <div class="legend"><span><i class="sw-top"></i>Døgnets topp (teller)</span><span><i class="sw-bar"></i>Andre timer</span><span><i class="sw-live"></i>Timen nå</span>${Object.keys(fcHours).length ? `<span><i class="sw-fc"></i>Prognose</span>` : ""}${allow ? `<span><i class="sw-over"></i>Over det timen tåler</span>` : ""}<span><i class="sw-tier"></i>Trinngrenser</span></div></div>
             <p class="muted small top-gap">Bare døgnets høyeste time teller i kapasitetsleddet. Snittet av de tre høyeste døgnene gir trinnet.</p>`
           : `<div class="nodata">Ingen hele timer ${which === "today" ? "i dag" : "i går"} ennå</div>`
       }
@@ -2639,6 +2719,16 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .dbar.live.over { fill: color-mix(in srgb, var(--es-bad) 20%, transparent); stroke: var(--es-bad); }
 .legend .sw-live { background: color-mix(in srgb, var(--es-house) 20%, transparent); outline: 1px dashed var(--es-house); height: 10px; }
 .legend .sw-over { background: var(--es-bad); height: 10px; }
+.dbar.fc { fill: color-mix(in srgb, var(--es-house) 12%, transparent); stroke: color-mix(in srgb, var(--es-house) 50%, transparent); stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
+.dbar.fc.over { stroke: var(--es-bad); }
+.legend .sw-fc { background: color-mix(in srgb, var(--es-house) 12%, transparent); outline: 1px dashed color-mix(in srgb, var(--es-house) 50%, transparent); height: 10px; }
+.outlook { margin: 4px 0 8px; }
+.outlook-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; }
+.outlook-head span { color: var(--es-muted); }
+.oc-row { margin-top: 4px; }
+.oc-row .oc { flex: 1; min-width: 0; height: 22px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--primary-text-color); background: color-mix(in srgb, var(--es-warn) calc(var(--p) * 70%), var(--es-line)); }
+.chip-btn { border: 1px solid var(--es-line); background: none; color: var(--es-muted); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; margin-right: 6px; }
+.chip-btn.active { color: var(--primary-color); border-color: var(--primary-color); }
 .ladder .seg.likely { outline: 2px dashed var(--es-warn); outline-offset: -2px; }
 .tierline { stroke: var(--es-muted); stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; opacity: .7; }
 .avgline { stroke: var(--es-limit); stroke-width: 2; vector-effect: non-scaling-stroke; }

@@ -476,6 +476,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "daily_peaks": dict(sorted(load.daily_peaks.items())),
         "peak_measured": load.peak_measured,
         "tips": c.tips(),
+        "forecast": c.forecast(),
         "learning": _learning_info(c),
         "meter": bool(c.data.get(CONF_METER_ENERGY)),
         "tiers": parse_numbers(load.option(OPT_TIERS)),

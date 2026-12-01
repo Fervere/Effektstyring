@@ -78,11 +78,20 @@ from .const import (
 )
 from .cost import CostTracker
 from .energy import EnergyCounter
+from .forecast import (
+    day_peaks,
+    day_totals,
+    hour_profile,
+    month_energy,
+    rest_of_day,
+    tier_forecast,
+)
 from .heaterlist import HeaterList
 from .learn import PowerLearner
 from .learning import LearnLog
 from .prices import Price, PriceSettings, PricesNow, prices_now
 from .tariff import parse_numbers
+from .water_plan import spot_prices
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -246,6 +255,7 @@ class RotationController:
         self.energy = EnergyCounter()
         self.learn = LearnLog()
         self._tips: tuple[datetime, list[dict[str, Any]]] | None = None
+        self._forecast: tuple[datetime, dict[str, Any]] | None = None
         self._hour_seen: tuple[datetime | None, float] = (None, 0.0)
         self._cost_last: datetime | None = None
         self._meter_stale = False
@@ -684,6 +694,123 @@ class RotationController:
         result = analyse(inp)
         self._tips = (now, result)
         return result
+
+    def forecast(self, now: datetime | None = None) -> dict[str, Any]:
+        """Prognoser for trinnet, resten av dagen og regningen (5 min mellomlager)."""
+        now = now or dt_util.utcnow()
+        cached = self._forecast
+        if cached is not None and (now - cached[0]).total_seconds() < 300:
+            return cached[1]
+        load = self.load
+        if load is None or not self.house_source:
+            return {}
+        local = dt_util.as_local(now)
+        today = local.date()
+        month = today.isoformat()[:7]
+        hourly = self.cost.hourly
+        tiers = parse_numbers(load.option(OPT_TIERS))
+        prices = load.tier_prices()
+        profile = hour_profile(hourly, today)
+        day = rest_of_day(profile, now)
+        history = day_peaks(hourly, today)
+        # Målerens døgntopper i måneden er riktigere enn timeloggen
+        for d, v in load.daily_peaks.items():
+            parsed = dt_util.parse_date(d)
+            if parsed is not None and parsed < today:
+                history[parsed] = v
+        month_peaks = {
+            d: v
+            for d, v in load.daily_peaks.items()
+            if d.startswith(month) and d != today.isoformat()
+        }
+        today_peak = max(
+            load.daily_peaks.get(today.isoformat(), 0.0), self.hour_projected or 0.0
+        )
+        result: dict[str, Any] = {
+            "day": {
+                "hours": {f"{h:02d}": v for h, v in day.hours.items()},
+                "peak": day.peak,
+                "peak_hour": day.peak_hour,
+            }
+        }
+        tier = tier_forecast(
+            month_peaks, today_peak, now, history, tiers, prices, day.peak
+        )
+        result["tier"] = tier.as_dict(tiers) if tier else None
+        m = self.cost.months.get(month) or {}
+        so_far_kwh = float(m.get("kwh", 0.0))
+        so_far_cost = m.get("actual", m.get("norges"))
+        fallback = so_far_cost / so_far_kwh if so_far_cost and so_far_kwh > 0 else None
+        energy = month_energy(
+            profile,
+            now,
+            so_far_kwh,
+            so_far_cost,
+            day_totals(hourly, today),
+            fallback,
+        )
+        result["energy"] = None if energy is None else energy.__dict__
+        fees = self.monthly_fees()
+        fixed = fees["grid"] + fees["supplier"]
+        if (
+            energy is not None
+            and energy.cost is not None
+            and tier is not None
+            and tier.expected_cost is not None
+        ):
+            result["bill"] = {
+                "expected": round(energy.cost + tier.expected_cost + fixed),
+                "low": round((energy.cost_low or energy.cost) + tier.cost_low + fixed),
+                "high": round(
+                    (energy.cost_high or energy.cost) + tier.cost_high + fixed
+                ),
+                "energy": energy.cost,
+                "capacity": round(tier.expected_cost),
+                "fixed": round(fixed),
+            }
+        cap = float(self.option(OPT_NORGES_CAP))
+        if (
+            energy is not None
+            and cap > 0
+            and self.option(OPT_AGREEMENT) == "norgespris"
+        ):
+            result["cap"] = {
+                "cap": cap,
+                "kwh": energy.kwh,
+                "kwh_high": energy.kwh_high,
+                "over": round(max(0.0, energy.kwh - cap), 1),
+            }
+        if self.option(OPT_AGREEMENT) == "spot":
+            result["tomorrow"] = self._tomorrow(now)
+        self._forecast = (now, result)
+        return result
+
+    def _tomorrow(self, now: datetime) -> dict[str, Any] | None:
+        """Billigste tre timer og dyreste time i morgen (spotavtale)."""
+        source = self.data.get(CONF_SPOT)
+        state = self.hass.states.get(source) if source else None
+        if state is None:
+            return None
+        tomorrow = dt_util.as_local(now).date() + timedelta(days=1)
+        hours: dict[int, list[float]] = {}
+        for start, _end, value in spot_prices(dict(state.attributes)):
+            local = dt_util.as_local(start)
+            if local.date() == tomorrow:
+                hours.setdefault(local.hour, []).append(value)
+        if len(hours) < 20:
+            return None
+        avg = {h: sum(v) / len(v) for h, v in hours.items()}
+        best = min(
+            (h for h in range(22) if all(x in avg for x in (h, h + 1, h + 2))),
+            key=lambda h: avg[h] + avg[h + 1] + avg[h + 2],
+            default=None,
+        )
+        dear = max(avg, key=avg.get)
+        return {
+            "cheap_start": best,
+            "dear_hour": dear,
+            "spread": round(max(avg.values()) - min(avg.values()), 3),
+        }
 
     def learned_values(self) -> dict[str, Any]:
         """Alle lærte verdier nå, til døgnbildet."""
