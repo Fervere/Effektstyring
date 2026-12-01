@@ -7,6 +7,7 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
 from .const import (
@@ -28,6 +29,7 @@ async def async_setup_entry(
     controller = entry.runtime_data
     entities: list[SwitchEntity] = [
         RotationSwitch(controller),
+        VacationSwitch(controller),
         OptionSwitch(
             controller, "notify_script", "bruk_varslingsskript", OPT_SCRIPT_ENABLED
         ),
@@ -104,3 +106,32 @@ class RotationSwitch(RotationEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Deaktiver. Ovnene blir stående som de er."""
         await self.controller.async_set_enabled(False)
+
+
+class VacationSwitch(RotationEntity, SwitchEntity):
+    """Ferie nå: på = borte til noen kommer hjem eller den slås av."""
+
+    _attr_translation_key = "vacation"
+    _attr_icon = "mdi:island"
+
+    def __init__(self, controller: RotationController) -> None:
+        """Opprett."""
+        super().__init__(controller, "switch", "vacation", "ferie")
+
+    @property
+    def is_on(self) -> bool:
+        """Ferien står på."""
+        return self.controller.vacation.away_now(dt_util.utcnow())
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Borte nå."""
+        if not self.is_on:
+            self.controller.vacation.start_now()
+            await self.controller.vacation.async_step(dt_util.utcnow())
+        self.controller.refresh()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Avslutt ferien og sett varmen tilbake."""
+        self.controller.vacation.stop_now()
+        await self.controller.vacation.async_step(dt_util.utcnow())
+        self.controller.refresh()

@@ -100,6 +100,7 @@
           "re_charger": "Billader",
           "re_extras": "Bereder, komfort og nattsenk",
           "re_safety": "Dører, vinduer og brannalarm",
+          "re_vacation": "Ferie",
           "re_save": "Lagre og start på nytt"
         }
       },
@@ -195,6 +196,24 @@
         "data_description": {
           "smoke_sensors": "Varselet sier hvilket rom, fra området til sensoren eller enheten."
         }
+      },
+      "re_vacation": {
+        "title": "Ferie",
+        "description": "Termostatene og turene stilles inn på Ferie-fanen. Her velger du det ferien trenger fra Home Assistant.",
+        "data": {
+          "vacation_extra": "Ekstra termostater (gulvvarme)",
+          "vacation_calendar": "Kalender",
+          "vacation_keyword": "Nøkkelord i tittelen",
+          "vacation_persons": "Personer",
+          "vacation_proximity": "Avstand fra Proximity"
+        },
+        "data_description": {
+          "vacation_extra": "Termostater som ikke er med i ovnslisten, f.eks. gulvvarme på badene. Bare ferien styrer dem.",
+          "vacation_calendar": "Hendelser med nøkkelordet blir turer av seg selv.",
+          "vacation_keyword": "Standard «ferie». Store og små bokstaver er det samme.",
+          "vacation_persons": "Er noen hjemme i 10 minutter mens ferien står på, avsluttes den og varmen settes tilbake.",
+          "vacation_proximity": "Avstandssensorene fra Proximity (…_distance). Er dere på vei hjem, varmes huset opp ut fra beregnet hjemkomst."
+        }
       }
     },
     "error": {
@@ -237,7 +256,8 @@
               "cold_limit": "Grader under settpunkt. 0 slår av varselet.",
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
               "alarm_delay": "Avviket må vare så lenge."
-            }
+            },
+            "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."
           },
           "limits": {
             "name": "Grenser og laststyring",
@@ -274,7 +294,8 @@
               "shed_delay": "Sekunder over grensen uten bil før ovner kobles ut.",
               "restore_delay": "Minutter med nok plass før et trinn kobles inn igjen.",
               "restore_margin": "W ekstra plass i tillegg til lasten som skal inn."
-            }
+            },
+            "description": "Laststyringen holder huset under maks strøm, effektgrensen og det timen tåler. Først strupes bilen, så kobles trinnene ut (lav, medium, bereder), og de kobles inn igjen når det er plass lenge nok."
           },
           "tariff": {
             "name": "Nettselskap",
@@ -318,7 +339,8 @@
               "cheap_end": "Klokkeslett (time).",
               "battery_kwh": "Brukes av ladeplanen når den ikke er lært, eller når automatisk er av.",
               "battery_auto": "Lærer batteristørrelsen fra ladinger der batteriet steg minst 20 %. Av: tallet under brukes."
-            }
+            },
+            "description": "Ladestrømmen følger ledig kapasitet. Smart lader i billige timer, Klar til avreise fordeler ladingen jevnt over de billige timene før avreise, Lad nå lader med det som er ledig."
           },
           "water": {
             "name": "Varmtvannsbereder",
@@ -347,7 +369,8 @@
               "water_day_block": "Kort påfylling om dagen (Smart). Lærer om den trengs; ellers bare en kort sjekk.",
               "water_day_end": "Dagpåfyllingen er ferdig før dette, f.eks. før dusjen etter jobb. Etterpå står den av til natten, så den ikke går i kveldstoppen.",
               "water_temp_drop": "Med temperatursensor (også på røret): varmer ekstra når temperaturen er så mange grader under det den har lært er full tank."
-            }
+            },
+            "description": "Berederen varmer når vannet trenger det og ellers i billige timer. Smart lærer hvor lenge den trenger og legger varmingen der huset bruker minst. Den slås av først når termostaten har brutt, så releet skånes."
           },
           "comfort": {
             "name": "Komfortplan og nattsenk",
@@ -366,7 +389,8 @@
               "setback_degrees": "Grader som trekkes fra mens bilen lader om natten.",
               "setback_kwh": "kWh før temperaturen settes tilbake.",
               "setback_until": "Settes tilbake senest da, før morgenvarmen."
-            }
+            },
+            "description": "Komfortplanen setter varmepumpen til valgt temperatur på valgte klokkeslett. Nattsenk trekker fra noen grader mens bilen lader om natten, og settes tilbake når bilen har fått nok eller senest på valgt tid."
           },
           "notify": {
             "name": "Varsler",
@@ -393,7 +417,8 @@
               "notify_kinds": "Gjelder mobiler, notify-tjenester, skript og faste varsler. Alt vises fortsatt i loggen på siden.",
               "notify_persistent": "Varsel i Home Assistant (klokka) fra denne prioriteten. Blir liggende til problemet er løst, f.eks. til målingen er tilbake.",
               "notify_sticky": "Alarmer blir liggende på Android til problemet er løst, og fjernes da automatisk."
-            }
+            },
+            "description": "Alle varsler vises på siden. Her velger du hvem som får hva på mobilen, hvilke typer som sendes, og om alarmer skal bli liggende til problemet er løst."
           },
           "price": {
             "name": "Staten",
@@ -442,6 +467,28 @@
               "fixed_price": "Øre/kWh, bare ved fastpris.",
               "supplier_incl_vat": "På: skriv inn beløpene med mva, slik de står på nettsiden eller regningen."
             }
+          },
+          "vacation": {
+            "name": "Ferie",
+            "description": "Før avreise senkes eller slås termostatene av (velges per termostat på Ferie-fanen). Gulvvarme slås av noen timer før, ovnene ved avreise. Før hjemkomst starter hver termostat så den er varm når dere er hjemme. Tidene under brukes til integrasjonen har lært hvor raskt hvert rom kjøles ned og varmes opp.",
+            "data": {
+              "vacation_depart": "Avreise (heldag i kalenderen)",
+              "vacation_return": "Hjemme (heldag i kalenderen)",
+              "vacation_water": "Bereder på ferie",
+              "vacation_water_on_h": "Bereder: fyll før hjemkomst",
+              "vacation_floor_off_h": "Gulvvarme av før avreise",
+              "vacation_floor_on_h": "Gulvvarme: oppvarming",
+              "vacation_heater_on_h": "Ovner: oppvarming"
+            },
+            "data_description": {
+              "vacation_depart": "Klokkeslett for avreise når turen er en heldagshendelse.",
+              "vacation_return": "Tidligste dere kan være hjemme. Huset skal være varmt da.",
+              "vacation_water": "Av: står av, fylles helt før hjemkomst og hver 7. dag (legionella).",
+              "vacation_water_on_h": "Timer før hjemkomst berederen slås på.",
+              "vacation_floor_off_h": "Til nedkjølingen er lært: så lenge før avreise slås gulvvarmen av.",
+              "vacation_floor_on_h": "Til oppvarmingen er lært: så lenge bruker gulvvarmen fra bortetemperatur til vanlig.",
+              "vacation_heater_on_h": "Til oppvarmingen er lært: så lenge bruker ovnene."
+            }
           }
         },
         "data": {
@@ -453,7 +500,8 @@
           "comfort": "Komfortplan og nattsenk",
           "notify": "Varsler",
           "price": "Staten",
-          "supplier": "Strømselskap"
+          "supplier": "Strømselskap",
+          "vacation": "Ferie"
         }
       }
     }
@@ -543,6 +591,12 @@
     "auto_max_tier": {
       "options": {
         "none": "Ingen grense"
+      }
+    },
+    "vacation_water": {
+      "options": {
+        "normal": "Som vanlig",
+        "off": "Av, varm før hjemkomst"
       }
     }
   },
@@ -643,7 +697,9 @@
           "satisfied": "Varm nok",
           "waiting": "Venter",
           "planned": "Varmer etter plan",
-          "full": "Full"
+          "full": "Full",
+          "vacation": "Ferie (av)",
+          "vacation_boost": "Fyller før hjemkomst"
         }
       },
       "water_hours": {
@@ -751,6 +807,9 @@
       },
       "notify_script": {
         "name": "Bruk varslingsskript"
+      },
+      "vacation": {
+        "name": "Ferie"
       }
     },
     "select": {

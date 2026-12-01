@@ -313,3 +313,33 @@ DEFAULTS.update(
         OPT_GRID_VAT: True,
     }
 )
+
+# Ferie: senk eller slå av før avreise, varm opp før hjemkomst
+CONF_VAC_CALENDAR = "vacation_calendar"
+CONF_VAC_KEYWORD = "vacation_keyword"
+CONF_VAC_PERSONS = "vacation_persons"
+CONF_VAC_PROXIMITY = "vacation_proximity"  # avstandssensorer fra Proximity
+CONF_VAC_EXTRA = "vacation_extra"  # termostater bare ferien styrer (gulvvarme)
+OPT_VAC_DEVICES = "vacation_devices"  # {entitet: {"type", "action", "temp"}}
+OPT_VAC_WATER = "vacation_water"  # «normal» eller «off»
+OPT_VAC_DEPART = "vacation_depart"
+OPT_VAC_RETURN = "vacation_return"
+OPT_VAC_FLOOR_OFF = "vacation_floor_off_h"
+OPT_VAC_FLOOR_ON = "vacation_floor_on_h"
+OPT_VAC_HEATER_ON = "vacation_heater_on_h"
+OPT_VAC_WATER_ON = "vacation_water_on_h"
+VAC_WATER_MODES = ["normal", "off"]
+VAC_TYPES = ["heater", "floor"]
+VAC_ACTIONS = ["lower", "off", "keep"]
+DEFAULTS.update(
+    {
+        OPT_VAC_DEVICES: {},
+        OPT_VAC_WATER: "off",
+        OPT_VAC_DEPART: "10:00",
+        OPT_VAC_RETURN: "12:00",
+        OPT_VAC_FLOOR_OFF: 8.0,
+        OPT_VAC_FLOOR_ON: 12.0,
+        OPT_VAC_HEATER_ON: 3.0,
+        OPT_VAC_WATER_ON: 6.0,
+    }
+)

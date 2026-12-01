@@ -1,0 +1,170 @@
+"""Ferie: senk før avreise, varm opp før hjemkomst."""
+
+from datetime import timedelta
+
+from homeassistant.core import ServiceCall, SupportsResponse
+from homeassistant.util import dt as dt_util
+import pytest
+
+from .conftest import set_heater
+from .test_heaterlist import setup_list, step
+
+FLOOR = "climate.bad_gulv"
+
+
+@pytest.fixture
+async def setpoints(hass):
+    """Falske set_temperature og set_hvac_mode som oppdaterer tilstanden."""
+    log = []
+
+    async def temp(call: ServiceCall) -> None:
+        entity_id = call.data["entity_id"]
+        log.append(("temp", entity_id, call.data["temperature"]))
+        old = hass.states.get(entity_id)
+        hass.states.async_set(
+            entity_id,
+            old.state,
+            {**old.attributes, "temperature": call.data["temperature"]},
+        )
+
+    async def mode(call: ServiceCall) -> None:
+        entity_id = call.data["entity_id"]
+        log.append(("mode", entity_id, call.data["hvac_mode"]))
+        old = hass.states.get(entity_id)
+        hass.states.async_set(entity_id, call.data["hvac_mode"], old.attributes)
+
+    hass.services.async_register("climate", "set_temperature", temp)
+    hass.services.async_register("climate", "set_hvac_mode", mode)
+    return log
+
+
+async def run(hass, freezer, entry, minutes):
+    for _ in range(minutes):
+        await step(hass, freezer, entry, seconds=60)
+
+
+async def test_floor_off_before_and_warm_before_return(hass, calls, setpoints, freezer):
+    freezer.move_to("2026-12-04 08:00:00+01:00")
+    set_heater(hass, FLOOR, "heat", current=23.0, target=23.0)
+    entry = await setup_list(hass, calls, data={"vacation_extra": [FLOOR]})
+    c = entry.runtime_data
+    vac = c.vacation
+    assert vac.device(FLOOR)["type"] == "floor"
+    assert vac.device("climate.stue")["temp"] == 16
+    start = dt_util.parse_datetime("2026-12-04 18:00:00+01:00")
+    end = dt_util.parse_datetime("2026-12-06 12:00:00+01:00")
+    vac.add_trip("Hytta", start, end)
+    # Gulvvarmen slås av 8 timer før (ikke lært ennå): kl. 10
+    await run(hass, freezer, entry, 60)
+    assert FLOOR not in vac.applied
+    await run(hass, freezer, entry, 70)
+    assert vac.applied[FLOOR]["setpoint"] == 23.0
+    assert ("temp", FLOOR, 20.0) in setpoints
+    assert "climate.stue" not in vac.applied  # ovnene først ved avreise
+    freezer.move_to("2026-12-04 18:01:00+01:00")
+    await run(hass, freezer, entry, 2)
+    assert ("temp", "climate.stue", 16.0) in setpoints
+    assert vac.away_now(dt_util.utcnow())
+    # Rommene har kjølt ned
+    set_heater(hass, FLOOR, "heat", current=20.0, target=20.0)
+    set_heater(hass, "climate.stue", "off", current=16.0, target=16.0)
+    # Gulvvarmen: 20 -> 23 på 12 t (standard) + en halv time: lørdag 23:30
+    freezer.move_to("2026-12-05 23:00:00+01:00")
+    await run(hass, freezer, entry, 2)
+    assert FLOOR in vac.applied
+    freezer.move_to("2026-12-05 23:35:00+01:00")
+    await run(hass, freezer, entry, 2)
+    assert FLOOR not in vac.applied
+    assert ("temp", FLOOR, 23.0) in setpoints
+    assert "climate.stue" in vac.applied  # ovnen venter
+    freezer.move_to("2026-12-06 09:00:00+01:00")
+    await run(hass, freezer, entry, 2)
+    assert "climate.stue" not in vac.applied
+    assert ("temp", "climate.stue", 21.0) in setpoints
+    # Gulvvarmen når 23: oppvarmingen læres
+    set_heater(hass, FLOOR, "heat", current=22.9, target=23.0)
+    await run(hass, freezer, entry, 1)
+    assert vac.learned[FLOOR]["heat"] > 0
+    freezer.move_to("2026-12-06 12:01:00+01:00")
+    await run(hass, freezer, entry, 2)
+    assert not vac.upcoming(dt_util.utcnow())
+    assert vac.history[-1]["name"] == "Hytta"
+
+
+async def test_home_early_ends_vacation(hass, calls, setpoints, freezer):
+    freezer.move_to("2026-12-04 08:00:00+01:00")
+    hass.states.async_set("person.a", "not_home")
+    entry = await setup_list(hass, calls, data={"vacation_persons": ["person.a"]})
+    vac = entry.runtime_data.vacation
+    vac.start_now()
+    await run(hass, freezer, entry, 2)
+    assert "climate.stue" in vac.applied
+    freezer.tick(timedelta(hours=2))
+    hass.states.async_set("person.a", "home")
+    await run(hass, freezer, entry, 12)
+    assert not vac.applied
+    assert not vac.away_now(dt_util.utcnow())
+
+
+async def test_calendar_events_become_trips(hass, calls, setpoints, freezer):
+    freezer.move_to("2026-12-01 08:00:00+01:00")
+
+    async def events(call: ServiceCall):
+        return {
+            "calendar.familie": {
+                "events": [
+                    {
+                        "start": "2026-12-11",
+                        "end": "2026-12-14",
+                        "summary": "Ferie hytta",
+                    },
+                    {
+                        "start": "2026-12-12T10:00:00+01:00",
+                        "end": "2026-12-12T11:00:00+01:00",
+                        "summary": "Tannlege",
+                    },
+                ]
+            }
+        }
+
+    hass.services.async_register(
+        "calendar", "get_events", events, supports_response=SupportsResponse.ONLY
+    )
+    entry = await setup_list(
+        hass, calls, data={"vacation_calendar": "calendar.familie"}
+    )
+    vac = entry.runtime_data.vacation
+    await run(hass, freezer, entry, 2)
+    assert len(vac.trips) == 1
+    trip = vac.trips[0]
+    assert trip.source == "calendar"
+    assert dt_util.as_local(trip.start).isoformat().startswith("2026-12-11T10:00")
+    assert dt_util.as_local(trip.end).isoformat().startswith("2026-12-13T12:00")
+
+
+async def test_list_heater_off_on_vacation(hass, calls, setpoints, freezer):
+    freezer.move_to("2026-12-04 08:00:00+01:00")
+    entry = await setup_list(hass, calls)
+    c = entry.runtime_data
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **entry.options,
+            "vacation_devices": {
+                "climate.gang": {"type": "heater", "action": "off", "temp": 16}
+            },
+        },
+    )
+    await hass.async_block_till_done()
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert "climate.gang" in [h for h in c.heaters if hass.states.get(h).state != "off"]
+    c.vacation.start_now()
+    for _ in range(4):
+        await step(hass, freezer, entry)
+    assert c.heaters["climate.gang"].vacation_off
+    assert hass.states.get("climate.gang").state == "off"
+    c.vacation.stop_now()
+    for _ in range(8):
+        await step(hass, freezer, entry)
+    assert not c.heaters["climate.gang"].vacation_off

@@ -209,6 +209,34 @@ kWh-sensorer under Individuelle enheter.
 teller kroner med prisen du faktisk har (strøm, påslag, energiledd, avgifter og mva), og rettes etter måleren som
 forbruket. Kapasitetsleddet og månedsbeløpene er ikke med, fordi dashbordet regner per kWh; de står på Kostnad-fanen.
 
+### Ferie
+
+Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hjemme.
+
+- **Turer:** legg inn avreise og hjemkomst på fanen, eller la kalenderen gjøre det: hendelser med nøkkelordet
+  (standard «ferie») i tittelen blir turer av seg selv. Heldagshendelser får avreise kl. 10 første dag og hjemkomst
+  kl. 12 siste dag (endres under Innstillinger → Ferie). Sett hjemkomst til det tidligste dere kan komme.
+- **Termostater:** ovnene i listen er med, og ekstra termostater (f.eks. gulvvarme på badene) legges til under
+  Konfigurer på nytt → **Ferie**. Per termostat velger du type (ovn eller gulvvarme), hva som skjer (senk, av eller
+  ikke endre) og bortetemperatur (standard 16° for ovner, 20° for gulvvarme).
+- **Ned:** ovnene ved avreise. Gulvvarmen slås av før, fordi den holder på varmen: så lenge før at rommet faller
+  omtrent 1 grad (lært), standard 8 timer.
+- **Opp:** hver termostat starter når (settpunkt − temperatur nå) / oppvarming per time + en halv time er igjen til
+  hjemkomst. Oppvarmingen læres per termostat; før det brukes 12 timer for gulvvarme og 3 timer for ovner. Ovnene
+  varmes gjennom listen innenfor effektgrensen, så hjemkomsten ikke gir ny topp.
+- **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien. Ser Proximity at dere er på vei
+  hjem, regnes hjemkomsten ut fra avstanden og oppvarmingen starter i tide.
+- **Bereder:** «Av, varm før hjemkomst» står av og fylles helt før dere kommer hjem (standard 6 timer før), og
+  varmes helt opp hver 7. dag mot legionella. «Som vanlig» lar den være.
+- **Borte nå:** knappen på fanen, eller `switch.effektstyring_ferie`, for turer som ikke er planlagt.
+- **Tidligere turer:** døgn, kWh og kroner spart mot vanlig forbruk de samme timene, og om alle rom var varme ved
+  hjemkomst.
+
+Settpunktene huskes av integrasjonen, så egne input_number-hjelpere og ferie-automasjoner kan slettes.
+
+Hver seksjon i innstillingene og hvert kort på Ferie-fanen har et **ⓘ** som forklarer hvordan det virker (hold over,
+eller trykk på mobil).
+
 ### Dører og vinduer
 
 Under Konfigurer på nytt → **Dører, vinduer og brannalarm** velger du dør- og vindussensorer per ovn. Står en åpen i
@@ -370,7 +398,7 @@ Automasjoner og dashbord som bruker dem må oppdateres. Siden i menyen erstatter
 ## Konfigurer på nytt
 
 Effektstyring → ⋮ → **Konfigurer på nytt** er en meny: Ovner og effektsensorer · Måling, priser og forbrukere ·
-Sikring og utkobling · Billader · Bereder, komfort og nattsenk · Dører, vinduer og brannalarm. Endringene lagres når du velger **Lagre og start på
+Sikring og utkobling · Billader · Bereder, komfort og nattsenk · Dører, vinduer og brannalarm · Ferie. Endringene lagres når du velger **Lagre og start på
 nytt**.
 
 ## Installasjon

@@ -40,6 +40,11 @@ from .const import (
     CONF_SMOKE,
     CONF_SOC,
     CONF_SPOT,
+    CONF_VAC_CALENDAR,
+    CONF_VAC_EXTRA,
+    CONF_VAC_KEYWORD,
+    CONF_VAC_PERSONS,
+    CONF_VAC_PROXIMITY,
     CONF_VOLTAGE,
     CONF_WATER_HEATER,
     CONF_WATER_POWER,
@@ -123,6 +128,13 @@ from .const import (
     OPT_SUPPORT_THRESHOLD,
     OPT_TIER_PRICES,
     OPT_TIERS,
+    OPT_VAC_DEPART,
+    OPT_VAC_FLOOR_OFF,
+    OPT_VAC_FLOOR_ON,
+    OPT_VAC_HEATER_ON,
+    OPT_VAC_RETURN,
+    OPT_VAC_WATER,
+    OPT_VAC_WATER_ON,
     OPT_VAT,
     OPT_WARM_LIMIT,
     OPT_WATER_DAY,
@@ -137,6 +149,7 @@ from .const import (
     OPT_WATER_TEMP_DROP,
     OPT_WATER_YIELD,
     PERSISTENT_LEVELS,
+    VAC_WATER_MODES,
     WATER_MODES,
 )
 from .controller import find_power_sensor
@@ -418,6 +431,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
                 "re_charger",
                 "re_extras",
                 "re_safety",
+                "re_vacation",
                 "re_save",
             ],
         )
@@ -544,6 +558,29 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
                 "heaters": ", ".join(f"{self._name(h)} = {h}" for h in heaters) or "–"
             },
         )
+
+    async def async_step_re_vacation(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ferie: kalender, personer, Proximity og ekstra termostater."""
+        heaters = list(self._data.get(CONF_HEATERS) or [])
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_VAC_EXTRA): _entities(
+                    "climate", multiple=True, exclude_entities=heaters
+                ),
+                vol.Optional(CONF_VAC_CALENDAR): _entities("calendar"),
+                vol.Optional(CONF_VAC_KEYWORD): selector.TextSelector(),
+                vol.Optional(CONF_VAC_PERSONS): _entities("person", multiple=True),
+                vol.Optional(CONF_VAC_PROXIMITY): _entities(
+                    "sensor", multiple=True, device_class="distance"
+                ),
+            }
+        )
+        if user_input is not None:
+            self._re_update(schema, user_input)
+            return await self.async_step_reconfigure()
+        return self._re_form("re_vacation", schema)
 
     async def async_step_re_save(
         self, user_input: dict[str, Any] | None = None
@@ -713,6 +750,21 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         vol.Required(OPT_NOTIFY_STICKY): selector.BooleanSelector(),
     },
 }
+
+# Ferie: tider og bereder (termostatene stilles på Ferie-fanen)
+OPTION_SECTIONS["vacation"] = {
+    OPT_VAC_DEPART: _time(),
+    OPT_VAC_RETURN: _time(),
+    OPT_VAC_WATER: selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=VAC_WATER_MODES, translation_key="vacation_water"
+        )
+    ),
+    OPT_VAC_WATER_ON: _number(1, 24, 0.5, "t"),
+    OPT_VAC_FLOOR_OFF: _number(0, 24, 0.5, "t"),
+    OPT_VAC_FLOOR_ON: _number(1, 48, 0.5, "t"),
+    OPT_VAC_HEATER_ON: _number(0.5, 24, 0.5, "t"),
+}
 NOTIFY_LISTS = (OPT_NOTIFY_ALL, OPT_NOTIFY_WARNING, OPT_NOTIFY_ALARM)
 
 
@@ -789,7 +841,12 @@ class EffektstyringOptionsFlow(OptionsFlow):
             for key, (first, _label) in TIER_FIRST.items():
                 if flat.get(key) in (None, ""):
                     flat[key] = first
-            for key in (OPT_SETBACK_UNTIL, *OPT_COMFORT_TIMES):
+            for key in (
+                OPT_SETBACK_UNTIL,
+                *OPT_COMFORT_TIMES,
+                OPT_VAC_DEPART,
+                OPT_VAC_RETURN,
+            ):
                 if isinstance(flat.get(key), str):
                     flat[key] = flat[key][:5]
             # Behold verdier som styres fra entiteter (lademodus o.l.)

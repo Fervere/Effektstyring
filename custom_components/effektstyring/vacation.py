@@ -1,0 +1,916 @@
+"""Ferie: senk eller slå av før avreise, varm opp så huset er varmt ved hjemkomst.
+
+Turer legges inn på siden eller kommer fra kalenderen (hendelser med
+nøkkelordet i tittelen). For hver termostat (ovnene i listen og ekstra, f.eks.
+gulvvarme på badene) er det valgt type, hva som skjer ved ferie og en
+bortetemperatur.
+
+Tider:
+- Ned: ovner ved avreise, gulvvarme før (den holder på varmen). Hvor lenge
+  før læres av hvor raskt rommet kjøles ned (1 grad før avreise).
+- Opp: hver termostat starter når (settpunkt − temperatur nå) / oppvarming
+  per time + en halv time er igjen til hjemkomst. Oppvarmingen læres.
+- Kommer noen hjem før, eller er på vei hjem (Proximity), varmes alt opp nå.
+
+Berederen kan stå av og fylles helt før hjemkomst, og varmes helt opp hver
+7. dag (legionella).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+import logging
+from typing import TYPE_CHECKING, Any
+import uuid
+
+from homeassistant.const import ATTR_ENTITY_ID, STATE_HOME
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_VAC_CALENDAR,
+    CONF_VAC_EXTRA,
+    CONF_VAC_KEYWORD,
+    CONF_VAC_PERSONS,
+    CONF_VAC_PROXIMITY,
+    DOMAIN,
+    OPT_VAC_DEPART,
+    OPT_VAC_DEVICES,
+    OPT_VAC_FLOOR_OFF,
+    OPT_VAC_FLOOR_ON,
+    OPT_VAC_HEATER_ON,
+    OPT_VAC_RETURN,
+    OPT_VAC_WATER,
+    OPT_VAC_WATER_ON,
+)
+
+if TYPE_CHECKING:
+    from .controller import RotationController
+
+_LOGGER = logging.getLogger(__name__)
+
+DEFAULT_TEMP = {"heater": 16.0, "floor": 20.0}
+DEFAULT_RATE = {"heater": 2.0, "floor": 0.5}  # °C per time før det er lært
+MARGIN_H = 0.5
+COOL_DROP = 1.0  # grader gulvvarmen får falle før avreise
+HOME_END = 600  # s hjemme før ferien avsluttes
+TOWARDS_FOR = 600  # s på vei hjem før det regnes
+CAR_KMH = 70.0
+CALENDAR_EVERY = 1800  # s
+CALENDAR_DAYS = 90
+LEGIONELLA_DAYS = 7
+WATER_FULL_IDLE = 180  # s uten strømtrekk etter varming: full
+WATER_BOOST_MAX = 4 * 3600
+REACHED = 0.3  # grader under settpunkt regnes som varmt
+KEEP_HISTORY = 20
+
+
+def _hhmm(value: Any, default: str) -> time:
+    try:
+        hour, minute = str(value or default)[:5].split(":")
+        return time(int(hour), int(minute))
+    except ValueError:
+        hour, minute = default.split(":")
+        return time(int(hour), int(minute))
+
+
+@dataclass
+class Trip:
+    """Én tur."""
+
+    id: str
+    name: str
+    start: datetime
+    end: datetime | None  # None: til noen kommer hjem
+    source: str = "manual"  # «manual», «calendar» eller «now»
+    uid: str | None = None
+    done: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        """Til lagring og siden."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "start": self.start.isoformat(),
+            "end": self.end.isoformat() if self.end else None,
+            "source": self.source,
+            "uid": self.uid,
+            "done": self.done,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Trip | None:
+        """Fra lagring."""
+        start = dt_util.parse_datetime(str(data.get("start") or ""))
+        if start is None:
+            return None
+        end = (
+            dt_util.parse_datetime(str(data.get("end") or ""))
+            if data.get("end")
+            else None
+        )
+        return cls(
+            id=str(data.get("id") or uuid.uuid4().hex[:8]),
+            name=str(data.get("name") or "Ferie"),
+            start=dt_util.as_utc(start),
+            end=dt_util.as_utc(end) if end else None,
+            source=str(data.get("source") or "manual"),
+            uid=data.get("uid"),
+            done=bool(data.get("done")),
+        )
+
+
+class Vacation:
+    """Ferieplanen og det den har lært."""
+
+    def __init__(self, rotation: RotationController) -> None:
+        """Knytt til styringen."""
+        self.rotation = rotation
+        self.trips: list[Trip] = []
+        # Det som er endret: {entitet: {"setpoint", "hvac", "since", "action"}}
+        self.applied: dict[str, dict[str, Any]] = {}
+        # Lært per termostat: {"heat": °C/t, "heat_n", "cool": °C/t, "cool_n"}
+        self.learned: dict[str, dict[str, float]] = {}
+        self._episodes: dict[str, dict[str, Any]] = {}
+        self.history: list[dict[str, Any]] = []
+        self.water: dict[str, Any] = {}
+        self._calendar_at: datetime | None = None
+        self._home_since: datetime | None = None
+        self._towards_since: datetime | None = None
+        self.eta: datetime | None = None
+        self._busy = False
+
+    # ------------------------------------------------------------------ oppsett
+
+    @property
+    def data(self) -> dict[str, Any]:
+        return self.rotation.data
+
+    def option(self, key: str) -> Any:
+        return self.rotation.option(key)
+
+    @property
+    def configured(self) -> bool:
+        """Det er noe å styre."""
+        return bool(self.devices())
+
+    def entities(self) -> list[str]:
+        """Alle termostatene ferien kan styre."""
+        extra = [
+            e
+            for e in self.data.get(CONF_VAC_EXTRA) or []
+            if e not in self.rotation.heaters
+        ]
+        return [*self.rotation.heaters, *extra]
+
+    def device(self, entity_id: str) -> dict[str, Any]:
+        """Type, handling og bortetemperatur for én termostat."""
+        stored = (self.option(OPT_VAC_DEVICES) or {}).get(entity_id) or {}
+        kind = stored.get("type") or (
+            "heater" if entity_id in self.rotation.heaters else "floor"
+        )
+        return {
+            "type": kind if kind in DEFAULT_TEMP else "heater",
+            "action": stored.get("action") or "lower",
+            "temp": float(stored.get("temp") or DEFAULT_TEMP.get(kind, 16.0)),
+        }
+
+    def devices(self) -> dict[str, dict[str, Any]]:
+        """Alle termostatene med innstilling."""
+        return {e: self.device(e) for e in self.entities()}
+
+    def name(self, entity_id: str) -> str:
+        load = self.rotation.load
+        if load is not None:
+            return load.name(entity_id)
+        state = self.rotation.hass.states.get(entity_id)
+        return state.name if state else entity_id
+
+    def _temp(self, entity_id: str) -> float | None:
+        heater = self.rotation.heaters.get(entity_id)
+        if heater is not None and heater.temperature is not None:
+            return heater.temperature
+        state = self.rotation.hass.states.get(entity_id)
+        if state is None:
+            return None
+        try:
+            return float(state.attributes.get("current_temperature"))
+        except TypeError, ValueError:
+            return None
+
+    def _setpoint(self, entity_id: str) -> float | None:
+        state = self.rotation.hass.states.get(entity_id)
+        if state is None:
+            return None
+        for attr in ("temperature", "target_temp_low"):
+            try:
+                return float(state.attributes.get(attr))
+            except TypeError, ValueError:
+                continue
+        heater = self.rotation.heaters.get(entity_id)
+        return heater.setpoint if heater else None
+
+    # ------------------------------------------------------------------ turer
+
+    def add_trip(
+        self,
+        name: str,
+        start: datetime,
+        end: datetime | None,
+        source: str = "manual",
+        uid: str | None = None,
+    ) -> Trip:
+        """Ny tur."""
+        trip = Trip(
+            uuid.uuid4().hex[:8],
+            name or "Ferie",
+            dt_util.as_utc(start),
+            dt_util.as_utc(end) if end else None,
+            source,
+            uid,
+        )
+        self.trips = sorted([*self.trips, trip], key=lambda t: t.start)
+        self.rotation._save()
+        return trip
+
+    def delete_trip(self, trip_id: str) -> None:
+        """Fjern en tur (pågår den, settes alt tilbake)."""
+        self.trips = [t for t in self.trips if t.id != trip_id]
+        self.rotation._save()
+
+    def active(self, now: datetime) -> Trip | None:
+        """Turen som pågår, eller som gulvvarmen allerede er slått av for."""
+        lead = timedelta(hours=self._max_off_lead())
+        for trip in self.trips:
+            if trip.done:
+                continue
+            end = self._end(trip)
+            if trip.start - lead <= now and (end is None or now < end):
+                return trip
+        return None
+
+    def upcoming(self, now: datetime) -> list[Trip]:
+        """Turer som ikke er ferdige."""
+        return [
+            t
+            for t in self.trips
+            if not t.done and (self._end(t) is None or self._end(t) > now)
+        ]
+
+    def _end(self, trip: Trip) -> datetime | None:
+        """Hjemkomst: planlagt, eller tidligere hvis dere er på vei hjem."""
+        if self.eta is not None and trip.start <= dt_util.utcnow():
+            return min(trip.end, self.eta) if trip.end else self.eta
+        return trip.end
+
+    def away_now(self, now: datetime) -> bool:
+        """Ferien står på (etter avreise)."""
+        trip = self.active(now)
+        return trip is not None and trip.start <= now
+
+    def start_now(self, end: datetime | None = None) -> Trip:
+        """«Borte nå»."""
+        return self.add_trip("Borte", dt_util.utcnow(), end, "now")
+
+    def stop_now(self) -> None:
+        """Avslutt ferien som pågår nå."""
+        now = dt_util.utcnow()
+        trip = self.active(now)
+        if trip is not None:
+            if trip.start > now:
+                # Bare gulvvarmen var slått av før avreise: utsett ikke turen
+                trip.done = True
+            else:
+                trip.end = now
+                trip.done = True
+            self._close(trip, now)
+        self.rotation._save()
+
+    # ------------------------------------------------------------------ kalender
+
+    async def async_sync_calendar(self, now: datetime) -> None:
+        """Hendelser med nøkkelordet blir turer."""
+        calendar = self.data.get(CONF_VAC_CALENDAR)
+        if not calendar:
+            return
+        if (
+            self._calendar_at
+            and (now - self._calendar_at).total_seconds() < CALENDAR_EVERY
+        ):
+            return
+        self._calendar_at = now
+        keyword = str(self.data.get(CONF_VAC_KEYWORD) or "ferie").strip().lower()
+        try:
+            response = await self.rotation.hass.services.async_call(
+                "calendar",
+                "get_events",
+                {
+                    ATTR_ENTITY_ID: calendar,
+                    "start_date_time": now.isoformat(),
+                    "end_date_time": (now + timedelta(days=CALENDAR_DAYS)).isoformat(),
+                },
+                blocking=True,
+                return_response=True,
+            )
+        except Exception as err:  # noqa: BLE001 - kalenderen kan være borte
+            _LOGGER.debug("Fikk ikke hendelser fra %s: %s", calendar, err)
+            return
+        events = ((response or {}).get(calendar) or {}).get("events") or []
+        found: dict[str, tuple[str, datetime, datetime]] = {}
+        for event in events:
+            summary = str(event.get("summary") or "")
+            if keyword and keyword not in summary.lower():
+                continue
+            span = self._event_span(event)
+            if span is None:
+                continue
+            uid = f"{summary}|{event.get('start')}"
+            found[uid] = (summary, *span)
+        changed = False
+        keep: list[Trip] = []
+        for trip in self.trips:
+            if trip.source != "calendar" or trip.done:
+                keep.append(trip)
+                continue
+            item = found.pop(trip.uid or "", None)
+            if item is None and trip.start > now:
+                changed = True  # fjernet fra kalenderen
+                continue
+            if item is not None and trip.start > now:
+                trip.name, trip.start, trip.end = item
+            keep.append(trip)
+        for uid, (summary, start, end) in found.items():
+            if end > now:
+                keep.append(
+                    Trip(uuid.uuid4().hex[:8], summary, start, end, "calendar", uid)
+                )
+                changed = True
+        self.trips = sorted(keep, key=lambda t: t.start)
+        if changed:
+            self.rotation._save()
+
+    def _event_span(self, event: dict[str, Any]) -> tuple[datetime, datetime] | None:
+        start_raw, end_raw = str(event.get("start") or ""), str(event.get("end") or "")
+        depart = _hhmm(self.option(OPT_VAC_DEPART), "10:00")
+        back = _hhmm(self.option(OPT_VAC_RETURN), "12:00")
+        tz = dt_util.get_default_time_zone()
+        if len(start_raw) == 10:
+            # Heldagshendelse: avreise første dag, hjemme siste dag (slutt er dagen etter)
+            first = date.fromisoformat(start_raw)
+            last = (
+                date.fromisoformat(end_raw) - timedelta(days=1)
+                if len(end_raw) == 10
+                else first
+            )
+            start = datetime.combine(first, depart, tz)
+            end = datetime.combine(max(last, first), back, tz)
+            if end <= start:
+                end = datetime.combine(first + timedelta(days=1), back, tz)
+            return dt_util.as_utc(start), dt_util.as_utc(end)
+        start = dt_util.parse_datetime(start_raw)
+        end = dt_util.parse_datetime(end_raw)
+        if start is None or end is None:
+            return None
+        return dt_util.as_utc(start), dt_util.as_utc(end)
+
+    # ------------------------------------------------------------------ tider
+
+    def _rate(self, entity_id: str) -> float:
+        """Oppvarming i grader per time: lært, ellers fra timene i innstillingene."""
+        learned = self.learned.get(entity_id, {}).get("heat")
+        if learned:
+            return learned
+        dev = self.device(entity_id)
+        hours = float(
+            self.option(
+                OPT_VAC_FLOOR_ON if dev["type"] == "floor" else OPT_VAC_HEATER_ON
+            )
+        )
+        # «Så lenge bruker den fra bortetemperatur til vanlig»
+        memory = self.applied.get(entity_id, {})
+        target = memory.get("setpoint") or self._setpoint(entity_id)
+        if not target or target <= dev["temp"]:
+            return DEFAULT_RATE[dev["type"]]
+        return max((target - dev["temp"]) / max(hours, 0.5), 0.05)
+
+    def off_lead(self, entity_id: str) -> float:
+        """Timer før avreise gulvvarmen slås av."""
+        dev = self.device(entity_id)
+        if dev["type"] != "floor" or dev["action"] == "keep":
+            return 0.0
+        cool = self.learned.get(entity_id, {}).get("cool")
+        if cool:
+            return round(min(max(COOL_DROP / cool, 1.0), 24.0), 1)
+        return float(self.option(OPT_VAC_FLOOR_OFF))
+
+    def _max_off_lead(self) -> float:
+        return max((self.off_lead(e) for e in self.entities()), default=0.0)
+
+    def heat_hours(self, entity_id: str) -> float:
+        """Timer det tar å varme opp fra nå til settpunktet (med margin)."""
+        memory = self.applied.get(entity_id, {})
+        target = memory.get("setpoint") or self._setpoint(entity_id) or 21.0
+        temp = self._temp(entity_id)
+        dev = self.device(entity_id)
+        if temp is None:
+            temp = dev["temp"]
+        rate = self._rate(entity_id)
+        return max(target - temp, 0.0) / rate + MARGIN_H
+
+    def plan(self, now: datetime) -> list[dict[str, Any]]:
+        """Når hver termostat går ned og opp for turen som pågår eller kommer."""
+        trip = self.active(now) or next(iter(self.upcoming(now)), None)
+        if trip is None:
+            return []
+        end = self._end(trip)
+        rows = []
+        for entity_id, dev in self.devices().items():
+            down = trip.start - timedelta(hours=self.off_lead(entity_id))
+            up = end - timedelta(hours=self.heat_hours(entity_id)) if end else None
+            state = "home"
+            if entity_id in self.applied:
+                state = self.applied[entity_id]["action"]
+            elif (
+                entity_id in self._episodes
+                and self._episodes[entity_id]["kind"] == "heat"
+            ):
+                state = "heating"
+            rows.append(
+                {
+                    "entity_id": entity_id,
+                    "name": self.name(entity_id),
+                    **dev,
+                    "down": down.isoformat() if dev["action"] != "keep" else None,
+                    "up": up.isoformat() if up and dev["action"] != "keep" else None,
+                    "state": state,
+                    "now": self._temp(entity_id),
+                    "setpoint": self.applied.get(entity_id, {}).get("setpoint")
+                    or self._setpoint(entity_id),
+                    "heat_rate": self.learned.get(entity_id, {}).get("heat"),
+                    "cool_rate": self.learned.get(entity_id, {}).get("cool"),
+                }
+            )
+        return rows
+
+    # ------------------------------------------------------------------ styring
+
+    async def async_step(self, now: datetime) -> None:
+        """Hvert minutt."""
+        if self._busy or not self.configured:
+            return
+        self._busy = True
+        try:
+            await self.async_sync_calendar(now)
+            self._check_home(now)
+            self._check_proximity(now)
+            for old in self.trips:
+                end = self._end(old)
+                if not old.done and end is not None and end <= now and old.start <= now:
+                    old.done = True
+                    await self._restore_all(now, reason="hjemkomst")
+                    self._close(old, now)
+                    self.rotation._save()
+            trip = self.active(now)
+            if trip is None:
+                await self._restore_all(now, reason="ferdig")
+                self._learn_step(now)
+                return
+            end = self._end(trip)
+            for entity_id, dev in self.devices().items():
+                if dev["action"] == "keep":
+                    continue
+                down = trip.start - timedelta(hours=self.off_lead(entity_id))
+                up_due = end is not None and now >= end - timedelta(
+                    hours=self.heat_hours(entity_id)
+                )
+                if entity_id in self.applied:
+                    if up_due:
+                        await self._restore(entity_id, now, "varmer opp til hjemkomst")
+                elif now >= down and not up_due and not self._done_for(entity_id, trip):
+                    await self._apply(entity_id, dev, now)
+            self._learn_step(now)
+        finally:
+            self._busy = False
+
+    def _done_for(self, entity_id: str, trip: Trip) -> bool:
+        """Allerede satt opp igjen for denne turen (ikke senk på nytt)."""
+        ep = self._episodes.get(entity_id)
+        return bool(ep and ep.get("trip") == trip.id and ep["kind"] == "heat")
+
+    async def _apply(self, entity_id: str, dev: dict[str, Any], now: datetime) -> None:
+        state = self.rotation.hass.states.get(entity_id)
+        if state is None or state.state in ("unavailable", "unknown"):
+            return
+        memory = {
+            "setpoint": self._setpoint(entity_id),
+            "hvac": state.state,
+            "since": now.isoformat(),
+            "action": dev["action"],
+        }
+        heater = self.rotation.heaters.get(entity_id)
+        try:
+            if dev["action"] == "off":
+                if heater is not None:
+                    heater.vacation_off = True
+                    self.rotation.heater_list.request()
+                else:
+                    await self._call(
+                        "climate",
+                        "set_hvac_mode",
+                        {ATTR_ENTITY_ID: entity_id, "hvac_mode": "off"},
+                    )
+            else:
+                await self._call(
+                    "climate",
+                    "set_temperature",
+                    {ATTR_ENTITY_ID: entity_id, "temperature": dev["temp"]},
+                )
+        except Exception as err:  # noqa: BLE001 - termostater fra mange integrasjoner
+            _LOGGER.warning("Ferie: kunne ikke endre %s: %s", entity_id, err)
+            return
+        self.applied[entity_id] = memory
+        temp = self._temp(entity_id)
+        if temp is not None:
+            self._episodes[entity_id] = {
+                "kind": "cool",
+                "t0": now.isoformat(),
+                "temp0": temp,
+            }
+        text = "av" if dev["action"] == "off" else f"senket til {dev['temp']:g}°"
+        self.rotation.note_switch(
+            entity_id, False, f"Ferie: {self.name(entity_id)} {text}", "heater_off"
+        )
+        self.rotation._save()
+
+    async def _restore(self, entity_id: str, now: datetime, reason: str) -> None:
+        memory = self.applied.pop(entity_id, None)
+        if memory is None:
+            return
+        heater = self.rotation.heaters.get(entity_id)
+        try:
+            if memory.get("action") == "off":
+                if heater is not None:
+                    heater.vacation_off = False
+                    self.rotation.heater_list.request()
+                elif memory.get("hvac") and memory["hvac"] != "off":
+                    await self._call(
+                        "climate",
+                        "set_hvac_mode",
+                        {ATTR_ENTITY_ID: entity_id, "hvac_mode": memory["hvac"]},
+                    )
+            if memory.get("setpoint") is not None:
+                await self._call(
+                    "climate",
+                    "set_temperature",
+                    {ATTR_ENTITY_ID: entity_id, "temperature": memory["setpoint"]},
+                )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Ferie: kunne ikke sette tilbake %s: %s", entity_id, err)
+        trip = self.active(now)
+        temp = self._temp(entity_id)
+        if temp is not None and memory.get("setpoint") is not None:
+            self._episodes[entity_id] = {
+                "kind": "heat",
+                "t0": now.isoformat(),
+                "temp0": temp,
+                "target": memory["setpoint"],
+                "trip": trip.id if trip else None,
+                "due": self._end(trip).isoformat()
+                if trip and self._end(trip)
+                else None,
+            }
+        self.rotation.note_switch(
+            entity_id, True, f"Ferie: {self.name(entity_id)} {reason}", "heater_on"
+        )
+        self.rotation._save()
+
+    async def _restore_all(self, now: datetime, reason: str) -> None:
+        for entity_id in list(self.applied):
+            await self._restore(entity_id, now, reason)
+
+    async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        await self.rotation.hass.services.async_call(
+            domain, service, data, blocking=True
+        )
+
+    # ------------------------------------------------------------------ hjemme
+
+    def _check_home(self, now: datetime) -> None:
+        """Hjemme før planen: avslutt etter 10 minutter."""
+        persons = self.data.get(CONF_VAC_PERSONS) or []
+        trip = self.active(now)
+        if not persons or trip is None or trip.start > now:
+            self._home_since = None
+            return
+        home = any(
+            (s := self.rotation.hass.states.get(p)) is not None
+            and s.state == STATE_HOME
+            for p in persons
+        )
+        if not home or now - trip.start < timedelta(minutes=30):
+            self._home_since = None
+            return
+        self._home_since = self._home_since or now
+        if (now - self._home_since).total_seconds() >= HOME_END:
+            self._home_since = None
+            trip.end = now
+            self.eta = None
+            if self.rotation.load is not None:
+                self.rotation.load._send(
+                    "🏠 Hjemme",
+                    f"{trip.name}: noen er hjemme, ferien er avsluttet og varmen satt tilbake.",
+                )
+
+    def _check_proximity(self, now: datetime) -> None:
+        """På vei hjem: beregn hjemkomst fra avstand."""
+        sensors = self.data.get(CONF_VAC_PROXIMITY) or []
+        trip = self.active(now)
+        if not sensors or trip is None or trip.start > now:
+            self._towards_since = None
+            self.eta = None
+            return
+        best: float | None = None
+        towards = False
+        for sensor in sensors:
+            state = self.rotation.hass.states.get(sensor)
+            if state is None:
+                continue
+            try:
+                value = float(state.state)
+            except ValueError:
+                continue
+            unit = str(state.attributes.get("unit_of_measurement") or "m").lower()
+            km = (
+                value / 1000
+                if unit == "m"
+                else value * 1.609
+                if unit == "mi"
+                else value
+            )
+            direction_id = sensor.replace("_distance", "_direction_of_travel")
+            direction = self.rotation.hass.states.get(direction_id)
+            if direction is not None and direction.state == "towards":
+                towards = True
+                best = km if best is None else min(best, km)
+        if not towards or best is None:
+            self._towards_since = None
+            return
+        self._towards_since = self._towards_since or now
+        if (now - self._towards_since).total_seconds() < TOWARDS_FOR:
+            return
+        eta = now + timedelta(hours=best / CAR_KMH)
+        if trip.end is None or eta < trip.end:
+            self.eta = eta
+
+    # ------------------------------------------------------------------ læring
+
+    def _learn_step(self, now: datetime) -> None:
+        for entity_id, ep in list(self._episodes.items()):
+            temp = self._temp(entity_id)
+            t0 = dt_util.parse_datetime(ep["t0"])
+            if temp is None or t0 is None:
+                continue
+            hours = (now - t0).total_seconds() / 3600
+            if ep["kind"] == "heat":
+                if temp >= ep["target"] - REACHED:
+                    rise = temp - ep["temp0"]
+                    if hours >= 0.25 and rise >= 0.5:
+                        self._learned(
+                            entity_id,
+                            "heat",
+                            rise / hours,
+                            f"{rise:.1f}° på {hours:.1f} t",
+                        )
+                    ep["reached"] = now.isoformat()
+                    self._record_reached(entity_id, ep, now)
+                    del self._episodes[entity_id]
+                elif hours > 36:
+                    del self._episodes[entity_id]
+            elif ep["kind"] == "cool":
+                drop = ep["temp0"] - temp
+                if hours >= 3 or drop >= 2.0:
+                    if drop >= 0.3 and hours >= 1:
+                        self._learned(
+                            entity_id,
+                            "cool",
+                            drop / hours,
+                            f"falt {drop:.1f}° på {hours:.1f} t",
+                        )
+                    del self._episodes[entity_id]
+
+    def _learned(self, entity_id: str, kind: str, value: float, why: str) -> None:
+        item = self.learned.setdefault(entity_id, {})
+        before = item.get(kind)
+        n = int(item.get(f"{kind}_n", 0))
+        new = value if before is None else round(0.6 * before + 0.4 * value, 3)
+        item[kind] = round(new, 3)
+        item[f"{kind}_n"] = n + 1
+        self.rotation.learn.note(
+            "vacation",
+            f"{self.name(entity_id)}: {'oppvarming' if kind == 'heat' else 'nedkjøling'}",
+            before,
+            item[kind],
+            "°/t",
+            why,
+        )
+        self.rotation._save()
+
+    def _record_reached(
+        self, entity_id: str, ep: dict[str, Any], now: datetime
+    ) -> None:
+        if not self.history or not ep.get("trip"):
+            return
+        for item in reversed(self.history):
+            if item.get("id") == ep["trip"]:
+                due = dt_util.parse_datetime(ep.get("due") or "")
+                late = (
+                    round((now - due).total_seconds() / 60) if due and now > due else 0
+                )
+                item.setdefault("devices", {})[entity_id] = {
+                    "name": self.name(entity_id),
+                    "late_min": late,
+                }
+                self.rotation._save()
+                return
+
+    def _close(self, trip: Trip, now: datetime) -> None:
+        """Statistikk for turen."""
+        start = trip.start
+        end = trip.end or now
+        saved_kwh, saved_kr = self._saved(start, end)
+        item = {
+            "id": trip.id,
+            "name": trip.name,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "days": round((end - start).total_seconds() / 86400, 1),
+            "saved_kwh": saved_kwh,
+            "saved_kr": saved_kr,
+            "devices": {},
+        }
+        # Termostater som allerede var varme ved hjemkomst
+        for entity_id in self.entities():
+            if (
+                entity_id not in self._episodes
+                and self.device(entity_id)["action"] != "keep"
+            ):
+                item["devices"][entity_id] = {
+                    "name": self.name(entity_id),
+                    "late_min": 0,
+                }
+        self.history = [*self.history, item][-KEEP_HISTORY:]
+        self.eta = None
+        self.water.pop("boost", None)
+        if self.rotation.load is not None:
+            text = f"{trip.name}: {item['days']:g} døgn"
+            if saved_kwh:
+                text += f", ca. {saved_kwh:.0f} kWh og {saved_kr:.0f} kr spart"
+            self.rotation.load.timeline.add("vacation", f"Ferie ferdig. {text}")
+
+    def _saved(
+        self, start: datetime, end: datetime
+    ) -> tuple[float | None, float | None]:
+        """Forbruk mot vanlig profil for timene turen varte."""
+        from .forecast import _workday, hour_profile  # noqa: PLC0415
+
+        hourly = self.rotation.cost.hourly
+        profile = hour_profile(hourly, dt_util.as_local(start).date())
+        if not profile.get(True):
+            return None, None
+        expected = actual = 0.0
+        cost_rate: list[float] = []
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        while hour < end:
+            local = dt_util.as_local(hour)
+            row = profile[_workday(local.date(), self.rotation.workdays)].get(
+                local.hour
+            )
+            used = hourly.get(hour.isoformat())
+            if row and used:
+                expected += row[0]
+                actual += used.get("house", 0.0)
+                if used.get("price") is not None:
+                    cost_rate.append(used["price"])
+            hour += timedelta(hours=1)
+        if expected <= 0:
+            return None, None
+        saved = round(max(expected - actual, 0.0), 1)
+        price = sum(cost_rate) / len(cost_rate) if cost_rate else None
+        return saved, round(saved * price) if price else None
+
+    # ------------------------------------------------------------------ bereder
+
+    def water_hold(self, now: datetime) -> str | None:
+        """«hold» (står av), «boost» (fyll tanken) eller None (som vanlig)."""
+        if self.option(OPT_VAC_WATER) != "off":
+            return None
+        trip = self.active(now)
+        if trip is None or trip.start > now:
+            self.water.pop("boost", None)
+            return None
+        if self.water.get("boost"):
+            return "boost"
+        end = self._end(trip)
+        before = timedelta(hours=float(self.option(OPT_VAC_WATER_ON)))
+        last = dt_util.parse_datetime(
+            str(self.water.get("last_full") or trip.start.isoformat())
+        )
+        legionella = last is not None and now - last >= timedelta(days=LEGIONELLA_DAYS)
+        if (end is not None and now >= end - before) or legionella:
+            self.water["boost"] = {
+                "start": now.isoformat(),
+                "heat": 0.0,
+                "idle": 0.0,
+                "why": "legionella"
+                if legionella and not (end and now >= end - before)
+                else "return",
+            }
+            self.rotation._save()
+            return "boost"
+        return "hold"
+
+    def water_sample(
+        self, now: datetime, seconds: float, running: bool, has_power: bool
+    ) -> bool:
+        """Under fylling: gir True når tanken er full (termostaten har brutt)."""
+        boost = self.water.get("boost")
+        if not boost:
+            return False
+        if running:
+            boost["heat"] += seconds
+            boost["idle"] = 0.0
+        else:
+            boost["idle"] += seconds
+        started = dt_util.parse_datetime(boost["start"]) or now
+        full = (
+            has_power and boost["heat"] >= 60 and boost["idle"] >= WATER_FULL_IDLE
+        ) or (now - started).total_seconds() >= WATER_BOOST_MAX
+        if full:
+            self.water["last_full"] = now.isoformat()
+            if boost.get("why") == "legionella":
+                self.water.pop("boost", None)
+            else:
+                boost["done"] = True
+            self.rotation._save()
+        return full
+
+    # ------------------------------------------------------------------ lagring
+
+    def as_dict(self) -> dict[str, Any]:
+        """Til lagring."""
+        return {
+            "trips": [
+                t.as_dict()
+                for t in self.trips
+                if not t.done or t.end and dt_util.utcnow() - t.end < timedelta(days=1)
+            ],
+            "applied": self.applied,
+            "learned": self.learned,
+            "episodes": self._episodes,
+            "history": self.history,
+            "water": self.water,
+        }
+
+    def restore(self, data: dict[str, Any] | None) -> None:
+        """Fra lagring."""
+        data = data or {}
+        self.trips = [
+            t for t in (Trip.from_dict(x) for x in data.get("trips") or []) if t
+        ]
+        self.applied = dict(data.get("applied") or {})
+        self.learned = dict(data.get("learned") or {})
+        self._episodes = dict(data.get("episodes") or {})
+        self.history = list(data.get("history") or [])
+        self.water = dict(data.get("water") or {})
+        for entity_id, memory in self.applied.items():
+            heater = self.rotation.heaters.get(entity_id)
+            if heater is not None and memory.get("action") == "off":
+                heater.vacation_off = True
+
+    def summary(self, now: datetime) -> dict[str, Any]:
+        """Til siden."""
+        trip = self.active(now)
+        return {
+            "active": trip.as_dict() if trip else None,
+            "away": self.away_now(now),
+            "eta": self.eta.isoformat() if self.eta else None,
+            "trips": [t.as_dict() for t in self.upcoming(now)],
+            "plan": self.plan(now),
+            "devices": [
+                {"entity_id": e, "name": self.name(e), **dev}
+                for e, dev in self.devices().items()
+            ],
+            "history": list(reversed(self.history)),
+            "water": {
+                "mode": self.option(OPT_VAC_WATER),
+                "boost": self.water.get("boost"),
+                "last_full": self.water.get("last_full"),
+            },
+            "configured": {
+                "calendar": self.data.get(CONF_VAC_CALENDAR),
+                "keyword": self.data.get(CONF_VAC_KEYWORD) or "ferie",
+                "persons": self.data.get(CONF_VAC_PERSONS) or [],
+                "proximity": self.data.get(CONF_VAC_PROXIMITY) or [],
+            },
+            "domain": DOMAIN,
+        }

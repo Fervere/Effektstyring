@@ -100,6 +100,7 @@
           "re_charger": "EV charger",
           "re_extras": "Water heater, comfort and night setback",
           "re_safety": "Doors, windows and fire alarm",
+          "re_vacation": "Vacation",
           "re_save": "Save and restart"
         }
       },
@@ -195,6 +196,24 @@
         "data_description": {
           "smoke_sensors": "The alert names the room, from the sensor's or device's area."
         }
+      },
+      "re_vacation": {
+        "title": "Vacation",
+        "description": "Thermostats and trips are set on the Vacation tab. Here you choose what the vacation needs from Home Assistant.",
+        "data": {
+          "vacation_extra": "Extra thermostats (floor heating)",
+          "vacation_calendar": "Calendar",
+          "vacation_keyword": "Keyword in the title",
+          "vacation_persons": "Persons",
+          "vacation_proximity": "Distance from Proximity"
+        },
+        "data_description": {
+          "vacation_extra": "Thermostats not in the heater list, e.g. bathroom floor heating. Only the vacation controls them.",
+          "vacation_calendar": "Events with the keyword become trips automatically.",
+          "vacation_keyword": "Default «ferie». Case does not matter.",
+          "vacation_persons": "If someone is home for 10 minutes during the vacation, it ends and the heat is restored.",
+          "vacation_proximity": "The Proximity distance sensors (…_distance). On the way home, the house is heated from the estimated arrival."
+        }
       }
     },
     "error": {
@@ -237,7 +256,8 @@
               "cold_limit": "Degrees below setpoint. 0 disables.",
               "warm_limit": "Degrees above setpoint. 0 disables.",
               "alarm_delay": "The deviation must last this long."
-            }
+            },
+            "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."
           },
           "limits": {
             "name": "Limits and load control",
@@ -274,7 +294,8 @@
               "shed_delay": "Seconds over the limit without the car before shedding.",
               "restore_delay": "Minutes with enough room before restoring a step.",
               "restore_margin": "Extra headroom in W."
-            }
+            },
+            "description": "Load control keeps the house under max current, the power limit and what the hour allows. First the car is throttled, then the levels are shed."
           },
           "tariff": {
             "name": "Grid company",
@@ -318,7 +339,8 @@
               "cheap_end": "Hour of day.",
               "battery_kwh": "Used by the charge plan when not learned, or when automatic is off.",
               "battery_auto": "Learns the battery size from sessions where the battery rose at least 20 %. Off: the number below is used."
-            }
+            },
+            "description": "Charging current follows free capacity. Smart charges in cheap hours, Ready by departure spreads charging, Charge now uses what is free."
           },
           "water": {
             "name": "Water heater",
@@ -347,7 +369,8 @@
               "water_day_block": "Short top-up during the day (Smart). Learns if it is needed; otherwise just a short check.",
               "water_day_end": "The day top-up finishes before this, e.g. before the shower after work. Afterwards it stays off until the night, so it does not run in the evening peak.",
               "water_temp_drop": "With a temperature sensor (also on the pipe): heats extra when the temperature is this many degrees below what it learned is a full tank."
-            }
+            },
+            "description": "The water heater heats when needed and otherwise in cheap hours. Smart learns how long it needs."
           },
           "comfort": {
             "name": "Comfort schedule and night setback",
@@ -366,7 +389,8 @@
               "setback_degrees": "Degrees subtracted while the car charges at night.",
               "setback_kwh": "kWh before the temperature is restored.",
               "setback_until": "Restored at the latest at this time."
-            }
+            },
+            "description": "The comfort plan sets the heat pump. Night setback lowers it while the car charges at night."
           },
           "notify": {
             "name": "Notifications",
@@ -393,7 +417,8 @@
               "notify_kinds": "Applies to phones, notify services, scripts and persistent notifications. Everything is still shown in the log on the page.",
               "notify_persistent": "Notification in Home Assistant (the bell) from this priority. Stays until the problem is solved, e.g. until the meter is back.",
               "notify_sticky": "Alarms stay on Android until the problem is solved, then they are removed automatically."
-            }
+            },
+            "description": "All notifications show on the page. Choose who gets what on the phone."
           },
           "price": {
             "name": "Government",
@@ -442,6 +467,28 @@
               "fixed_price": "Øre/kWh, fixed price only.",
               "supplier_incl_vat": "On: enter amounts with VAT, as on the website or bill."
             }
+          },
+          "vacation": {
+            "name": "Vacation",
+            "description": "Before departure the thermostats are lowered or turned off (chosen per thermostat on the Vacation tab). Floor heating turns off some hours before, heaters at departure. Before return each thermostat starts so it is warm when you are home. The times below are used until the integration has learned how fast each room cools and heats.",
+            "data": {
+              "vacation_depart": "Departure (all-day calendar event)",
+              "vacation_return": "Home (all-day calendar event)",
+              "vacation_water": "Water heater on vacation",
+              "vacation_water_on_h": "Water heater: fill before return",
+              "vacation_floor_off_h": "Floor heating off before departure",
+              "vacation_floor_on_h": "Floor heating: warm-up",
+              "vacation_heater_on_h": "Heaters: warm-up"
+            },
+            "data_description": {
+              "vacation_depart": "Departure time when the trip is an all-day event.",
+              "vacation_return": "The earliest you may be home. The house should be warm then.",
+              "vacation_water": "Off: stays off, filled completely before return and every 7 days (legionella).",
+              "vacation_water_on_h": "Hours before return the water heater turns on.",
+              "vacation_floor_off_h": "Until cooling is learned: how long before departure floor heating turns off.",
+              "vacation_floor_on_h": "Until warm-up is learned: how long floor heating takes from vacation to normal temperature.",
+              "vacation_heater_on_h": "Until warm-up is learned: how long the heaters take."
+            }
           }
         },
         "data": {
@@ -453,7 +500,8 @@
           "comfort": "Comfort schedule and night setback",
           "notify": "Notifications",
           "price": "Government",
-          "supplier": "Electricity supplier"
+          "supplier": "Electricity supplier",
+          "vacation": "Vacation"
         }
       }
     }
@@ -543,6 +591,12 @@
     "auto_max_tier": {
       "options": {
         "none": "No limit"
+      }
+    },
+    "vacation_water": {
+      "options": {
+        "normal": "As usual",
+        "off": "Off, heat before return"
       }
     }
   },
@@ -643,7 +697,9 @@
           "satisfied": "Hot enough",
           "waiting": "Waiting",
           "planned": "Heating by plan",
-          "full": "Full"
+          "full": "Full",
+          "vacation": "Vacation (off)",
+          "vacation_boost": "Filling before return"
         }
       },
       "water_hours": {
@@ -751,6 +807,9 @@
       },
       "notify_script": {
         "name": "Use notification script"
+      },
+      "vacation": {
+        "name": "Vacation"
       }
     },
     "select": {

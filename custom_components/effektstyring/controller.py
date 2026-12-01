@@ -97,6 +97,7 @@ from .learn import PowerLearner
 from .learning import LearnLog
 from .prices import Price, PriceSettings, PricesNow, prices_now
 from .tariff import parse_numbers
+from .vacation import Vacation
 from .water_plan import spot_prices
 
 _LOGGER = logging.getLogger(__name__)
@@ -158,6 +159,12 @@ class Heater:
     closed_since: datetime | None = None
     paused: bool = False  # av fordi dør eller vindu står åpent
     open_warned: bool = False
+    vacation_off: bool = False  # av mens dere er på ferie
+
+    @property
+    def held_off(self) -> bool:
+        """Holdes av: dør eller vindu åpent, eller ferie."""
+        return self.paused or self.vacation_off
 
     @property
     def max_power(self) -> float | None:
@@ -261,6 +268,7 @@ class RotationController:
             heater.openings = list(openings.get(heater.entity_id) or [])
         self.fire = False
         self.fire_since: datetime | None = None
+        self.vacation = Vacation(self)
         configured = entry.data.get(CONF_HEATER_POWER) or {}
         for heater in self.heaters.values():
             heater.power_source = configured.get(heater.entity_id) or find_power_sensor(
@@ -358,6 +366,7 @@ class RotationController:
         self.fire = bool(data.get("fire"))
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
+        self.vacation.restore(data.get("vacation"))
         for entity_id in data.get("paused") or []:
             if entity_id in self.heaters and self.heaters[entity_id].openings:
                 self.heaters[entity_id].paused = True
@@ -409,6 +418,7 @@ class RotationController:
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
             "paused": [h.entity_id for h in self.heaters.values() if h.paused],
+            "vacation": self.vacation.as_dict(),
             "fire": self.fire,
             "fire_since": self.fire_since.isoformat() if self.fire_since else None,
             "max_power": {
@@ -456,6 +466,10 @@ class RotationController:
     @callback
     def _handle_tick(self, now: datetime) -> None:
         self.refresh()
+        if self.vacation.configured:
+            self.entry.async_create_background_task(
+                self.hass, self.vacation.async_step(now), f"{DOMAIN} ferie"
+            )
         if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
             self._workdays_at = now
             self.entry.async_create_background_task(
@@ -1254,7 +1268,12 @@ class RotationController:
         warm = float(self.option(OPT_WARM_LIMIT))
         kind = None
         # Dør åpen eller brannalarm: avviket er ventet, ingen varsel
-        if heater.deviation is not None and not heater.paused and not self.fire:
+        if (
+            heater.deviation is not None
+            and not heater.held_off
+            and not self.fire
+            and not self.vacation.away_now(now)
+        ):
             if cold > 0 and heater.deviation <= -cold:
                 kind = "cold"
             elif warm > 0 and heater.deviation >= warm:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,7 @@ from .const import (
     OPT_STEP_AUTO,
     OPT_SUPPLIER_NAME,
     OPT_TIERS,
+    OPT_VAC_DEVICES,
     OPT_WATER_DAY_END,
     OPT_WATER_HOURS,
     OPT_WATER_MODE,
@@ -51,6 +53,8 @@ from .const import (
     PANEL_COMPONENT,
     PANEL_URL,
     STATIC_URL,
+    VAC_ACTIONS,
+    VAC_TYPES,
 )
 from .notify import notify_services
 from .prices import as_info
@@ -110,6 +114,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_mark_read)
     websocket_api.async_register_command(hass, ws_set_option)
     websocket_api.async_register_command(hass, ws_forget)
+    websocket_api.async_register_command(hass, ws_vacation)
 
 
 def _clock(value: Any) -> str:
@@ -210,6 +215,7 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "water": load.water.configured,
         "comfort": load.comfort.configured,
         "notify": True,
+        "vacation": True,
     }
     sections = []
     for name, fields in OPTION_SECTIONS.items():
@@ -497,6 +503,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "peak_measured": load.peak_measured,
         "tips": c.tips(),
         "forecast": c.forecast(),
+        "vacation": c.vacation.summary(dt_util.utcnow()),
         "learning": _learning_info(c),
         "meter": bool(c.data.get(CONF_METER_ENERGY)),
         "tiers": parse_numbers(load.option(OPT_TIERS)),
@@ -743,3 +750,80 @@ def ws_set_option(
     options = {**entry.options, msg["key"]: value}
     hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], {"value": value})
+
+
+def _when(value: Any) -> datetime | None:
+    parsed = dt_util.parse_datetime(str(value or ""))
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+    return dt_util.as_utc(parsed)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/vacation",
+        vol.Required("entry_id"): str,
+        vol.Required("action"): vol.In(["add", "delete", "now", "stop", "device"]),
+        vol.Optional("id"): str,
+        vol.Optional("name"): str,
+        vol.Optional("start"): str,
+        vol.Optional("end"): vol.Any(str, None),
+        vol.Optional("entity_id"): str,
+        vol.Optional("device_type"): vol.In(VAC_TYPES),
+        vol.Optional("device_action"): vol.In(VAC_ACTIONS),
+        vol.Optional("temp"): vol.All(vol.Coerce(float), vol.Range(min=5, max=30)),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_vacation(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Ferie: legg til og fjern turer, borte nå, og innstilling per termostat."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if (
+        entry is None
+        or entry.domain != DOMAIN
+        or entry.state is not ConfigEntryState.LOADED
+    ):
+        connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
+        return
+    c = entry.runtime_data
+    vac = c.vacation
+    action = msg["action"]
+    if action == "add":
+        start, end = _when(msg.get("start")), _when(msg.get("end"))
+        if start is None or end is None or end <= start:
+            connection.send_error(
+                msg["id"], "invalid_format", "Hjemkomst må være etter avreise"
+            )
+            return
+        vac.add_trip(msg.get("name") or "Ferie", start, end)
+    elif action == "delete":
+        vac.delete_trip(msg.get("id") or "")
+    elif action == "now":
+        vac.start_now(_when(msg.get("end")))
+    elif action == "stop":
+        vac.stop_now()
+    else:
+        entity_id = msg.get("entity_id")
+        if entity_id not in vac.entities():
+            connection.send_error(msg["id"], "not_found", "Ukjent termostat")
+            return
+        current = vac.device(entity_id)
+        devices = dict(entry.options.get(OPT_VAC_DEVICES) or {})
+        devices[entity_id] = {
+            "type": msg.get("device_type", current["type"]),
+            "action": msg.get("device_action", current["action"]),
+            "temp": msg.get("temp", current["temp"]),
+        }
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, OPT_VAC_DEVICES: devices}
+        )
+    c.refresh()
+    entry.async_create_background_task(
+        hass, vac.async_step(dt_util.utcnow()), f"{DOMAIN} ferie"
+    )
+    connection.send_result(msg["id"], {})

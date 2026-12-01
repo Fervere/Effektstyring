@@ -139,7 +139,7 @@ class HeaterList:
         need = float(self.rotation.option(OPT_NEED))
         return (
             heater.mode == "auto"
-            and not heater.paused
+            and not heater.held_off
             and heater.available
             and heater.deviation is not None
             and heater.deviation <= -need
@@ -201,6 +201,10 @@ class HeaterList:
         if door:
             await self._set(door, False, now, "dør eller vindu åpent")
             return
+        away = [h.entity_id for h in on if h.vacation_off]
+        if away:
+            await self._set(away, False, now, "ferie")
+            return
         wrong_off = [h.entity_id for h in on if h.mode == "off"]
         if wrong_off:
             await self._set(wrong_off, False, now, "alltid av")
@@ -210,7 +214,7 @@ class HeaterList:
             for h in heaters.values()
             if h.mode == "on"
             and h.available
-            and not h.paused
+            and not h.held_off
             and h.entity_id not in blocked
             and not self.is_on(h.entity_id)
         ]

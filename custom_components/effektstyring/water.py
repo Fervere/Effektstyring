@@ -88,6 +88,8 @@ REASONS = [
     "staggered",
     "planned",
     "full",
+    "vacation",
+    "vacation_boost",
 ]
 MODES = ["auto", "schedule", "smart", "spot"]
 DAY_WINDOW_START = 10  # dagblokken legges mellom kl. 10 og «ferdig til»
@@ -130,6 +132,7 @@ class WaterHeater:
         self._plan_at: datetime | None = None
         self.session: dict[str, Any] | None = None
         self._smart_last: datetime | None = None
+        self._vac_last: datetime | None = None
         self.last_full: datetime | None = None
         self.history: list[dict[str, Any]] = []  # siste målinger av varmetid
         self.plan_reason: dict[str, dict[str, Any]] = {}
@@ -331,6 +334,8 @@ class WaterHeater:
         rated = self.rated
         own = rated if on and self.running else (self.power or 0.0)
         room = allowed - (base - own)  # plass for berederen
+        if await self._vacation_step(now, on, held, room, rated):
+            return
         if await self._yield_to_car(now, on):
             self._count_blocked(now)
             return
@@ -571,6 +576,38 @@ class WaterHeater:
         s = self.session
         if s is not None and not s["done"] and 0 < dt <= 300:
             s["blocked"] += dt
+
+    async def _vacation_step(
+        self, now: datetime, on: bool, held: bool, room: float, rated: float
+    ) -> bool:
+        """Ferie: står av, og fylles helt før hjemkomst og hver 7. dag."""
+        vacation = self.load.rotation.vacation
+        mode = vacation.water_hold(now)
+        last = self._vac_last
+        self._vac_last = now
+        if mode is None:
+            return False
+        if mode == "hold" or (vacation.water.get("boost") or {}).get("done"):
+            self.reason = "vacation"
+            if on and not held:
+                await self._soft_off(now)
+            return True
+        seconds = (now - last).total_seconds() if last else 0.0
+        seconds = seconds if 0 < seconds <= 300 else 0.0
+        if on and vacation.water_sample(
+            now, seconds, self.running, self.power_source is not None
+        ):
+            self.reason = "full"
+            if not held:
+                await self._soft_off(now)
+            return True
+        self.reason = "vacation_boost"
+        if not on and not held:
+            if room >= rated + MARGIN_W:
+                await self._turn_on(now)
+            else:
+                self.reason = "no_room"
+        return True
 
     async def _smart_step(
         self, now: datetime, on: bool, held: bool, room: float, rated: float, mode: str
