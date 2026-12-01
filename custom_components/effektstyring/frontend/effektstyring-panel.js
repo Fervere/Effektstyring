@@ -977,7 +977,8 @@ class EffektstyringPanel extends HTMLElement {
     if (this._tr || this._trLoading || !this._hass) return;
     this._trLoading = true;
     try {
-      const language = this._hass.language || "en";
+      // Siden er på norsk, så innstillingene hentes alltid på norsk
+      const language = "nb";
       const results = await Promise.all(
         ["options", "selector"].map((category) =>
           this._hass.callWS({ type: "frontend/get_translations", language, category, integration: ["effektstyring"] })
