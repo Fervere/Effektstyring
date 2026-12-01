@@ -1009,3 +1009,43 @@ def dt_util_local(value):
     from homeassistant.util import dt as dt_util
 
     return dt_util.as_local(value)
+
+
+def test_tariff_early_month_uses_last_month_tier():
+    # Forrige måned endte i 5–10: holdes der de første døgnene, ikke 0–2
+    status = evaluate({}, 0, "2026-12-01", TIERS, PRICES, last_month_tier=2)
+    assert status.target_tier == 2
+    assert status.from_last_month and status.ready
+    assert status.hour_allows == pytest.approx(10, abs=0.01)
+    assert "forrige måneds" in status.reason
+    # Etter tre døgn gjelder månedens eget trinn
+    peaks = {"2026-12-01": 4, "2026-12-02": 4, "2026-12-03": 4}
+    status = evaluate(peaks, 0, "2026-12-04", TIERS, PRICES, last_month_tier=2)
+    assert not status.from_last_month
+    assert status.target_tier == 1
+
+
+def test_tariff_early_month_without_history_not_ready():
+    status = evaluate({}, 0, "2026-12-01", TIERS, PRICES)
+    assert not status.ready
+    assert evaluate({}, 0, "2026-12-01", TIERS, PRICES, max_tier=2).ready
+
+
+async def test_no_hour_warning_early_month_without_history(
+    hass, full_entry, freezer, monkeypatch
+):
+    load = full_entry.runtime_data.load
+    load.daily_peaks = {}
+    load.last_month = None
+    sent = []
+    load._send = lambda title, *a, **k: sent.append(title)
+    monkeypatch.setattr(
+        type(load.rotation), "hour_projected", property(lambda self: 6.0)
+    )
+    freezer.move_to("2026-12-01 12:15:00+01:00")
+    load._check_tariff(dt_util.utcnow())
+    assert "⚠️ Timen gir nytt trinn" not in sent
+    load._warned_hour = None
+    load.last_month = {"month": "2026-11", "average": 3.0}  # trinn 2–5
+    load._check_tariff(dt_util.utcnow())
+    assert "⚠️ Timen gir nytt trinn" in sent

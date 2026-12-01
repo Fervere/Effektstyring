@@ -104,7 +104,13 @@ from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
 from .notify import Notifier
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
-from .tariff import TariffStatus, evaluate, parse_numbers, peaks_from_statistics
+from .tariff import (
+    TariffStatus,
+    evaluate,
+    parse_numbers,
+    peaks_from_statistics,
+    tier_of,
+)
 from .timeline import Timeline
 from .tuning import AutoTuner
 from .water import WaterHeater
@@ -669,7 +675,7 @@ class LoadController:
         mode = self.option(OPT_HOUR_MODE)
         hour_limit = float(self.option(OPT_HOUR_LIMIT)) if mode != "off" else 0.0
         self.hour_source = "fixed" if hour_limit > 0 else None
-        if mode == "tier" and (status := self.tariff_status()) and status.days >= 3:
+        if mode == "tier" and (status := self.tariff_status()) and status.ready:
             hour_limit = status.hour_allows
             self.hour_source = "tier"
         self.hour_limit_used = hour_limit if self.hour_source else None
@@ -1793,7 +1799,21 @@ class LoadController:
             parse_numbers(self.option(OPT_TIERS)),
             self.tier_prices(),
             self.max_tier,
+            self.last_month_tier(now),
         )
+
+    def last_month_tier(self, now: datetime) -> int | None:
+        """Trinnet forrige måned endte i, hvis det er kjent."""
+        local = dt_util.as_local(now).date().replace(day=1)
+        previous = (local - timedelta(days=1)).isoformat()[:7]
+        tiers = parse_numbers(self.option(OPT_TIERS))
+        peaks = [v for d, v in self.daily_peaks.items() if d.startswith(previous)]
+        if peaks:
+            return tier_of(sum(sorted(peaks, reverse=True)[:3]) / 3, tiers)
+        last = self.last_month or {}
+        if last.get("month") == previous and last.get("average") is not None:
+            return tier_of(float(last["average"]), tiers)
+        return None
 
     @property
     def max_tier(self) -> int | None:
@@ -1821,7 +1841,8 @@ class LoadController:
         projected = self.rotation.hour_projected
         hour_key = dt_util.as_local(now).strftime("%Y-%m-%dT%H")
         if (
-            projected is not None
+            status.ready
+            and projected is not None
             and projected > status.hour_allows
             and self._warned_hour != hour_key
             and dt_util.as_local(now).minute >= 10

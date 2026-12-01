@@ -43,6 +43,8 @@ class TariffStatus:
     days: int  # døgn med data i måneden
     target_tier: int = 0  # trinnet timen holdes innenfor
     target_label: str = ""
+    from_last_month: bool = False  # målet er forrige måneds trinn (de første døgnene)
+    ready: bool = True  # nok å styre og varsle etter
 
 
 def _top3_average(peaks: list[float]) -> float:
@@ -77,11 +79,15 @@ def evaluate(
     tiers: list[float],
     prices: list[float],
     max_tier: int | None = None,
+    last_month_tier: int | None = None,
 ) -> TariffStatus:
     """Beregn trinn og hvor mye inneværende time tåler.
 
     max_tier: høyeste trinn brukeren vil være i (None = bli i dagens trinn).
     Er måneden allerede over det, holdes dagens trinn.
+    last_month_tier: i automatisk modus er målet forrige måneds trinn til
+    måneden har tre døgn. Før det er snittet kunstig lavt (manglende døgn
+    teller som 0), og dagens trinn ville vært 0 hver månedsstart.
     """
     others = [v for d, v in daily_peaks.items() if d != today]
     current = max(today_peak, daily_peaks.get(today, 0.0))
@@ -90,7 +96,19 @@ def evaluate(
     cost = prices[tier] if tier < len(prices) else None
     next_cost = prices[tier + 1] if tier + 1 < len(prices) else None
 
-    target = tier if max_tier is None else max(tier, min(max_tier, len(tiers)))
+    days = len(others) + (1 if current > 0 else 0)
+    from_last = (
+        max_tier is None
+        and last_month_tier is not None
+        and days < 3
+        and last_month_tier > tier
+    )
+    if max_tier is not None:
+        target = max(tier, min(max_tier, len(tiers)))
+    elif from_last:
+        target = min(last_month_tier, len(tiers))
+    else:
+        target = tier
     to_next = round(tiers[tier] - average, 3) if tier < len(tiers) else None
     if target >= len(tiers):
         # Høyeste trinn: ingenting å tape på denne timen
@@ -110,7 +128,6 @@ def evaluate(
         else:
             allows = high  # aldri over grensen for én time
     allows = round(allows, 2)
-    days = len(others) + (1 if current > 0 else 0)
 
     label = tier_label(tier, tiers)
     target_label = tier_label(target, tiers)
@@ -118,7 +135,9 @@ def evaluate(
         reason = f"Trinn {label}. Ingen grense per time fra kapasitetsleddet."
     else:
         reason = f"Trinn {label}, snitt {average:.2f} kWh (topp 3 av {days} døgn). "
-        if target > tier:
+        if from_last:
+            reason += f"Holder deg innenfor forrige måneds trinn ({target_label}) til måneden har tre døgn. "
+        elif target > tier:
             reason += f"Du har valgt å holde deg innenfor {target_label}. "
         reason += f"Denne timen tåler {allows:.2f} kWh"
         if allows < tiers[target] - 0.005:
@@ -135,12 +154,14 @@ def evaluate(
         reason=reason
         + (
             " Under tre døgn med data i måneden: automatisk timesgrense venter."
-            if days < 3
+            if not (days >= 3 or from_last or max_tier is not None)
             else ""
         ),
         days=days,
         target_tier=target,
         target_label=target_label,
+        from_last_month=from_last,
+        ready=days >= 3 or from_last or max_tier is not None,
     )
 
 
