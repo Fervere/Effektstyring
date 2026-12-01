@@ -209,6 +209,12 @@ kWh-sensorer under Individuelle enheter.
 teller kroner med prisen du faktisk har (strøm, påslag, energiledd, avgifter og mva), og rettes etter måleren som
 forbruket. Kapasitetsleddet og månedsbeløpene er ikke med, fordi dashbordet regner per kWh; de står på Kostnad-fanen.
 
+### Av og på
+
+Grafer-fanen viser **Av og på**: én rad per ovn og en for berederen, med periodene de har stått på. Ovner med
+effektsensor regnes som på når de trekker strøm, ellers når termostaten står på. Under står hvor stor andel av tiden
+hver har vært på.
+
 ### Nedkjøling per rom
 
 Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen
@@ -260,10 +266,9 @@ holdes slik til du trykker **Gjenopprett etter brannalarm** på siden (eller
 `button.effektstyring_gjenopprett_brannalarm`), og det går først når røykvarslerne er stille. «Alle på» og
 «Gjenopprett laster» virker ikke under brannalarm.
 
-Brannalarmen starter også av **romtemperaturen**: måler en termostat 40 °C eller mer i over et minutt (Innstillinger
-→ Ovner → «Brannalarm over», 0 slår av). Varselet sier hvilket rom og hvilken temperatur. Gjenoppretting går først
-når temperaturen er under grensen igjen. En termostat med feilmåling kan altså også stoppe huset; da gjenoppretter du
-når målingen er normal.
+**Brannfare i ett rom:** måler en termostat 40 °C eller mer i over et minutt (Innstillinger → Ovner → «Brannfare
+over», 0 slår av), slås bare ovnen i det rommet av, og du får en alarm med rom og temperatur. Den styres igjen når
+rommet har vært 5 grader under grensen i 10 minutter. Resten av huset går som før.
 
 ### Varsler
 

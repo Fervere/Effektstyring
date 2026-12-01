@@ -154,7 +154,9 @@ class ProblemSensor(RotationEntity, BinarySensorEntity):
     def is_on(self) -> bool:
         """Avvik, kommandofeil eller ovn uten kontakt."""
         c = self.controller
-        return bool(c.alarms or c.command_failures or c.unavailable_heaters)
+        return bool(
+            c.alarms or c.command_failures or c.unavailable_heaters or c.hot_rooms()
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

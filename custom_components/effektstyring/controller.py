@@ -104,6 +104,8 @@ from .water_plan import spot_prices
 _LOGGER = logging.getLogger(__name__)
 
 _MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+HOT_BACK = 5.0  # grader under grensen før ovnen styres igjen
+HOT_RESUME = 600  # s under det før den styres igjen
 COOL_SETTLE = 600  # s av før nedkjølingen måles (ovnen er fortsatt varm)
 COOL_MIN = 1800  # s korteste måling
 COOL_MAX = 3 * 3600  # s lengste måling
@@ -164,6 +166,7 @@ class Heater:
     paused: bool = False  # av fordi dør eller vindu står åpent
     open_warned: bool = False
     vacation_off: bool = False  # av mens dere er på ferie
+    hot: bool = False  # av for brannfare (rommet over grensen)
     # Nedkjøling når ovnen er av: glidende snitt i grader per time
     cool_rate: float | None = None
     cool_n: int = 0
@@ -174,7 +177,7 @@ class Heater:
     @property
     def held_off(self) -> bool:
         """Holdes av: dør eller vindu åpent, eller ferie."""
-        return self.paused or self.vacation_off
+        return self.paused or self.vacation_off or self.hot
 
     @property
     def max_power(self) -> float | None:
@@ -279,7 +282,8 @@ class RotationController:
         self.fire = False
         self.fire_since: datetime | None = None
         self.vacation = Vacation(self)
-        self._hot_since: datetime | None = None
+        # Brannfare per rom: {entitet: {"since", "active", "temp", "cool_since"}}
+        self._hot: dict[str, dict[str, Any]] = {}
         configured = entry.data.get(CONF_HEATER_POWER) or {}
         for heater in self.heaters.values():
             heater.power_source = configured.get(heater.entity_id) or find_power_sensor(
@@ -378,6 +382,10 @@ class RotationController:
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
+        self._hot = dict(data.get("hot") or {})
+        for entity_id, info in self._hot.items():
+            if info.get("active") and entity_id in self.heaters:
+                self.heaters[entity_id].hot = True
         for entity_id, value in (data.get("cooling") or {}).items():
             if (
                 entity_id in self.heaters
@@ -437,6 +445,7 @@ class RotationController:
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
             "paused": [h.entity_id for h in self.heaters.values() if h.paused],
+            "hot": self._hot,
             "cooling": {
                 h.entity_id: [h.cool_rate, h.cool_n, h.cool_last]
                 for h in self.heaters.values()
@@ -494,6 +503,9 @@ class RotationController:
             self.entry.async_create_background_task(
                 self.hass, self.vacation.async_step(now), f"{DOMAIN} ferie"
             )
+        self.entry.async_create_background_task(
+            self.hass, self._check_hot(now), f"{DOMAIN} brannfare"
+        )
         if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
             self._workdays_at = now
             self.entry.async_create_background_task(
@@ -1209,41 +1221,18 @@ class RotationController:
             return name
         return f"{name} ({area.name})"
 
-    def hot_rooms(self) -> list[tuple[str, float]]:
-        """Termostater som måler over brannfare-grensen: [(entitet, °C)]."""
-        limit = float(self.option(OPT_FIRE_TEMP) or 0)
-        if limit <= 0:
-            return []
-        out = []
-        for entity_id in self.vacation.entities():
-            heater = self.heaters.get(entity_id)
-            temp = heater.temperature if heater else self.vacation._temp(entity_id)
-            if temp is not None and temp >= limit:
-                out.append((entity_id, temp))
-        return out
-
     def _check_fire(self, now: datetime) -> None:
         active = self.smoke_active()
-        hot = self.hot_rooms()
-        # Over grensen to målinger på rad (minst et minutt): ikke en enkelt feilmåling
-        if hot and not active:
-            self._hot_since = self._hot_since or now
-            if (now - self._hot_since).total_seconds() < 60:
-                return
-        else:
-            self._hot_since = None
-        if (not active and not hot) or self.fire:
+        if not active or self.fire:
             return
         self.fire = True
         self.fire_since = now
-        parts = [f"{self._where(e)} er utløst" for e in active]
-        parts += [f"{self._where(e)} måler {t:.0f} °C" for e, t in hot]
-        names = ", ".join(parts)
+        names = ", ".join(self._where(e) for e in active)
         if self.load is not None:
-            self.load._event("fire", sensors=active, hot=[e for e, _ in hot])
+            self.load._event("fire", sensors=active)
             self.load._send(
                 "🔥 Brannalarm",
-                f"{names}. Lader, ovner og bereder er slått av. "
+                f"{names} er utløst. Lader, ovner og bereder er slått av. "
                 "Trykk «Gjenopprett etter brannalarm» på Effektstyring-siden når alt er trygt.",
                 priority="alarm",
                 group="fire",
@@ -1252,15 +1241,83 @@ class RotationController:
         self.heater_list.request()
         self._save()
 
+    async def _check_hot(self, now: datetime) -> None:
+        """Brannfare i ett rom: bare ovnen der slås av, til det er normalt igjen."""
+        limit = float(self.option(OPT_FIRE_TEMP) or 0)
+        for entity_id in self.vacation.entities():
+            heater = self.heaters.get(entity_id)
+            temp = heater.temperature if heater else self.vacation._temp(entity_id)
+            info = self._hot.setdefault(entity_id, {})
+            if limit > 0 and temp is not None and temp >= limit:
+                info.pop("cool_since", None)
+                info.setdefault("since", now.isoformat())
+                since = dt_util.parse_datetime(info["since"]) or now
+                if info.get("active") or (now - since).total_seconds() < 60:
+                    continue
+                info["active"] = True
+                info["temp"] = temp
+                if heater is not None:
+                    heater.hot = True
+                    self.heater_list.request()
+                else:
+                    await self.hass.services.async_call(
+                        "climate",
+                        "turn_off",
+                        {ATTR_ENTITY_ID: entity_id},
+                        blocking=False,
+                    )
+                if self.load is not None:
+                    self.load._event("hot", entity_id=entity_id, temp=temp)
+                    self.load._send(
+                        "🔥 Brannfare",
+                        f"{self._where(entity_id)} måler {temp:.0f} °C. Ovnen der er slått "
+                        f"av til temperaturen er under {limit - HOT_BACK:.0f} °C igjen.",
+                        priority="alarm",
+                        group=f"hot_{entity_id}",
+                    )
+                self._save()
+                continue
+            info.pop("since", None)
+            if not info.get("active"):
+                continue
+            if temp is None or temp > limit - HOT_BACK:
+                info.pop("cool_since", None)
+                continue
+            info.setdefault("cool_since", now.isoformat())
+            cool = dt_util.parse_datetime(info["cool_since"]) or now
+            if (now - cool).total_seconds() < HOT_RESUME:
+                continue
+            self._hot.pop(entity_id, None)
+            if heater is not None:
+                heater.hot = False
+                self.heater_list.request()
+            else:
+                await self.hass.services.async_call(
+                    "climate", "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=False
+                )
+            if self.load is not None:
+                self.load._send(
+                    "✅ Normal temperatur",
+                    f"{self._where(entity_id)} er {temp:.0f} °C. Ovnen styres som vanlig igjen.",
+                    priority="alarm",
+                    group=f"hot_{entity_id}",
+                    resolves=True,
+                )
+            self._save()
+
+    def hot_rooms(self) -> list[tuple[str, float]]:
+        """Rom der ovnen er slått av for brannfare: [(entitet, °C)]."""
+        return [
+            (e, float(i.get("temp") or 0))
+            for e, i in self._hot.items()
+            if i.get("active")
+        ]
+
     async def async_fire_reset(self) -> None:
         """Tilbake til vanlig styring etter brannalarm."""
         if self.smoke_active():
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="smoke_still_active"
-            )
-        if self.hot_rooms():
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="still_hot"
             )
         if not self.fire:
             return

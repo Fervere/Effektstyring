@@ -414,6 +414,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "cool_n": heater.cool_n,
                 "controlled_today": heater.extra_today,
                 "door": heater.paused,
+                "hot": heater.hot,
                 "door_open": heater.open_since is not None,
                 "has_openings": bool(heater.openings),
             }
@@ -444,12 +445,12 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             ],
             "failed": [load.name(e) for e in c.command_failures],
             "unavailable": [load.name(e) for e in c.unavailable_heaters],
+            "hot": [{"name": c._where(e), "temp": t} for e, t in c.hot_rooms()],
         },
         "fire": {
             "active": c.fire,
             "since": c.fire_since.isoformat() if c.fire_since else None,
-            "sensors": [c._where(e) for e in c.smoke_active()]
-            + [f"{c._where(e)} {t:.0f} °C" for e, t in c.hot_rooms()],
+            "sensors": [c._where(e) for e in c.smoke_active()],
             "count": len(c.smoke_sensors),
         },
         "list": {

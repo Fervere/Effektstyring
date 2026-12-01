@@ -161,7 +161,7 @@ class HeaterList:
     def request(self) -> None:
         """Vurder på nytt (kalles hvert minutt og når noe endres)."""
         r = self.rotation
-        if not r.enabled and not r.fire:
+        if not r.enabled and not r.fire and not any(h.hot for h in r.heaters.values()):
             return
         if self._task is not None and not self._task.done():
             return
@@ -189,6 +189,13 @@ class HeaterList:
             burning = [e for e in r.heaters if self.is_on(e)]
             if burning:
                 await self._set(burning, False, now, "brannalarm")
+            return
+        # Brannfare i et rom: ovnen der av, også når automatikken er av
+        hot = [
+            h.entity_id for h in r.heaters.values() if h.hot and self.is_on(h.entity_id)
+        ]
+        if hot:
+            await self._set(hot, False, now, "brannfare")
             return
         if not r.enabled:
             return

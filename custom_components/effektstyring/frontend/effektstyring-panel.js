@@ -800,6 +800,7 @@ class EffektstyringPanel extends HTMLElement {
       const dev = d.deviation !== null && d.deviation !== undefined ? `${d.deviation > 0 ? "+" : ""}${fmt(d.deviation, 1, "°")}` : "";
       rows.push(`<li data-action="more" data-entity="${esc(d.entity_id)}"><b>${esc(d.name)}</b> ${d.kind === "warm" ? "for varm" : "for kald"} ${dev}${since}<div class="muted small">${d.kind === "warm" ? "Ovnen står på selv om rommet er varmt. Sjekk termostaten eller releet." : "Avviket har vart lenger enn «Forsinkelse før varsel». Sjekk vindu eller dør, settpunktet, eller om ovnen er for liten eller ikke slår seg på."}</div></li>`);
     }
+    for (const x of p.hot || []) rows.push(`<li><b>${esc(x.name)}</b>: brannfare, ${fmt(x.temp, 0, "°C")}<div class="muted small">Ovnen der er slått av til temperaturen er 5 grader under grensen i 10 minutter.</div></li>`);
     for (const name of p.unavailable || []) rows.push(`<li><b>${esc(name)}</b> har ingen kontakt<div class="muted small">Termostaten svarer ikke (unavailable). Sjekk batteri eller Zigbee/wifi.</div></li>`);
     for (const name of p.failed || []) rows.push(`<li><b>${esc(name)}</b>: siste kommando feilet<div class="muted small">Av eller på gikk ikke gjennom. Prøver igjen ved neste vurdering.</div></li>`);
     if (!rows.length) rows.push(`<li>Ingen problemer nå.</li>`);
@@ -810,12 +811,12 @@ class EffektstyringPanel extends HTMLElement {
     const f = e.fire;
     if (!f || !f.active) return "";
     const since = f.since ? clock(new Date(f.since)) : "";
-    const still = f.sensors.length ? `Utløst nå: ${esc(f.sensors.join(", "))}.` : "Røykvarslerne er stille, og ingen rom er over brannfare-grensen.";
+    const still = f.sensors.length ? `Utløst nå: ${esc(f.sensors.join(", "))}.` : "Røykvarslerne er stille.";
     const btn = e.entities.fire_reset ? this._button(e.entities.fire_reset, "Gjenopprett etter brannalarm", "mdi:fire-off") : "";
     return `<section class="card wide alarm fire">
       <header><ha-icon icon="mdi:fire-alert"></ha-icon><h2>Brannalarm</h2><span class="chip bad">siden ${since}</span></header>
       <p>Lader, ovner og bereder er slått av, og alle trinn er koblet ut. ${still}</p>
-      ${f.sensors.length ? `<p class="muted small">Gjenoppretting går først når røykvarslerne er stille og temperaturen er under grensen.</p>` : ""}
+      ${f.sensors.length ? `<p class="muted small">Gjenoppretting går først når røykvarslerne er stille.</p>` : ""}
       <div class="controls">${btn}</div>
     </section>`;
   }
@@ -1044,6 +1045,7 @@ class EffektstyringPanel extends HTMLElement {
           mode !== "auto" ? `<span class="tag ${mode === "on" ? "warn" : ""}">${HEATER_MODE[mode].label.toLowerCase()}</span>` : "",
           h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
           h.alarm ? `<span class="tag warn">avvik</span>` : h.warm_off ? `<span class="tag" title="Varmere enn settpunktet, men ovnen er av: varmen kommer fra noe annet (peis, sol, rommet ved siden av). Ingen alarm.">varmt, ovn av</span>` : "",
+          h.hot ? `<span class="tag bad" title="Over brannfare-grensen: ovnen er slått av">brannfare</span>` : "",
           h.door ? `<span class="tag warn" title="Står av til døren eller vinduet har vært lukket i 1 minutt">dør åpen</span>` : h.door_open ? `<span class="tag" title="Slås av etter 2 minutter">dør åpen</span>` : "",
           h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
           this._str(h.entity_id) === "unavailable" ? `<span class="tag bad">borte</span>` : "",
@@ -1453,6 +1455,78 @@ class EffektstyringPanel extends HTMLElement {
     return bands;
   }
 
+  // Perioder over en effekt (ovn med effektsensor: på = trekker strøm)
+  _powerBands(id, hours, min = 100) {
+    const rows = (this._gh?.[id] || []).slice();
+    const live = this._val(id);
+    if (live !== null) rows.push([Date.now(), live]);
+    const bands = [];
+    let start = null;
+    for (const [t, v] of rows) {
+      const on = v !== null && v >= min;
+      if (on && start === null) start = t;
+      if (!on && start !== null) {
+        bands.push([start, t]);
+        start = null;
+      }
+    }
+    if (start !== null) bands.push([start, Date.now()]);
+    return bands;
+  }
+
+  _onOffChart(e, hours) {
+    const rows = e.heaters.map((h) => ({
+      name: h.name,
+      color: COLORS.house,
+      bands: h.power_source ? this._powerBands(h.power_source, hours) : this._onBands(h.entity_id, hours),
+    }));
+    if (e.sources.water_heater) {
+      rows.push({
+        name: "Bereder",
+        color: COLORS.water,
+        bands: e.sources.water_power ? this._powerBands(e.sources.water_power, hours) : this._onBands(e.sources.water_heater, hours),
+      });
+    }
+    if (!rows.length) return `<div class="nodata">Ingen ovner</div>`;
+    const w = this._chartWidth();
+    const narrow = w < 500;
+    const label = narrow ? 92 : 150;
+    const rowH = 20;
+    const top = 4;
+    const axis = 22;
+    const height = top + rows.length * rowH + axis;
+    const end = Date.now();
+    const start = end - hours * 3600 * 1000;
+    const x = (ts) => label + ((Math.max(ts, start) - start) / (end - start)) * (w - label - 8);
+    let svg = "";
+    rows.forEach((r, i) => {
+      const y = top + i * rowH;
+      svg += `<rect x="${label}" y="${y + 3}" width="${w - label - 8}" height="${rowH - 6}" rx="3" class="oo-track"/>`;
+      svg += `<text x="${label - 8}" y="${y + rowH / 2 + 4}" class="axis oo-name" text-anchor="end">${esc(r.name.length > (narrow ? 12 : 22) ? r.name.slice(0, narrow ? 11 : 21) + "…" : r.name)}</text>`;
+      let onMs = 0;
+      for (const [a, b] of r.bands) {
+        if (b <= start) continue;
+        const x1 = x(a);
+        const x2 = x(b);
+        onMs += Math.min(b, end) - Math.max(a, start);
+        svg += `<rect x="${x1.toFixed(1)}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5).toFixed(1)}" height="${rowH - 6}" rx="2" fill="${r.color}"><title>${esc(r.name)}: ${clock(new Date(Math.max(a, start)))}–${clock(new Date(b))}</title></rect>`;
+      }
+      r.share = onMs / (end - start);
+    });
+    const step = hours <= 6 ? 1 : hours <= 24 ? (narrow ? 6 : 3) : 24;
+    const first = new Date(start);
+    first.setMinutes(0, 0, 0);
+    for (let ts = first.getTime() + 3600 * 1000; ts < end; ts += 3600 * 1000) {
+      const d = new Date(ts);
+      if (step === 24 ? d.getHours() !== 0 : d.getHours() % step !== 0) continue;
+      const xx = x(ts);
+      svg += `<line x1="${xx}" x2="${xx}" y1="${top}" y2="${top + rows.length * rowH}" class="oo-grid"/><text x="${xx}" y="${height - 6}" class="axis" text-anchor="middle">${step === 24 ? d.toLocaleDateString("nb-NO", { weekday: "short" }) : String(d.getHours()).padStart(2, "0")}</text>`;
+    }
+    const shares = rows.map((r) => `<span><i style="background:${r.color}"></i>${esc(r.name)} ${fmt(r.share * 100, 0)} %</span>`).join("");
+    return `<div class="chart"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Av og på">${svg}</svg>
+      <div class="legend oo-legend">${shares}</div></div>`;
+  }
+
   // Hus uten bil = totalt minus lader, regnet på felles tidspunkter
   _baseSeries(e, h) {
     const house = this._series(e.sources.house, h, this._gh);
@@ -1595,7 +1669,7 @@ class EffektstyringPanel extends HTMLElement {
       ${e.charging ? card("mdi:ev-station", "Ladestrøm", this._lineChart("g_amps", amps, h, { unit: "A", height: 160, markers, format: (val) => fmt(val, 0, "A") }), "streker nederst: justeringer (grønn opp, gul ned)") : ""}
       ${e.entities.hour_energy ? card("mdi:chart-bar", "Timeforbruk", this._hourBars(e, h)) : ""}
       ${e.tariff ? this._cardMonth(e) : ""}
-      ${e.sources.current ? card("mdi:current-ac", "Strøm mot sikring", this._lineChart("g_current", current, h, { unit: "A", height: 180, format: (val) => fmt(val, 1, "A") })) : ""}
+      ${card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), "når ovnene og berederen har stått på")}
       ${e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) })) : ""}
       ${water.length ? card("mdi:water-boiler", "Bereder", this._lineChart("g_water", water, h, { unit: "W", height: 150, bands: this._onBands(e.sources.water_heater, h) }), "skravert = på") : ""}
       ${heaterCharts ? card("mdi:radiator", "Ovner: temperatur og settpunkt", heaterCharts) : ""}
@@ -2755,6 +2829,10 @@ function bucket(points, t0, t1, count) {
 }
 
 const CSS = `
+.oo-track { fill: var(--es-line); opacity: .45; }
+.oo-grid { stroke: var(--es-line); stroke-width: 1; }
+.oo-name { font-size: 11px; }
+.oo-legend span i { width: 10px; height: 10px; border-radius: 2px; }
 .cool-list { display: flex; flex-direction: column; gap: 6px; }
 .cool-row { display: grid; grid-template-columns: 22px minmax(90px, 160px) 1fr 64px auto; gap: 8px; align-items: center; font-size: 13px; }
 .cool-rank { color: var(--es-muted); text-align: right; }

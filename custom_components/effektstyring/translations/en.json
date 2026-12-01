@@ -244,7 +244,7 @@
               "cold_limit": "Too-cold limit",
               "warm_limit": "Too-warm limit",
               "alarm_delay": "Delay before alarm",
-              "fire_temp": "Fire alarm above"
+              "fire_temp": "Fire risk above"
             },
             "data_description": {
               "list_limit": "Power: sum of rated power. Count: the N coldest. Both: whichever is reached first.",
@@ -257,7 +257,7 @@
               "cold_limit": "Degrees below setpoint. 0 disables.",
               "warm_limit": "Degrees above setpoint. 0 disables.",
               "alarm_delay": "The deviation must last this long.",
-              "fire_temp": "If a thermostat measures this for over a minute, the fire alarm starts: charger, heaters and water heater stop until you restore. 0 turns it off."
+              "fire_temp": "If a thermostat measures this for over a minute, the heater in that room turns off and you get an alarm. It is controlled again when the room has been 5 degrees below the limit for 10 minutes. 0 turns it off."
             },
             "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."
           },
