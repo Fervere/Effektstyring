@@ -351,6 +351,31 @@ class EffektstyringPanel extends HTMLElement {
         this._showView("");
       }
     });
+    // Hold inne på et element med data-hold: åpne entiteten i stedet for å klikke
+    root.addEventListener("pointerdown", (ev) => {
+      const el = ev.target.closest("[data-hold]");
+      if (!el) return;
+      clearTimeout(this._holdTimer);
+      this._holdTimer = setTimeout(() => {
+        this._held = true;
+        this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.hold }, bubbles: true, composed: true }));
+      }, 500);
+    });
+    for (const type of ["pointerup", "pointerleave", "pointercancel"]) root.addEventListener(type, () => clearTimeout(this._holdTimer));
+    root.addEventListener("contextmenu", (ev) => {
+      if (ev.target.closest("[data-hold]")) ev.preventDefault();
+    });
+    root.addEventListener(
+      "click",
+      (ev) => {
+        if (this._held) {
+          this._held = false;
+          ev.stopPropagation();
+          ev.preventDefault();
+        }
+      },
+      true
+    );
     root.addEventListener("mousemove", (ev) => this._hover(ev));
     this.addEventListener("mouseleave", () => this._hideTip());
   }
@@ -490,6 +515,10 @@ class EffektstyringPanel extends HTMLElement {
         break;
       case "range":
         this._range = Number(data.value);
+        this._schedule(true);
+        break;
+      case "problems":
+        this._problemsOpen = !this._problemsOpen;
         this._schedule(true);
         break;
       case "more":
@@ -718,13 +747,14 @@ class EffektstyringPanel extends HTMLElement {
     const problem = e ? this._str(e.entities.problem) === "on" : false;
     const chips = e
       ? `<span class="chip ${status === "running" ? "ok" : status === "blocked" ? "warn" : ""}">${esc(STATUS[status] || status || "–")}</span>${
-          problem ? `<span class="chip bad" data-action="more" data-entity="${esc(e.entities.problem)}">Problem</span>` : ""
+          problem ? `<button class="chip bad chip-btn2" data-action="problems" data-hold="${esc(e.entities.problem)}" title="Trykk: hva er galt. Hold inne: sensoren">Problem</button>` : ""
         }${e.measured.fault ? `<span class="chip bad">Målefeil</span>` : ""}${
           (e.health || []).length ? `<span class="chip bad">Sensoralarm</span>` : ""
         }`
       : "";
     const settings = !!(e && this._view === "settings");
     const viewTitle = "Innstillinger";
+    const problemBox = e && problem && this._problemsOpen ? this._problemBox(e) : "";
     const tabs = e && !settings ? this._tabs(e) : "";
     const html = `
       <div class="toolbar">
@@ -736,6 +766,7 @@ class EffektstyringPanel extends HTMLElement {
         ${e && !settings ? `<button class="icon-btn" data-action="open-settings" aria-label="Innstillinger" title="Innstillinger"><ha-icon icon="mdi:cog"></ha-icon></button>` : ""}
       </div>
       ${tabs}
+      ${problemBox}
       <div class="content">${body}</div>
       ${e && this._notifOpen ? this._notifications(e) : ""}`;
     // Oppdater det som er endret i stedet for å bytte ut alt: skroll, fokus og åpne lister beholdes
@@ -760,6 +791,20 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   // ------------------------------------------------------------------ kort: alarmer
+
+  _problemBox(e) {
+    const p = e.problems || {};
+    const rows = [];
+    for (const d of p.deviations || []) {
+      const since = d.since ? ` siden ${clock(new Date(d.since))}` : "";
+      const dev = d.deviation !== null && d.deviation !== undefined ? `${d.deviation > 0 ? "+" : ""}${fmt(d.deviation, 1, "°")}` : "";
+      rows.push(`<li data-action="more" data-entity="${esc(d.entity_id)}"><b>${esc(d.name)}</b> ${d.kind === "warm" ? "for varm" : "for kald"} ${dev}${since}<div class="muted small">Avviket har vart lenger enn «Forsinkelse før varsel». Sjekk settpunkt, vindu eller om ovnen er for liten.</div></li>`);
+    }
+    for (const name of p.unavailable || []) rows.push(`<li><b>${esc(name)}</b> har ingen kontakt<div class="muted small">Termostaten svarer ikke (unavailable). Sjekk batteri eller Zigbee/wifi.</div></li>`);
+    for (const name of p.failed || []) rows.push(`<li><b>${esc(name)}</b>: siste kommando feilet<div class="muted small">Av eller på gikk ikke gjennom. Prøver igjen ved neste vurdering.</div></li>`);
+    if (!rows.length) rows.push(`<li>Ingen problemer nå.</li>`);
+    return `<section class="problem-box"><header><ha-icon icon="mdi:alert-circle-outline"></ha-icon><b>Hva er galt</b><span class="spacer"></span><button class="text-btn" data-action="more" data-entity="${esc(e.entities.problem)}">Sensoren</button><button class="icon-btn" data-action="problems" aria-label="Lukk"><ha-icon icon="mdi:close"></ha-icon></button></header><ul class="alarms">${rows.join("")}</ul></section>`;
+  }
 
   _cardFire(e) {
     const f = e.fire;
@@ -2692,6 +2737,10 @@ function bucket(points, t0, t1, count) {
 }
 
 const CSS = `
+.problem-box { margin: 12px 16px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--es-bad) 45%, transparent); background: color-mix(in srgb, var(--es-bad) 8%, var(--es-card)); }
+.problem-box header { display: flex; align-items: center; gap: 8px; }
+.problem-box ul { margin: 6px 0 0; }
+.chip.chip-btn2 { font: inherit; border: 0; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .info { position: relative; display: inline-flex; align-items: center; color: var(--es-muted); cursor: help; --mdc-icon-size: 16px; margin-left: 2px; outline: none; }
 .info:hover, .info:focus { color: var(--primary-color); }
 .info::after { content: attr(data-tip); position: absolute; left: -8px; top: calc(100% + 6px); width: min(320px, 80vw); padding: 10px 12px; border-radius: 8px; background: var(--es-card); color: var(--primary-text-color); border: 1px solid var(--es-line); box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: pre-line; text-align: left; z-index: 5; opacity: 0; pointer-events: none; transition: opacity .12s; }

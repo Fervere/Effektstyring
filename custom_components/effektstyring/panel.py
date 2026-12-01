@@ -425,6 +425,20 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "title": entry.title,
         "entities": entities,
         "heaters": heaters,
+        "problems": {
+            "deviations": [
+                {
+                    "entity_id": h.entity_id,
+                    "name": load.name(h.entity_id),
+                    "kind": h.kind,
+                    "deviation": h.deviation,
+                    "since": h.since.isoformat() if h.since else None,
+                }
+                for h in c.alarms
+            ],
+            "failed": [load.name(e) for e in c.command_failures],
+            "unavailable": [load.name(e) for e in c.unavailable_heaters],
+        },
         "fire": {
             "active": c.fire,
             "since": c.fire_since.isoformat() if c.fire_since else None,
