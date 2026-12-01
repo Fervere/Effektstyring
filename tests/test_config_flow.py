@@ -275,3 +275,17 @@ async def test_reconfigure_safety(hass, entry):
     assert result["reason"] == "reconfigure_successful"
     assert entry.data["smoke_sensors"] == ["binary_sensor.royk"]
     assert entry.data["openings"] == {A[0]: ["binary_sensor.dor"]}
+
+
+async def test_reconfigure_vacation(hass, entry):
+    result = await entry.start_reconfigure_flow(hass)
+    assert "re_vacation" in result["menu_options"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_vacation"}
+    )
+    assert result["step_id"] == "re_vacation"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"vacation_calendar": "calendar.familie", "vacation_keyword": "ferie"},
+    )
+    assert result["type"] == "menu"
