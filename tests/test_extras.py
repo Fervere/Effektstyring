@@ -1078,3 +1078,13 @@ def test_auto_cap_limits_last_month_target():
         peaks, 0, "2026-12-03", TIERS, PRICES, last_month_tier=3, auto_cap=0
     )
     assert status.target_tier == status.tier == 2
+
+
+def test_tariff_likely_tier_early_month():
+    status = evaluate({}, 3.2, "2026-12-01", TIERS, PRICES)
+    assert status.label == "0–2 kWh"  # så langt: 3,2 / 3
+    assert status.likely_label == "2–5 kWh"
+    assert status.likely_average == pytest.approx(3.2)
+    peaks = {"2026-12-01": 3, "2026-12-02": 3, "2026-12-03": 3}
+    status = evaluate(peaks, 0, "2026-12-04", TIERS, PRICES)
+    assert status.likely_tier == status.tier

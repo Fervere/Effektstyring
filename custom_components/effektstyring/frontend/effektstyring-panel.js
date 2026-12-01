@@ -402,6 +402,10 @@ class EffektstyringPanel extends HTMLElement {
       case "open-tiers":
         this._showView("tiers");
         break;
+      case "hour-day":
+        this._hourDay = data.value;
+        this._schedule(true);
+        break;
       case "use-period":
         this._usePeriod = data.value;
         this._schedule(true);
@@ -748,7 +752,7 @@ class EffektstyringPanel extends HTMLElement {
           <div class="value">${fmt(hourUsed, 2, "kWh")}</div>
           <div class="muted">estimat ${fmt(hourEst, 2, "kWh")}${t ? ` · tåler ${fmt(t.hour_allows, 2, "kWh")}` : ""}${hourRate !== null ? ` · ${fmt(hourRate / 1000, 1, "kW")} resten av timen` : ""}</div>
           ${hourBar !== null ? meter(hourBar, hourBar > 1 ? "bad" : hourBar > 0.85 ? "warn" : "ok", estMax !== null ? estMax / Math.max(t.hour_allows, 0.01) : null, peakText(estMax, (v) => `hele time ${fmt(v, 2, "kWh")}`)) : ""}
-          <div class="row-split inline"><span>Kapasitetstrinn</span><b>${t ? `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}` : "–"}</b>${t ? `<button class="link-btn" data-action="open-tiers" title="${esc(t.reason)}">Trinn<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>
+          <div class="row-split inline"><span>Kapasitetstrinn</span><b>${t ? (t.likely_tier > t.tier ? `ligger an til ${esc(t.likely_label)}` : `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}`) : "–"}</b>${t ? `<button class="link-btn" data-action="open-tiers" title="${esc(t.reason)}">Trinn<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>
         </div>
       </div>
       ${level ? `<div class="controls">${this._button(e.entities.restore_loads, "Gjenopprett laster", "mdi:restore")}</div>` : ""}
@@ -1829,7 +1833,7 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _tiersPage(e) {
-    const parts = [this._tierLadder(e), this._cardTips(e, ["tier", "meter"], "Tips om toppene"), this._cardMonth(e)].filter(Boolean);
+    const parts = [this._tierLadder(e), this._cardHourUse(e), this._cardTips(e, ["tier", "meter"], "Tips om toppene"), this._cardMonth(e)].filter(Boolean);
     if (!parts.length) return `<div class="empty"><p>Velg husets effektsensor under Konfigurer på nytt for å se kapasitetsleddet.</p></div>`;
     return `<div class="grid">${parts.join("")}</div>`;
   }
@@ -1973,7 +1977,8 @@ class EffektstyringPanel extends HTMLElement {
       .slice(0, -1)
       .map((lo, i) => {
         const label = i === n - 1 ? `${lo}+` : `${lo}–${edges[i + 1]}`;
-        return `<div class="seg ${i === idx ? "now" : i < idx ? "past" : ""}"><b>${label}</b><span>${prices[i] !== undefined ? `${fmt(prices[i], 0)} kr` : ""}</span></div>`;
+        const likely = t.likely_tier > idx && i === t.likely_tier;
+        return `<div class="seg ${i === idx ? "now" : i < idx ? "past" : ""}${likely ? " likely" : ""}"><b>${label}</b><span>${prices[i] !== undefined ? `${fmt(prices[i], 0)} kr` : ""}</span></div>`;
       })
       .join("");
     const mark = (v, cls, title) => {
@@ -1987,7 +1992,11 @@ class EffektstyringPanel extends HTMLElement {
       <div class="ladder-track">${mark(t.average, "avg", `Snitt ${fmt(t.average, 2, "kWh")}`)}${mark(t.hour_allows, "allow", `Timen tåler ${fmt(t.hour_allows, 2, "kWh")}`)}${mark(est, "est", `Estimat denne timen ${fmt(est, 2, "kWh")}`)}</div>
       <div class="legend"><span><i class="sw-mavg"></i>Snitt topp 3</span><span><i class="sw-est"></i>Estimat denne timen</span><span><i class="sw-allow"></i>Timen tåler</span></div>
       <div class="stats">
-        <div><span>Trinn nå</span><b>${esc(t.label)}</b><small>${fmt(t.cost, 0, "kr")}/mnd</small></div>
+        ${
+          t.likely_tier > t.tier
+            ? `<div><span>Ligger an til</span><b>${esc(t.likely_label)}</b><small>så langt ${esc(t.label)} (${t.days} av 3 døgn)</small></div>`
+            : `<div><span>Trinn nå</span><b>${esc(t.label)}</b><small>${fmt(t.cost, 0, "kr")}/mnd</small></div>`
+        }
         <div><span>Snitt topp 3</span><b>${fmt(t.average, 2, "kWh")}</b></div>
         <div><span>Til neste trinn</span><b>${t.to_next !== null ? fmt(t.to_next, 2, "kWh") : "–"}</b><small>${diff !== null ? `+${fmt(diff, 0, "kr")}/mnd` : ""}</small></div>
         <div><span>Timen tåler</span><b>${fmt(t.hour_allows, 2, "kWh")}</b><small>estimat ${fmt(est, 2, "kWh")}${t.target_label ? ` · mål ${esc(t.target_label)}` : ""}</small></div>
@@ -2055,6 +2064,74 @@ class EffektstyringPanel extends HTMLElement {
     this._charts.saved = { kind: "bar", bars, step, left, right, w };
     return `<div class="chart" data-chart="saved"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Spart per døgn">${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
       <div class="legend"><span><i class="sw-pos"></i>Spart med Norgespris</span><span><i class="sw-neg"></i>Dyrere enn spot</span></div></div>`;
+  }
+
+  _cardHourUse(e) {
+    const t = e.tariff;
+    if (!t || !t.hours) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const now = new Date();
+    const yest = new Date(now);
+    yest.setDate(now.getDate() - 1);
+    const which = this._hourDay === "yesterday" ? "yesterday" : "today";
+    const day = which === "today" ? iso(now) : iso(yest);
+    const log = t.hours[day] || {};
+    const est = which === "today" ? this._val(e.entities.hour_projected) : null;
+    const nowHour = now.getHours();
+    const values = [];
+    for (let h = 0; h < 24; h++) {
+      const item = log[pad(h)];
+      if (item) values.push({ h, v: item[0], measured: item[1], live: false });
+      else if (which === "today" && h === nowHour && est !== null) values.push({ h, v: est, measured: false, live: true });
+      else values.push({ h, v: null });
+    }
+    const done = values.filter((x) => x.v !== null && !x.live);
+    const peak = done.length ? Math.max(...done.map((x) => x.v)) : null;
+    const allow = which === "today" ? t.hour_allows : null;
+    const w = this._chartWidth();
+    const height = 200;
+    const left = 40;
+    const right = 10;
+    const top = 10;
+    const bottom = 24;
+    const tiers = (e.tiers || []).slice();
+    const maxVal = Math.max(1, ...values.map((x) => x.v || 0), allow || 0);
+    const yMax = niceMax(maxVal * 1.1);
+    const step = (w - left - right) / 24;
+    const y = (v) => top + (1 - v / yMax) * (height - top - bottom);
+    let svg = "";
+    const bars = values.map((x) => {
+      const xPos = left + x.h * step;
+      const isPeak = !x.live && x.v !== null && x.v === peak;
+      if (x.v !== null) {
+        const cls = x.live ? `dbar live${allow && x.v > allow ? " over" : ""}` : allow && x.v > allow ? "dbar over" : isPeak ? "dbar top" : "dbar";
+        svg += `<rect x="${(xPos + step * 0.15).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${(step * 0.7).toFixed(1)}" height="${(y(0) - y(x.v)).toFixed(1)}" rx="2" class="${cls}"/>`;
+      }
+      if (x.h % 3 === 0) svg += `<text x="${xPos + step / 2}" y="${height - 6}" class="axis" text-anchor="middle">${pad(x.h)}</text>`;
+      const note = x.v === null ? "" : x.live ? "pågår, estimat" : [isPeak ? "døgnets topp" : "", e.meter ? (x.measured ? "målt av måleren" : "estimert") : ""].filter(Boolean).join(" · ");
+      return { label: `kl. ${pad(x.h)}–${pad((x.h + 1) % 24)}`, value: x.v, note };
+    });
+    const lines = tiers
+      .filter((v) => v <= yMax)
+      .map((v) => `<line x1="${left}" x2="${w - right}" y1="${y(v)}" y2="${y(v)}" class="tierline"/><text x="${left - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${v}</text>`)
+      .join("");
+    const allowLine = allow ? `<line x1="${left}" x2="${w - right}" y1="${y(allow)}" y2="${y(allow)}" class="limitline"/><text x="${w - right}" y="${y(allow) - 4}" class="axis" text-anchor="end">timen tåler ${fmt(allow, 1, "kWh")}</text>` : "";
+    this._charts.hourUse = { kind: "bar", bars, step, left, right, w };
+    const seg = `<div class="seg-btns">${[["today", "I dag"], ["yesterday", "I går"]]
+      .map(([v, label]) => `<button class="${v === which ? "active" : ""}" data-action="hour-day" data-value="${v}">${label}</button>`)
+      .join("")}</div>`;
+    const total = done.reduce((s, x) => s + x.v, 0);
+    return `<section class="card wide">
+      <header><ha-icon icon="mdi:chart-bar"></ha-icon><h2>Timeforbruk</h2><span class="muted">${peak !== null ? `døgnets topp <b>${fmt(peak, 2, "kWh")}</b> · ${fmt(total, 1, "kWh")} totalt` : ""}</span><span class="spacer"></span>${seg}</header>
+      ${
+        done.length || est !== null
+          ? `<div class="chart" data-chart="hourUse"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Timeforbruk">${lines}${svg}${allowLine}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
+            <div class="legend"><span><i class="sw-top"></i>Døgnets topp (teller)</span><span><i class="sw-bar"></i>Andre timer</span><span><i class="sw-live"></i>Timen nå</span>${allow ? `<span><i class="sw-over"></i>Over det timen tåler</span>` : ""}<span><i class="sw-tier"></i>Trinngrenser</span></div></div>
+            <p class="muted small top-gap">Bare døgnets høyeste time teller i kapasitetsleddet. Snittet av de tre høyeste døgnene gir trinnet.</p>`
+          : `<div class="nodata">Ingen hele timer ${which === "today" ? "i dag" : "i går"} ennå</div>`
+      }
+    </section>`;
   }
 
   _cardMonth(e) {
@@ -2557,6 +2634,12 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .cursor { stroke: var(--primary-text-color); stroke-width: 1; opacity: 0; vector-effect: non-scaling-stroke; }
 .dbar { fill: color-mix(in srgb, var(--es-house) 35%, transparent); }
 .dbar.top { fill: var(--es-house); }
+.dbar.over { fill: var(--es-bad); }
+.dbar.live { fill: color-mix(in srgb, var(--es-house) 20%, transparent); stroke: var(--es-house); stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+.dbar.live.over { fill: color-mix(in srgb, var(--es-bad) 20%, transparent); stroke: var(--es-bad); }
+.legend .sw-live { background: color-mix(in srgb, var(--es-house) 20%, transparent); outline: 1px dashed var(--es-house); height: 10px; }
+.legend .sw-over { background: var(--es-bad); height: 10px; }
+.ladder .seg.likely { outline: 2px dashed var(--es-warn); outline-offset: -2px; }
 .tierline { stroke: var(--es-muted); stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; opacity: .7; }
 .avgline { stroke: var(--es-limit); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .tip { position: absolute; top: 8px; pointer-events: none; opacity: 0; transition: opacity .1s; background: var(--es-card); border: 1px solid var(--es-line); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); white-space: nowrap; z-index: 1; }

@@ -41,6 +41,9 @@ def _tariff_attrs(load: LoadController) -> dict[str, Any]:
         "to_next_kwh": status.to_next,
         "next_cost": status.next_cost,
         "reason": status.reason,
+        "days": status.days,
+        "likely_tier": status.likely_label,
+        "likely_average_kwh": status.likely_average,
         "hour_mode": load.option("hour_mode"),
     }
 

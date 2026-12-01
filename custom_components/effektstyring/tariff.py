@@ -45,6 +45,11 @@ class TariffStatus:
     target_label: str = ""
     from_last_month: bool = False  # målet er forrige måneds trinn (de første døgnene)
     ready: bool = True  # nok å styre og varsle etter
+    # Hvor måneden ligger an: under tre døgn snittet av døgnene så langt
+    # (uten nuller for døgn som ikke har vært), ellers det samme som over
+    likely_average: float = 0.0
+    likely_tier: int = 0
+    likely_label: str = ""
 
 
 def _top3_average(peaks: list[float]) -> float:
@@ -129,6 +134,10 @@ def evaluate(
             allows = high  # aldri over grensen for én time
     allows = round(allows, 2)
 
+    known = [*others, current] if current > 0 else others
+    likely_avg = sum(known) / len(known) if 0 < len(known) < 3 else average
+    likely = max(tier, tier_of(likely_avg, tiers))
+
     label = tier_label(tier, tiers)
     target_label = tier_label(target, tiers)
     if target >= len(tiers):
@@ -162,6 +171,9 @@ def evaluate(
         target_label=target_label,
         from_last_month=from_last,
         ready=days >= 3 or from_last or max_tier is not None,
+        likely_average=round(likely_avg, 3),
+        likely_tier=likely,
+        likely_label=tier_label(likely, tiers),
     )
 
 

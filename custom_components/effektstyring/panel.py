@@ -492,6 +492,14 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "reason": status.reason,
             "days": status.days,
             "target_label": status.target_label,
+            "likely_label": status.likely_label,
+            "likely_average": status.likely_average,
+            "likely_tier": status.likely_tier,
+            "tier": status.tier,
+            "hours": {
+                day: {h: [v[0], bool(v[1])] for h, v in hours.items()}
+                for day, hours in load.hour_log.items()
+            },
             "hour_source": load.hour_source,
             "hour_limit": load.hour_limit_used,
             "buffer": load.hour_buffer_kwh,

@@ -268,6 +268,10 @@ dagens trinn. Er forrige måned ukjent, venter timesgrensen og varslene om at ti
 gir nytt trinn til da. Trinngrenser og
 priser legges inn under **Konfigurer → Kapasitetsledd** (standard 2, 5, 10, 15, 20 kWh og 170–1215 kr).
 
+Trinn-fanen viser også **Timeforbruk** for i dag og i går: hver time som søyle, døgnets topp (den som teller),
+timen nå som estimat og streken for det timen tåler. De første tre døgnene i måneden viser kortet og Nå-kortet
+hvilket trinn du **ligger an til** (snittet av døgnene så langt), i tillegg til trinnet så langt.
+
 Du får varsel når timen ligger an til å gi nytt trinn (fra 10 minutter ut i timen), og når trinnet endres.
 
 ### Klar til avreise
