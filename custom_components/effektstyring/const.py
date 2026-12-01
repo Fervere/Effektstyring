@@ -149,6 +149,7 @@ LIST_LIMITS = ["power", "count", "both"]
 LIST_SWAPS = ["setpoint", "deviation"]
 OPT_LIST_SWAP_DIFF = "list_swap_diff"
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
+OPT_AUTO_MAX_TIER = "auto_max_tier"  # tak for Automatisk: "none" eller trinnindeks
 OPT_CHARGE_STABLE = "charge_stable_kwh"  # stabiliseringsbuffer for timen
 OPT_BASE_AVG = "base_avg_min"
 OPT_STABLE_AUTO = "charge_stable_auto"
@@ -198,6 +199,7 @@ DEFAULTS.update(
         OPT_STEP_AUTO: True,
         OPT_ADJUST_TARGET: 6.0,
         OPT_MAX_TIER: "auto",
+        OPT_AUTO_MAX_TIER: "none",
         OPT_LIST_BUDGET: 2000.0,
         OPT_HEATER_RATED: {},
         OPT_LIST_SWAP: "setpoint",

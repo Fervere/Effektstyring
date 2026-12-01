@@ -1066,6 +1066,7 @@ class EffektstyringPanel extends HTMLElement {
         (key === "list_swap_diff" && settings.values.list_swap !== "deviation") ||
         (key === "hour_limit" && hourMode !== "fixed") ||
         (key === "max_tier" && hourMode !== "tier") ||
+        (key === "auto_max_tier" && (hourMode !== "tier" || (settings.values.max_tier || "auto") !== "auto")) ||
         (key === "hour_buffer" && (hourMode === "off" || settings.values.hour_buffer_auto)) ||
         (key === "hour_buffer_auto" && hourMode === "off") ||
         (["charge_stable_auto", "charge_adjust_target"].includes(key) && hourMode === "off") ||
@@ -1989,7 +1990,7 @@ class EffektstyringPanel extends HTMLElement {
         <div><span>Trinn nå</span><b>${esc(t.label)}</b><small>${fmt(t.cost, 0, "kr")}/mnd</small></div>
         <div><span>Snitt topp 3</span><b>${fmt(t.average, 2, "kWh")}</b></div>
         <div><span>Til neste trinn</span><b>${t.to_next !== null ? fmt(t.to_next, 2, "kWh") : "–"}</b><small>${diff !== null ? `+${fmt(diff, 0, "kr")}/mnd` : ""}</small></div>
-        <div><span>Timen tåler</span><b>${fmt(t.hour_allows, 2, "kWh")}</b><small>estimat ${fmt(est, 2, "kWh")}</small></div>
+        <div><span>Timen tåler</span><b>${fmt(t.hour_allows, 2, "kWh")}</b><small>estimat ${fmt(est, 2, "kWh")}${t.target_label ? ` · mål ${esc(t.target_label)}` : ""}</small></div>
       </div>
       <p class="muted small top-gap">${esc(t.reason)}</p>
     </section>`;

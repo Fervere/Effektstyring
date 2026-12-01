@@ -236,6 +236,7 @@
               "hour_mode": "Timesgrense",
               "hour_limit": "Fast timesgrense",
               "max_tier": "Maks kapasitetstrinn",
+              "auto_max_tier": "Høyeste trinn for Automatisk",
               "hour_buffer_auto": "Buffer timesgrense automatisk",
               "hour_buffer": "Buffer timesgrense",
               "charge_stable_auto": "Stabiliseringsbuffer automatisk",
@@ -252,6 +253,7 @@
               "hour_mode": "Av: ingen grense per time. Fast: grensen under. Etter kapasitetstrinn: maks trinn minus bufferen, regnet ut fra månedens topper (venter til måneden har 3 døgn med data, og bruker den faste grensen så lenge).",
               "hour_limit": "kWh per time når Timesgrense er Fast.",
               "max_tier": "Trinnet timen holdes innenfor når Timesgrense er Etter kapasitetstrinn. Automatisk: bli i trinnet måneden er i.",
+              "auto_max_tier": "Automatisk sikter aldri høyere enn dette, heller ikke de første døgnene i måneden når den bruker forrige måneds trinn. Er måneden allerede over, holdes dagens trinn.",
               "hour_buffer_auto": "Lærer bufferen selv: opp når en time gikk over grensen, ned forsiktig etter et døgn uten. Av: tallet under brukes.",
               "hour_buffer": "kWh som holdes av under timesgrensen.",
               "charge_stable_auto": "Lærer bufferen selv: opp når bilen ble justert oftere enn målet, ned når det var rolig og timen hadde plass til overs.",
@@ -522,6 +524,11 @@
         "power": "Effekt (W)",
         "count": "Antall ovner",
         "both": "Begge"
+      }
+    },
+    "auto_max_tier": {
+      "options": {
+        "none": "Ingen grense"
       }
     }
   },

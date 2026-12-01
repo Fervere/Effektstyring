@@ -16,7 +16,13 @@ from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .comfort import parse_time
-from .config_flow import NOTIFY_LISTS, OPTION_SECTIONS, _notify_list, tier_options
+from .config_flow import (
+    NOTIFY_LISTS,
+    OPTION_SECTIONS,
+    TIER_FIRST,
+    _notify_list,
+    tier_options,
+)
 from .const import (
     CONF_METER_ENERGY,
     CONF_NORGES_SENSOR,
@@ -31,7 +37,6 @@ from .const import (
     OPT_GRID_NAME,
     OPT_GRID_NIGHT,
     OPT_LIST_FIXED_COUNTS,
-    OPT_MAX_TIER,
     OPT_NORGES_CAP,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
@@ -133,15 +138,15 @@ def _windows(value: Any) -> str:
 
 def _field(key: str, field: Any, entry: Any = None) -> dict[str, Any]:
     """Beskriv et felt fra innstillingene for siden."""
-    if key == OPT_MAX_TIER:
+    if key in TIER_FIRST:
         current = {**DEFAULTS, **(entry.options if entry else {})}
-        options = tier_options(current.get(OPT_TIERS))
+        options = tier_options(current.get(OPT_TIERS), key)
         return {
             "key": key,
             "type": "select",
             "options": [o["value"] for o in options],
             "labels": {o["value"]: o["label"] for o in options},
-            "translation_key": "max_tier",
+            "translation_key": key,
         }
     if field is None:
         return {"key": key, "type": "receivers"}
@@ -237,9 +242,10 @@ def _validate_option(key: str, value: Any) -> Any:
     if key not in fields:
         raise vol.Invalid("Ukjent innstilling")
     field = fields[key]
-    if key == OPT_MAX_TIER:
-        value = str(value if value not in (None, "") else "auto")
-        if value != "auto" and not (value.isdigit() and int(value) <= 20):
+    if key in TIER_FIRST:
+        first = TIER_FIRST[key][0]
+        value = str(value if value not in (None, "") else first)
+        if value != first and not (value.isdigit() and int(value) <= 20):
             raise vol.Invalid("Ugyldig trinn")
         return value
     if field is None or key in NOTIFY_LISTS:

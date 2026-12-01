@@ -1066,3 +1066,15 @@ async def test_no_new_tier_notice_while_month_fills(hass, full_entry, freezer):
     load.daily_peaks["2026-12-03"] = 30.0  # over 5–10 også med tre døgn
     load._check_tariff(dt_util.utcnow())
     assert "📈 Nytt kapasitetstrinn" in sent
+
+
+def test_auto_cap_limits_last_month_target():
+    status = evaluate({}, 0, "2026-12-01", TIERS, PRICES, last_month_tier=3, auto_cap=1)
+    assert status.target_tier == 1
+    assert status.hour_allows == pytest.approx(5, abs=0.01)
+    # Taket kan ikke gå under dagens trinn
+    peaks = {"2026-12-01": 12, "2026-12-02": 12}
+    status = evaluate(
+        peaks, 0, "2026-12-03", TIERS, PRICES, last_month_tier=3, auto_cap=0
+    )
+    assert status.target_tier == status.tier == 2

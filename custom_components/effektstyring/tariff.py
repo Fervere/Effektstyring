@@ -80,6 +80,7 @@ def evaluate(
     prices: list[float],
     max_tier: int | None = None,
     last_month_tier: int | None = None,
+    auto_cap: int | None = None,
 ) -> TariffStatus:
     """Beregn trinn og hvor mye inneværende time tåler.
 
@@ -88,6 +89,7 @@ def evaluate(
     last_month_tier: i automatisk modus er målet forrige måneds trinn til
     måneden har tre døgn. Før det er snittet kunstig lavt (manglende døgn
     teller som 0), og dagens trinn ville vært 0 hver månedsstart.
+    auto_cap: høyeste trinn Automatisk sikter mot (aldri under dagens trinn).
     """
     others = [v for d, v in daily_peaks.items() if d != today]
     current = max(today_peak, daily_peaks.get(today, 0.0))
@@ -97,16 +99,14 @@ def evaluate(
     next_cost = prices[tier + 1] if tier + 1 < len(prices) else None
 
     days = len(others) + (1 if current > 0 else 0)
-    from_last = (
-        max_tier is None
-        and last_month_tier is not None
-        and days < 3
-        and last_month_tier > tier
-    )
+    early = last_month_tier
+    if early is not None and auto_cap is not None:
+        early = min(early, auto_cap)
+    from_last = max_tier is None and early is not None and days < 3 and early > tier
     if max_tier is not None:
         target = max(tier, min(max_tier, len(tiers)))
     elif from_last:
-        target = min(last_month_tier, len(tiers))
+        target = min(early, len(tiers))
     else:
         target = tier
     to_next = round(tiers[tier] - average, 3) if tier < len(tiers) else None

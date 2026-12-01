@@ -55,6 +55,7 @@ from .const import (
     OPT_ADJUST_TARGET,
     OPT_AGREEMENT,
     OPT_ALARM_DELAY,
+    OPT_AUTO_MAX_TIER,
     OPT_BASE_AVG,
     OPT_BATTERY_KWH,
     OPT_BUFFER_AUTO,
@@ -543,6 +544,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_HOUR_LIMIT: _number(0, 100, 0.1, "kWh"),
         # Trinnene kommer fra kapasitetsleddet (se tier_options)
         vol.Optional(OPT_MAX_TIER): None,
+        vol.Optional(OPT_AUTO_MAX_TIER): None,
         OPT_BUFFER_AUTO: selector.BooleanSelector(),
         OPT_HOUR_BUFFER: _number(0, 5, 0.1, "kWh"),
         OPT_STABLE_AUTO: selector.BooleanSelector(),
@@ -669,11 +671,18 @@ def _notify_list(value: Any) -> list[str]:
     return [str(v).strip().removeprefix("notify.") for v in value if str(v).strip()]
 
 
-def tier_options(tiers_text: Any) -> list[dict[str, str]]:
+TIER_FIRST = {
+    OPT_MAX_TIER: ("auto", "Automatisk (bli i dagens trinn)"),
+    OPT_AUTO_MAX_TIER: ("none", "Ingen grense"),
+}
+
+
+def tier_options(tiers_text: Any, key: str = OPT_MAX_TIER) -> list[dict[str, str]]:
     """Valgene for maks trinn: automatisk eller et trinn (lagres som indeks)."""
     tiers = parse_numbers(tiers_text)
+    first, label = TIER_FIRST[key]
     return [
-        {"value": "auto", "label": "Automatisk (bli i dagens trinn)"},
+        {"value": first, "label": label},
         *(
             {"value": str(i), "label": tier_label(i, tiers)}
             for i in range(len(tiers) + 1)
@@ -681,11 +690,11 @@ def tier_options(tiers_text: Any) -> list[dict[str, str]]:
     ]
 
 
-def _tier_selector(tiers_text: Any) -> selector.SelectSelector:
+def _tier_selector(tiers_text: Any, key: str = OPT_MAX_TIER) -> selector.SelectSelector:
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
-            options=tier_options(tiers_text),
-            translation_key="max_tier",
+            options=tier_options(tiers_text, key),
+            translation_key=key,
             mode=selector.SelectSelectorMode.DROPDOWN,
         )
     )
@@ -723,8 +732,9 @@ class EffektstyringOptionsFlow(OptionsFlow):
                         flat[str(key)] = ""
             for key in NOTIFY_LISTS:
                 flat[key] = _notify_list(flat.get(key))
-            if flat.get(OPT_MAX_TIER) in (None, ""):
-                flat[OPT_MAX_TIER] = "auto"
+            for key, (first, _label) in TIER_FIRST.items():
+                if flat.get(key) in (None, ""):
+                    flat[key] = first
             for key in (OPT_SETBACK_UNTIL, *OPT_COMFORT_TIMES):
                 if isinstance(flat.get(key), str):
                     flat[key] = flat[key][:5]
@@ -740,8 +750,8 @@ class EffektstyringOptionsFlow(OptionsFlow):
             for key, field in fields.items():
                 raw = str(key)
                 marker = key if isinstance(key, vol.Marker) else vol.Required(raw)
-                if field is None and raw == OPT_MAX_TIER:
-                    field = _tier_selector(current.get(OPT_TIERS))
+                if field is None and raw in TIER_FIRST:
+                    field = _tier_selector(current.get(OPT_TIERS), raw)
                 elif field is None:
                     field = _receiver_selector(choices)
                 inner[marker] = field

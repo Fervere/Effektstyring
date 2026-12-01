@@ -68,6 +68,7 @@ from .const import (
     EVENT_LOAD,
     NOMINAL_VOLTAGE,
     OPT_ADJUST_TARGET,
+    OPT_AUTO_MAX_TIER,
     OPT_BASE_AVG,
     OPT_BATTERY_KWH,
     OPT_BUFFER_AUTO,
@@ -1800,6 +1801,7 @@ class LoadController:
             self.tier_prices(),
             self.max_tier,
             self.last_month_tier(now),
+            self.auto_max_tier,
         )
 
     def last_month_tier(self, now: datetime) -> int | None:
@@ -1821,6 +1823,15 @@ class LoadController:
         value = self.option(OPT_MAX_TIER)
         try:
             return None if value in (None, "", "auto") else int(value)
+        except TypeError, ValueError:
+            return None
+
+    @property
+    def auto_max_tier(self) -> int | None:
+        """Høyeste trinn Automatisk sikter mot, None = ingen grense."""
+        value = self.option(OPT_AUTO_MAX_TIER)
+        try:
+            return None if value in (None, "", "none") else int(value)
         except TypeError, ValueError:
             return None
 

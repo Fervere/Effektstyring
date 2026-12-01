@@ -262,7 +262,9 @@ hvis månedens topper ellers ville løftet snittet over grensen.
 | Et trinn, f.eks. 5–10 kWh | Timen får bruke opptil 10 kWh minus bufferen, også om måneden er lavere nå. Er måneden allerede over, holdes dagens trinn. |
 
 Ved månedsstart er snittet kunstig lavt (døgn som mangler teller som 0), så **Automatisk** holder deg innenfor
-forrige måneds trinn til måneden har tre døgn. Er forrige måned ukjent, venter timesgrensen og varslene om at timen
+forrige måneds trinn til måneden har tre døgn. **Høyeste trinn for Automatisk** setter et tak: med 2–5 sikter
+Automatisk aldri høyere enn 5 kWh i timen, heller ikke ved månedsstart. Er måneden allerede over taket, holdes
+dagens trinn. Er forrige måned ukjent, venter timesgrensen og varslene om at timen
 gir nytt trinn til da. Trinngrenser og
 priser legges inn under **Konfigurer → Kapasitetsledd** (standard 2, 5, 10, 15, 20 kWh og 170–1215 kr).
 
