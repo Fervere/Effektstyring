@@ -1355,6 +1355,7 @@ class RotationController:
             f"{self.load.name(heater.entity_id) if self.load else heater.entity_id}: nedkjøling",
             heater.cool_rate,
             "°/t",
+            f"falt {drop:.1f}° på {hours:.1f} t med ovnen av",
         )
 
     def _heating(self, heater: Heater) -> bool:
