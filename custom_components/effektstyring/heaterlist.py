@@ -10,8 +10,10 @@ Bytte:
 - «deviation»: i tillegg byttes en ovn ut hvis en annen har minst
   «list_swap_diff» grader mer avvik.
 
-Hver ovn kan også settes til «alltid på» eller «alltid av». De holdes slik, og
-en ovn som alltid er på teller med i effektgrensen.
+Grensen kan være effekt (W), antall ovner, eller begge (den som nås først).
+
+Hver ovn kan også settes til «alltid på» eller «alltid av». De holdes slik.
+Ovner som alltid er på teller med i grensen bare hvis det er valgt.
 
 Minste tid på og av skåner releer og termostater. Laststyringen og
 sikringsvernet ligger over dette og kan koble ut alt.
@@ -30,6 +32,9 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DOMAIN,
     OPT_LIST_BUDGET,
+    OPT_LIST_COUNT,
+    OPT_LIST_FIXED_COUNTS,
+    OPT_LIST_LIMIT,
     OPT_LIST_SWAP,
     OPT_LIST_SWAP_DIFF,
     OPT_NEED,
@@ -64,6 +69,29 @@ class HeaterList:
         """Effektgrensen for ovnene (W)."""
         return float(self.rotation.option(OPT_LIST_BUDGET))
 
+    @property
+    def limit_mode(self) -> str:
+        """«power», «count» eller «both»."""
+        return str(self.rotation.option(OPT_LIST_LIMIT) or "power")
+
+    @property
+    def max_count(self) -> int:
+        """Høyeste antall ovner på."""
+        return int(float(self.rotation.option(OPT_LIST_COUNT)))
+
+    def fits(self, heaters: list[Heater], fixed: list[Heater]) -> bool:
+        """Er disse ovnene (pluss de faste, hvis de teller) innenfor grensen?"""
+        counted = list(heaters)
+        if self.rotation.option(OPT_LIST_FIXED_COUNTS):
+            counted += fixed
+        mode = self.limit_mode
+        if (
+            mode in ("power", "both")
+            and sum(self.rated(h) for h in counted) > self.budget
+        ):
+            return False
+        return not (mode in ("count", "both") and len(counted) > self.max_count)
+
     def rated(self, heater: Heater) -> float:
         """Merkeeffekt, ellers snittet av de kjente, ellers 1000 W."""
         if heater.max_power:
@@ -87,8 +115,13 @@ class HeaterList:
 
     @property
     def used(self) -> float:
-        """Merkeeffekten til ovnene som er på."""
-        return sum(self.rated(self.rotation.heaters[e]) for e in self.on)
+        """Merkeeffekten til ovnene som teller i grensen og er på."""
+        counts = self.rotation.option(OPT_LIST_FIXED_COUNTS)
+        return sum(
+            self.rated(h)
+            for e in self.on
+            if (h := self.rotation.heaters[e]).mode == "auto" or counts
+        )
 
     def ranked(self) -> list[Heater]:
         """Alle ovner, størst avvik under settpunkt først."""
@@ -151,7 +184,6 @@ class HeaterList:
             return
         now = dt_util.utcnow()
         blocked = r.load.blocked_entities if r.load is not None else set()
-        budget = self.budget
         heaters = r.heaters
         on = [heaters[e] for e in self.on if e not in blocked]
 
@@ -184,21 +216,25 @@ class HeaterList:
         ]
         # 2. Over grensen: de varmeste av først, uansett minste tid
         rest = [h for h in on if h not in done]
-        used = sum(self.rated(h) for h in rest) + sum(self.rated(h) for h in fixed)
         for heater in sorted(
             rest, key=lambda h: h.deviation if h.deviation is not None else 99
         )[::-1]:
-            if used <= budget:
+            if self.fits(rest, fixed):
                 break
             done.append(heater)
-            used -= self.rated(heater)
+            rest.remove(heater)
         if done:
             reached = [h.entity_id for h in done if (h.deviation or 0) >= WARM_ABOVE]
             if reached:
                 await self._set(reached, False, now, "nådd settpunktet")
             over = [h.entity_id for h in done if h.entity_id not in reached]
             if over:
-                await self._set(over, False, now, "over effektgrensen")
+                await self._set(
+                    over,
+                    False,
+                    now,
+                    "over antallet" if self.limit_mode == "count" else "over grensen",
+                )
             self.last_action = "off"
             return
 
@@ -213,10 +249,9 @@ class HeaterList:
         if not candidates:
             return
         coldest = candidates[0]
-        rated = self.rated(coldest)
 
         # 3. Plass: slå på den kaldeste (én om gangen, myk innkobling)
-        if used + rated <= budget:
+        if self.fits([*rest, coldest], fixed):
             if (
                 self._last_add is not None
                 and (now - self._last_add).total_seconds() < ADD_EVERY
@@ -244,7 +279,7 @@ class HeaterList:
             and (warmest.deviation if warmest.deviation is not None else 99)
             - coldest.deviation
             >= diff
-            and used - self.rated(warmest) + rated <= budget
+            and self.fits([*(h for h in rest if h is not warmest), coldest], fixed)
         ):
             # Den kaldeste slås på i neste steg
             await self._set(

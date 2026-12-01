@@ -142,6 +142,10 @@ OPT_TIER_PRICES = "tier_prices"
 OPT_LIST_BUDGET = "list_budget_w"
 OPT_HEATER_RATED = "heater_rated"  # {ovn: W}, 0 = lær
 OPT_LIST_SWAP = "list_swap"  # "setpoint" eller "deviation"
+OPT_LIST_LIMIT = "list_limit"  # "power", "count" eller "both"
+OPT_LIST_COUNT = "list_count"  # antall ovner på
+OPT_LIST_FIXED_COUNTS = "list_fixed_counts"  # «alltid på» teller i grensen
+LIST_LIMITS = ["power", "count", "both"]
 LIST_SWAPS = ["setpoint", "deviation"]
 OPT_LIST_SWAP_DIFF = "list_swap_diff"
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
@@ -197,6 +201,9 @@ DEFAULTS.update(
         OPT_LIST_BUDGET: 2000.0,
         OPT_HEATER_RATED: {},
         OPT_LIST_SWAP: "setpoint",
+        OPT_LIST_LIMIT: "power",
+        OPT_LIST_COUNT: 3,
+        OPT_LIST_FIXED_COUNTS: False,
         OPT_LIST_SWAP_DIFF: 1.0,
         OPT_DEPARTURE: "07:00",
         OPT_BATTERY_KWH: 78.0,

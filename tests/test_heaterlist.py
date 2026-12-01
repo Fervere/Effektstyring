@@ -160,7 +160,7 @@ def test_switching_flagged_in_summary():
 
 
 async def test_fixed_modes(hass, calls, freezer):
-    entry = await setup_list(hass, calls)
+    entry = await setup_list(hass, calls, list_fixed_counts=True)
     # Badet (over settpunkt) alltid på, gangen (kaldest) alltid av
     await hass.services.async_call(
         "select",
@@ -227,3 +227,38 @@ async def test_min_time_survives_restart(hass, calls, freezer):
     assert "climate.gang" in on(hass)
     await step(hass, freezer, entry, seconds=300)
     assert "climate.gang" not in on(hass)
+
+
+async def test_always_on_not_counted_by_default(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    await entry.runtime_data.async_set_mode("climate.bad", "on")
+    for _ in range(4):
+        await step(hass, freezer, entry)
+    # Badet teller ikke: like mye plass til de andre som uten det (2000 W)
+    assert "climate.bad" in on(hass)
+    others = [e for e in on(hass) if e != "climate.bad"]
+    assert len(others) == 2
+
+
+async def test_count_limit_keeps_coldest_n(hass, calls, freezer):
+    entry = await setup_list(
+        hass, calls, list_limit="count", list_count=1, list_budget_w=99999
+    )
+    for _ in range(4):
+        await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang"]  # bare den kaldeste
+    # Begge: antallet er høyt nok, men effekten stopper
+    entry2 = entry
+    hass.config_entries.async_update_entry(
+        entry2,
+        options={
+            **entry2.options,
+            "list_limit": "both",
+            "list_count": 3,
+            "list_budget_w": 1000,
+        },
+    )
+    await hass.async_block_till_done()
+    for _ in range(4):
+        await step(hass, freezer, entry2)
+    assert len(on(hass)) == 1

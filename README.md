@@ -62,6 +62,14 @@ Ovnene med størst avvik under settpunktet slås på først, én om gangen (mins
 merkeeffekten deres når **Effektgrense for ovnene** (W). En ovn slås på når den er minst «Trenger varme under»
 (standard 0,3°) under settpunktet.
 
+**Grense for listen** velger hva som stopper listen:
+
+| Grense | Virkning |
+|---|---|
+| Effekt (W) | Summen av merkeeffekten når **Effektgrense for ovnene** (standard) |
+| Antall ovner | De N kaldeste står på, satt med **Antall ovner på** (standard 3) |
+| Begge | Den grensen som nås først |
+
 | Bytte i listen | Virkning |
 |---|---|
 | Til settpunktet er nådd | En ovn står på til den er 0,2° over settpunktet, så får den med størst avvik plassen |
@@ -74,7 +82,8 @@ oppsettet. Laststyringen og sikringsvernet ligger over listen og kan koble ut al
 
 **Fast på eller av per ovn:** knappen foran hver ovn på siden veksler mellom **Auto** (listen styrer),
 **Alltid på** og **Alltid av**. Det samme gjør `select.effektstyring_<ovn>_styring`, og valget huskes ved omstart.
-En ovn som alltid er på teller med i effektgrensen, så de andre får mindre plass. Laststyringen kan likevel koble
+En ovn som alltid er på teller ikke med i grensen, så de andre får like mye plass. Slå på
+**«Alltid på» teller med i grensen** hvis du vil at den skal ta plass fra de andre. Laststyringen kan likevel koble
 den ut hvis den har etiketten lav eller medium. En ovn som alltid er av, slås av igjen hvis noe annet slår den på.
 
 Bryteren **Automatikk** nederst i Ovner-kortet slår listen av og på. Når den er av, vises **Alle på**, som slår på
@@ -521,7 +530,9 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 
 | Innstilling | Standard |
 |---|---|
-| Effektgrense for ovnene | 2000 W |
+| Grense for listen | Effekt (W) |
+| Effektgrense for ovnene / Antall ovner på | 2000 W / 3 |
+| «Alltid på» teller med i grensen | Av |
 | Kaldt / varmt avvik, forsinkelse | 2,0° / 3,0° / 45 min |
 | Ventetid før utkobling | 10 s |
 | Ventetid før innkobling | 10 min |

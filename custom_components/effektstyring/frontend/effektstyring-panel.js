@@ -909,7 +909,7 @@ class EffektstyringPanel extends HTMLElement {
     return `<section class="card wide heaters">
       <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Ovner</h2><span class="muted">de kaldeste slås på først</span></header>
       <div class="groups"><div class="group active list">
-        <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${kw(list.used)} av ${kw(list.budget)}</span></div>
+        <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}</span></div>
         ${rows}
       </div></div>
       ${hint}
@@ -1072,6 +1072,8 @@ class EffektstyringPanel extends HTMLElement {
         (key === "charge_stable_kwh" && (hourMode === "off" || settings.values.charge_stable_auto)) ||
         (key === "car_step" && settings.values.car_step_auto) ||
         (key === "fixed_price" && settings.values.price_agreement !== "fixed") ||
+        (key === "list_count" && (settings.values.list_limit || "power") === "power") ||
+        (key === "list_budget_w" && settings.values.list_limit === "count") ||
         (key === "norgespris_cap" && settings.values.price_agreement !== "norgespris");
       const fields = sec.fields
         .filter((f) => !hidden(f.key))

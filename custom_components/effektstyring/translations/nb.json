@@ -204,6 +204,9 @@
           "rotation": {
             "name": "Ovner",
             "data": {
+              "list_limit": "Grense for listen",
+              "list_count": "Antall ovner på",
+              "list_fixed_counts": "«Alltid på» teller med i grensen",
               "list_budget_w": "Effektgrense for ovnene",
               "list_swap": "Bytte i listen",
               "list_swap_diff": "Bytt ved avvik større enn",
@@ -213,6 +216,9 @@
               "alarm_delay": "Forsinkelse før varsel"
             },
             "data_description": {
+              "list_limit": "Effekt: summen av merkeeffekten. Antall: de N kaldeste. Begge: den som nås først.",
+              "list_count": "Brukes når grensen er antall eller begge.",
+              "list_fixed_counts": "Av: ovner satt til «alltid på» tar ikke plass fra de andre.",
               "list_budget_w": "Ovnene slås på til summen av merkeeffekten deres når denne. Merkeeffekten læres fra effektsensoren.",
               "list_swap": "Til settpunktet: en ovn står på til den når settpunktet. Etter avvik: byttes også ut hvis en annen har mye større avvik.",
               "list_swap_diff": "Grader mer avvik enn den varmeste som er på før den byttes ut. Minst 5 minutter på og av.",
@@ -509,6 +515,13 @@
         "norgespris": "Norgespris",
         "spot": "Spotpris",
         "fixed": "Fastpris"
+      }
+    },
+    "list_limit": {
+      "options": {
+        "power": "Effekt (W)",
+        "count": "Antall ovner",
+        "both": "Begge"
       }
     }
   },

@@ -204,6 +204,9 @@
           "rotation": {
             "name": "Heaters",
             "data": {
+              "list_limit": "List limit",
+              "list_count": "Number of heaters on",
+              "list_fixed_counts": "“Always on” counts toward the limit",
               "list_budget_w": "Power limit for the heaters",
               "list_swap": "Swapping in the list",
               "list_swap_diff": "Swap when deviation is larger by",
@@ -213,6 +216,9 @@
               "alarm_delay": "Delay before alarm"
             },
             "data_description": {
+              "list_limit": "Power: sum of rated power. Count: the N coldest. Both: whichever is reached first.",
+              "list_count": "Used when the limit is count or both.",
+              "list_fixed_counts": "Off: heaters set to “always on” don't take room from the others.",
               "list_budget_w": "Heaters are turned on until the sum of their rated power reaches this. Rated power is learned from the power sensor.",
               "list_swap": "Until setpoint, or also swap when another heater is much colder.",
               "list_swap_diff": "Degrees colder than the warmest heater that is on.",
@@ -509,6 +515,13 @@
         "norgespris": "Norgespris",
         "spot": "Spot price",
         "fixed": "Fixed price"
+      }
+    },
+    "list_limit": {
+      "options": {
+        "power": "Power (W)",
+        "count": "Number of heaters",
+        "both": "Both"
       }
     }
   },

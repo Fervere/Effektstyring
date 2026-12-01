@@ -30,6 +30,7 @@ from .const import (
     OPT_GRID_DAY,
     OPT_GRID_NAME,
     OPT_GRID_NIGHT,
+    OPT_LIST_FIXED_COUNTS,
     OPT_MAX_TIER,
     OPT_NORGES_CAP,
     OPT_STABLE_AUTO,
@@ -403,6 +404,15 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "list": {
             "budget": c.heater_list.budget,
             "used": round(c.heater_list.used),
+            "mode": c.heater_list.limit_mode,
+            "max_count": c.heater_list.max_count,
+            "count": len(
+                [
+                    e
+                    for e in c.heater_list.on
+                    if c.heaters[e].mode == "auto" or c.option(OPT_LIST_FIXED_COUNTS)
+                ]
+            ),
             "last_action": c.heater_list.last_action,
         },
         "sources": {

@@ -47,6 +47,7 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     HOUR_MODES,
+    LIST_LIMITS,
     LIST_SWAPS,
     METER_MODES,
     NOTIFY_KINDS,
@@ -78,6 +79,9 @@ from .const import (
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
     OPT_LIST_BUDGET,
+    OPT_LIST_COUNT,
+    OPT_LIST_FIXED_COUNTS,
+    OPT_LIST_LIMIT,
     OPT_LIST_SWAP,
     OPT_LIST_SWAP_DIFF,
     OPT_MARGIN,
@@ -509,6 +513,13 @@ def _text() -> Any:
 
 OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "rotation": {
+        OPT_LIST_LIMIT: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=LIST_LIMITS, translation_key="list_limit"
+            )
+        ),
+        OPT_LIST_COUNT: _number(1, 30, 1, "ovner"),
+        OPT_LIST_FIXED_COUNTS: selector.BooleanSelector(),
         OPT_LIST_BUDGET: _number(0, 30000, 100, "W"),
         OPT_LIST_SWAP: selector.SelectSelector(
             selector.SelectSelectorConfig(
