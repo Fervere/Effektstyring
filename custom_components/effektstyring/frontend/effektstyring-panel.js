@@ -628,6 +628,7 @@ class EffektstyringPanel extends HTMLElement {
       body = this._learningPage(e);
     } else {
       body = `<div class="grid">${[
+        this._cardFire(e),
         this._cardAlarms(e),
         this._cardNow(e),
         this._cardCharging(e),
@@ -694,6 +695,20 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   // ------------------------------------------------------------------ kort: alarmer
+
+  _cardFire(e) {
+    const f = e.fire;
+    if (!f || !f.active) return "";
+    const since = f.since ? clock(new Date(f.since)) : "";
+    const still = f.sensors.length ? `Utløst nå: ${esc(f.sensors.join(", "))}.` : "Røykvarslerne er stille.";
+    const btn = e.entities.fire_reset ? this._button(e.entities.fire_reset, "Gjenopprett etter brannalarm", "mdi:fire-off") : "";
+    return `<section class="card wide alarm fire">
+      <header><ha-icon icon="mdi:fire-alert"></ha-icon><h2>Brannalarm</h2><span class="chip bad">siden ${since}</span></header>
+      <p>Lader, ovner og bereder er slått av, og alle trinn er koblet ut. ${still}</p>
+      ${f.sensors.length ? `<p class="muted small">Gjenoppretting går først når røykvarslerne er stille.</p>` : ""}
+      <div class="controls">${btn}</div>
+    </section>`;
+  }
 
   _cardAlarms(e) {
     const list = e.health || [];
@@ -919,6 +934,7 @@ class EffektstyringPanel extends HTMLElement {
           mode !== "auto" ? `<span class="tag ${mode === "on" ? "warn" : ""}">${HEATER_MODE[mode].label.toLowerCase()}</span>` : "",
           h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
           h.alarm ? `<span class="tag warn">avvik</span>` : "",
+          h.door ? `<span class="tag warn" title="Står av til døren eller vinduet har vært lukket i 1 minutt">dør åpen</span>` : h.door_open ? `<span class="tag" title="Slås av etter 2 minutter">dør åpen</span>` : "",
           h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
           this._str(h.entity_id) === "unavailable" ? `<span class="tag bad">borte</span>` : "",
           h.on_today ? `<span class="tag ${h.on_today > 12 ? "warn" : ""}" title="Slått på ${h.on_today} ganger i dag, ${h.controlled_today || 0} av styringen">↻ ${h.on_today}</span>` : "",
@@ -1389,7 +1405,7 @@ class EffektstyringPanel extends HTMLElement {
         (i) => `<tr class="${i.direction}">
           <td>${clock(new Date(i.time))}</td>
           <td class="num">${i.from ?? "–"} → <b>${i.to}</b> A</td>
-          <td>${esc(CAUSES[i.cause] || i.cause || "–")}</td>
+          <td>${esc(CAUSES[i.cause] || i.cause || "–")}${i.top ? `<small class="muted cs-top">${esc(i.top)}</small>` : ""}</td>
           <td class="num muted">${i.house_w !== undefined ? kw(i.house_w) : ""}</td>
           <td class="num muted">${i.hour_estimate !== null && i.hour_estimate !== undefined ? fmt(i.hour_estimate, 2, "kWh") : ""}</td>
         </tr>`
@@ -1406,6 +1422,7 @@ class EffektstyringPanel extends HTMLElement {
           held ? `<ul class="cs-held">${held}</ul>` : `<div class="nodata">Ingen endringer holdt igjen i dag</div>`
         }</section>
       </div>
+      ${this._batteryCard(e)}
       ${e.tuning ? `<section class="card"><header><ha-icon icon="mdi:tune-variant"></ha-icon><h2>Automatisk justering</h2></header><p class="muted small">Bufferne for ladingen læres av hver time med lading.</p><div class="controls"><button class="text-btn" data-action="tab" data-view="learning"><ha-icon icon="mdi:school-outline"></ha-icon> Se Læring</button></div></section>` : ""}
       <section class="card"><header><ha-icon icon="mdi:format-list-bulleted"></ha-icon><h2>Logg</h2><span class="muted">${(st.log || []).length} siste</span><span class="spacer"></span><div class="segmented small">${chips}</div></header>
         ${
@@ -1415,6 +1432,28 @@ class EffektstyringPanel extends HTMLElement {
         }
       </section>
     </div>`;
+  }
+
+  _batteryCard(e, withForget = false) {
+    const b = e.learning?.charging?.battery;
+    if (!b) return "";
+    const rows = (b.sessions || [])
+      .slice(0, 10)
+      .map(
+        (s) =>
+          `<tr class="${s.used ? "" : "muted"}"><td>${esc(new Date(s.date).toLocaleDateString("nb-NO", { day: "numeric", month: "short" }))}</td><td class="num">${s.from} → ${s.to} %</td><td class="num">${fmt(s.kwh, 1, "kWh")}</td><td class="num">${fmt(s.per_100, 0, "kWh")}</td><td class="num">${fmt(s.battery, 0, "kWh")}</td><td>${s.used ? "brukt" : esc(s.why)}</td></tr>`
+      )
+      .join("");
+    const now = b.auto && b.learned ? `${fmt(b.learned, 0, "kWh")} <small class="muted">lært</small>` : `${fmt(b.set, 0, "kWh")} <small class="muted">satt</small>`;
+    return `<section class="card ${withForget ? "wide" : ""}"><header><ha-icon icon="mdi:car-battery"></ha-icon><h2>Batteristørrelse</h2><span class="spacer"></span>${withForget ? this._forgetBtn("battery") : ""}</header>
+      <div class="stats"><div><span>Brukes nå</span><b>${now}</b></div><div><span>Satt i innstillingene</span><b>${fmt(b.set, 0, "kWh")}</b></div><div><span>Lært</span><b>${b.learned ? fmt(b.learned, 0, "kWh") : "–"}</b><small>${b.auto ? "automatisk på" : "automatisk av"}</small></div></div>
+      ${
+        rows
+          ? `<div class="cs-table-wrap"><table class="cs-table"><thead><tr><th>Dato</th><th class="num">Batteri</th><th class="num">Fra nettet</th><th class="num">Per 100 %</th><th class="num">Batteri</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+          : `<div class="nodata">Ingen ladinger med kjent batterinivå ennå</div>`
+      }
+      <p class="muted small top-gap">Etter hver lading der batteriet steg minst 20 %: kWh fra nettet delt på økningen. «Per 100 %» er med ladetap; batteriet er det samme ganget med 0,9. Snittet av de 5 siste brukes i ladeplanen og «kWh igjen».</p>
+    </section>`;
   }
 
   _tuningCard(e, withForget = false) {
@@ -1664,6 +1703,7 @@ class EffektstyringPanel extends HTMLElement {
       this._learnWater(e),
       this._learnHeaters(e),
       e.learning.charging ? this._tuningCard(e, true) : "",
+      e.learning.charging ? this._batteryCard(e, true) : "",
       this._learnMeter(e),
       this._learnProfile(e),
       this._learnLog(e),
@@ -1706,6 +1746,8 @@ class EffektstyringPanel extends HTMLElement {
       rows.push(["Lading: stabiliseringsbuffer", fmt(t.stable_now, 2, "kWh"), "tune_stable", c.auto.stable ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
       rows.push(["Lading: buffer timesgrense", fmt(t.buffer_now, 2, "kWh"), "tune_buffer", c.auto.buffer ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
       rows.push(["Lading: minste endring", fmt(t.step_now, 0, "A"), "tune_step", c.auto.step ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
+      const b = c.battery;
+      if (b) rows.push(["Lading: batteristørrelse", fmt(b.used, 0, "kWh"), "battery", b.auto && b.learned ? `<span class="chip ok">lært · ${b.sessions.filter((s) => s.used).length}</span>` : b.auto ? `<span class="chip">lærer</span>` : `<span class="chip">satt av deg</span>`]);
     }
     if (e.meter) {
       const d = L.meter_deviation;
@@ -2720,6 +2762,7 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .dbar.live.over { fill: color-mix(in srgb, var(--es-bad) 20%, transparent); stroke: var(--es-bad); }
 .legend .sw-live { background: color-mix(in srgb, var(--es-house) 20%, transparent); outline: 1px dashed var(--es-house); height: 10px; }
 .legend .sw-over { background: var(--es-bad); height: 10px; }
+.cs-top { display: block; }
 .dbar.fc { fill: color-mix(in srgb, var(--es-house) 12%, transparent); stroke: color-mix(in srgb, var(--es-house) 50%, transparent); stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
 .dbar.fc.over { stroke: var(--es-bad); }
 .legend .sw-fc { background: color-mix(in srgb, var(--es-house) 12%, transparent); outline: 1px dashed color-mix(in srgb, var(--es-house) 50%, transparent); height: 10px; }

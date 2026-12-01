@@ -30,6 +30,7 @@ from homeassistant.const import (
     UnitOfPower,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -47,6 +48,7 @@ from homeassistant.util.unit_conversion import (
     PowerConverter,
 )
 
+from .battery import BatteryLearner
 from .charge_stats import ChargeStats
 from .comfort import ComfortController
 from .const import (
@@ -70,6 +72,7 @@ from .const import (
     OPT_ADJUST_TARGET,
     OPT_AUTO_MAX_TIER,
     OPT_BASE_AVG,
+    OPT_BATTERY_AUTO,
     OPT_BATTERY_KWH,
     OPT_BUFFER_AUTO,
     OPT_CAR_MAX,
@@ -175,6 +178,7 @@ REASONS = [
     "full",
     "sensor_fault",
     "emergency",
+    "fire",
 ]
 
 
@@ -253,6 +257,7 @@ class LoadController:
         self.hour_source: str | None = None
         self.hour_limit_used: float | None = None
         self.session_kwh = 0.0  # energi til bilen siden den ble koblet til
+        self.battery = BatteryLearner()
         self.plan: dict[str, Any] = {}
         self._plan_amps: int | None = None
         self._tier: int | None = None
@@ -321,6 +326,7 @@ class LoadController:
             self.water.restore(stored.get("water", {}))
             self.stats.restore(stored.get("stats", {}))
             self.session_kwh = stored.get("session_kwh", 0.0)
+            self.battery.restore(stored.get("battery"))
             self._tier = stored.get("tier")
             self._tier_month = stored.get("tier_month")
             self.comfort.restore(stored.get("comfort", {}))
@@ -451,6 +457,7 @@ class LoadController:
             "water": self.water.as_dict(),
             "stats": self.stats.as_dict(),
             "session_kwh": self.session_kwh,
+            "battery": self.battery.as_dict(),
             "tier": self._tier,
             "order_first": self._order_first,
             "tier_month": self._tier_month,
@@ -702,6 +709,11 @@ class LoadController:
         now = dt_util.utcnow()
         self._record_peaks()
         self._check_health(now)
+        if self.rotation.fire:
+            await self._fire_stop(now)
+            self._notify()
+            self._save()
+            return
         measured = self._measure(now)
         if measured is None:
             self._missing_since = self._missing_since or now
@@ -821,11 +833,13 @@ class LoadController:
                     )
                 else:
                     why = "Bilen fulgte ikke kommandoen"
+                top = self.rotation.top_text(("charger",))
                 await self._shed_next(now, base)
                 self._send(
                     f"🔥 Trinn {self.level}: laster koblet ut",
                     f"Forbruk {house:.0f} W, uten bil {base:.0f} W. {why}. "
-                    f"Utkoblet: {self.names(self.snapshot.get(self.level, []))}.",
+                    + (f"Størst akkurat nå: {top}. " if top else "")
+                    + f"Utkoblet: {self.names(self.snapshot.get(self.level, []))}.",
                     kind="shed",
                 )
         else:
@@ -883,6 +897,20 @@ class LoadController:
         self._notify()
         self._save()
 
+    async def _fire_stop(self, now: datetime) -> None:
+        """Brannalarm: bilen stopper, alle trinn (også berederen) ut til gjenoppretting."""
+        self._hour_disturbed = True
+        self._over_since = self._under_since = self._room_since = None
+        if self.charger:
+            self.reason = "fire"
+        while self.level < self.max_level:
+            await self._shed_next(now, self.base or 0.0)
+        await self._enforce(now)
+        if self.water.configured and self.water.is_on:
+            await self.water._set(False, now)
+            self.water.reason = "shed"
+        await self._set_charger(0, force=True)
+
     async def _emergency(self, now: datetime, amps: float, base: float) -> None:
         """Over sikringen: bilen stopper og alle trinn kobles ut med en gang."""
         self._hour_disturbed = True
@@ -898,9 +926,11 @@ class LoadController:
         if first:
             self.stats.add("emergencies")
             self._event("emergency", amps=amps)
+            top = self.rotation.top_text()
             self._send(
                 "🚨 Sikring truet",
-                f"{amps:.1f} A. Billading stoppet og alle prioriterte laster koblet ut.",
+                f"{amps:.1f} A. Billading stoppet og alle prioriterte laster koblet ut."
+                + (f" Størst akkurat nå: {top}." if top else ""),
                 kind="fuse",
             )
 
@@ -1077,6 +1107,10 @@ class LoadController:
 
     async def async_restore_all(self) -> None:
         """Koble inn alle trinn nå (manuell nullstilling)."""
+        if self.rotation.fire:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="fire_active"
+            )
         async with self._lock:
             while self.level > 0:
                 await self._restore(self.level)
@@ -1166,7 +1200,7 @@ class LoadController:
             return None
         now = dt_util.utcnow()
         target = float(self.option(OPT_TARGET_SOC))
-        need_kwh = max(target - soc, 0) / 100 * float(self.option(OPT_BATTERY_KWH))
+        need_kwh = max(target - soc, 0) / 100 * self.battery_kwh
         need_kwh /= PLAN_EFFICIENCY
         departure = self._departure(now)
         # Steg i UTC (riktig ved sommertid), delt på hele kvarter
@@ -1474,6 +1508,7 @@ class LoadController:
             house_w=round(self.house or 0),
             base_w=round(self.base or 0),
             hour_estimate=self.hour_estimate,
+            top=self.rotation.top_text(("charger",)) if amps < (current or 0) else "",
         )
         self.charger_amps = amps
         self._notify()
@@ -1481,6 +1516,43 @@ class LoadController:
         self.request()
 
     # ------------------------------------------------------------------ ladeinfo
+
+    @property
+    def battery_kwh(self) -> float:
+        """Batteristørrelsen: lært fra ladingene, ellers innstillingen."""
+        if self.option(OPT_BATTERY_AUTO) and self.battery.learned:
+            return self.battery.learned
+        return float(self.option(OPT_BATTERY_KWH))
+
+    def _learn_battery(self, now: datetime, car_w: float) -> None:
+        if not self.charger or not self.soc_source:
+            return
+        before = self.battery.learned
+        session = self.battery.sample(
+            now,
+            car_w > CAR_CHARGING_W,
+            self.soc,
+            self.session_kwh,
+            self._state(self.charger_status) == "disconnected",
+            PLAN_EFFICIENCY,
+        )
+        if session is None:
+            return
+        self._save()
+        text = (
+            f"{session['from']} → {session['to']} % med {session['kwh']} kWh: "
+            f"{session['battery']} kWh batteri"
+        )
+        self.timeline.add(
+            "tuning",
+            f"Batteri: {text}"
+            + ("" if session["used"] else f" (ikke brukt, {session['why']})"),
+        )
+        after = self.battery.learned
+        if session["used"] and after is not None:
+            self.rotation.learn.note(
+                "charging", "Batteristørrelse", before, after, "kWh", text
+            )
 
     @property
     def soc(self) -> float | None:
@@ -1494,7 +1566,7 @@ class LoadController:
         if soc is None:
             return None
         target = float(self.option(OPT_TARGET_SOC))
-        battery = float(self.option(OPT_BATTERY_KWH))
+        battery = self.battery_kwh
         return round(max(target - soc, 0) / 100 * battery / PLAN_EFFICIENCY, 2)
 
     @property
@@ -1920,6 +1992,7 @@ class LoadController:
         """Energi til bilen, driftstid og ovner som sliter."""
         if self.stats.roll(now) and self.stats.previous:
             self._event("week_closed", **self.stats.previous)
+        self._learn_battery(now, car_w)
         if self._state(self.charger_status) == "disconnected":
             self.session_kwh = 0.0
         last = self._last_energy

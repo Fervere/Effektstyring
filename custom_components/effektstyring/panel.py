@@ -30,6 +30,8 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     OPT_AGREEMENT,
+    OPT_BATTERY_AUTO,
+    OPT_BATTERY_KWH,
     OPT_BUFFER_AUTO,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
@@ -355,6 +357,13 @@ def _learning_info(c: Any) -> dict[str, Any]:
                 "buffer": bool(load.option(OPT_BUFFER_AUTO)),
                 "step": bool(load.option(OPT_STEP_AUTO)),
             },
+            "battery": {
+                "learned": load.battery.learned,
+                "set": float(load.option(OPT_BATTERY_KWH)),
+                "auto": bool(load.option(OPT_BATTERY_AUTO)),
+                "used": load.battery_kwh,
+                "sessions": list(reversed(load.battery.sessions)),
+            },
         }
         if load.charger
         else None,
@@ -392,6 +401,9 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "mode": heater.mode,
                 "on_today": heater.on_today,
                 "controlled_today": heater.extra_today,
+                "door": heater.paused,
+                "door_open": heater.open_since is not None,
+                "has_openings": bool(heater.openings),
             }
         )
     status = load.tariff_status()
@@ -407,6 +419,14 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "title": entry.title,
         "entities": entities,
         "heaters": heaters,
+        "fire": {
+            "active": c.fire,
+            "since": c.fire_since.isoformat() if c.fire_since else None,
+            "sensors": [c._where(e) for e in c.smoke_active()],
+            "count": len(c.smoke_sensors),
+        }
+        if c.smoke_sensors
+        else None,
         "list": {
             "budget": c.heater_list.budget,
             "used": round(c.heater_list.used),
@@ -642,7 +662,7 @@ def ws_mark_read(
     {
         vol.Required("type"): f"{DOMAIN}/forget",
         vol.Required("entry_id"): str,
-        vol.Required("area"): vol.In(["water", "heaters", "charging"]),
+        vol.Required("area"): vol.In(["water", "heaters", "charging", "battery"]),
     }
 )
 @websocket_api.require_admin
@@ -675,6 +695,11 @@ def ws_forget(
         }
         c.learn.note(
             "heaters", "Ovner", None, None, "", "glemt: merkeeffekten læres på nytt"
+        )
+    elif area == "battery":
+        c.load.battery.forget()
+        c.learn.note(
+            "charging", "Batteristørrelse", None, None, "", "glemt: læres på nytt"
         )
     else:
         for kind in ("stable", "buffer", "step"):

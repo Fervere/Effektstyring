@@ -99,6 +99,7 @@
           "re_load": "Sikring og utkobling",
           "re_charger": "Billader",
           "re_extras": "Bereder, komfort og nattsenk",
+          "re_safety": "Dører, vinduer og brannalarm",
           "re_save": "Lagre og start på nytt"
         }
       },
@@ -183,6 +184,16 @@
           "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
           "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
           "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres."
+        }
+      },
+      "re_safety": {
+        "title": "Dører, vinduer og brannalarm",
+        "description": "Røykvarslere: går en av dem, stoppes lader, ovner og bereder til du trykker «Gjenopprett etter brannalarm».\n\nDør og vindu per ovn: står det åpent i over 2 minutter, slås ovnen av til det har vært lukket i 1 minutt. Feltene under er ovnene: {heaters}.",
+        "data": {
+          "smoke_sensors": "Røykvarslere"
+        },
+        "data_description": {
+          "smoke_sensors": "Varselet sier hvilket rom, fra området til sensoren eller enheten."
         }
       }
     },
@@ -296,6 +307,7 @@
               "car_step": "Minste endring ladestrøm",
               "cheap_start": "Billige timer fra",
               "cheap_end": "Billige timer til",
+              "battery_auto": "Batterikapasitet automatisk",
               "battery_kwh": "Batterikapasitet"
             },
             "data_description": {
@@ -304,7 +316,8 @@
               "car_step": "Færre kommandoer til Easee-skyen.",
               "cheap_start": "Klokkeslett (time).",
               "cheap_end": "Klokkeslett (time).",
-              "battery_kwh": "Brukes av ladeplanen."
+              "battery_kwh": "Brukes av ladeplanen når den ikke er lært, eller når automatisk er av.",
+              "battery_auto": "Lærer batteristørrelsen fra ladinger der batteriet steg minst 20 %. Av: tallet under brukes."
             }
           },
           "water": {
@@ -501,7 +514,8 @@
         "charger": "Lader svarer ikke",
         "comfort": "Nattsenk og komfort",
         "week": "Ukesoppsummering",
-        "month": "Månedsrapport"
+        "month": "Månedsrapport",
+        "door": "Dør eller vindu åpent"
       }
     },
     "notify_persistent": {
@@ -597,7 +611,8 @@
           "sensor_fault": "Målefeil",
           "emergency": "Nødstopp",
           "full": "Ferdig ladet",
-          "planned": "Lader etter plan"
+          "planned": "Lader etter plan",
+          "fire": "Brannalarm"
         }
       },
       "capacity_tier": {
@@ -693,6 +708,9 @@
       },
       "price_spot": {
         "name": "Strømpris med spot"
+      },
+      "cost_total": {
+        "name": "Strømkostnad totalt"
       }
     },
     "binary_sensor": {
@@ -776,6 +794,9 @@
       },
       "summary": {
         "name": "Send ukesoppsummering"
+      },
+      "fire_reset": {
+        "name": "Gjenopprett etter brannalarm"
       }
     },
     "number": {
@@ -824,6 +845,14 @@
           "not_loaded": "Effektstyring er ikke lastet."
         }
       }
+    }
+  },
+  "exceptions": {
+    "smoke_still_active": {
+      "message": "Røykvarsleren er fortsatt utløst."
+    },
+    "fire_active": {
+      "message": "Brannalarm: gjenopprett etter brannalarm først."
     }
   }
 }

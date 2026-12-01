@@ -14,7 +14,7 @@ from .conftest import set_heater, set_power
 H = ["climate.stue", "climate.kjokken", "climate.gang", "climate.bad"]
 
 
-async def setup_list(hass, calls, **options):
+async def setup_list(hass, calls, data=None, **options):
     """Fire ovner à 1000 W i én liste, grense 2000 W."""
     temps = {
         "climate.stue": 19.0,
@@ -29,10 +29,11 @@ async def setup_list(hass, calls, **options):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
-        minor_version=2,
+        minor_version=3,
         data={
             "heaters": H,
             "heater_power": {h: f"sensor.{h.split('.')[1]}_w" for h in H},
+            **(data or {}),
         },
         options={**DEFAULTS, "list_budget_w": 2000, **options},
     )
@@ -263,3 +264,72 @@ async def test_count_limit_keeps_coldest_n(hass, calls, freezer):
     for _ in range(4):
         await step(hass, freezer, entry2)
     assert len(on(hass)) == 1
+
+
+async def test_open_door_pauses_heater(hass, calls, freezer):
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    entry = await setup_list(
+        hass,
+        calls,
+        data={"openings": {"climate.gang": ["binary_sensor.dor"]}},
+        list_budget_w=3000,
+    )
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang"]
+    hass.states.async_set("binary_sensor.dor", "on", {"device_class": "door"})
+    await hass.async_block_till_done()
+    await step(hass, freezer, entry)  # ett minutt: ikke ennå
+    assert "climate.gang" in on(hass)
+    await step(hass, freezer, entry)
+    await step(hass, freezer, entry)
+    c = entry.runtime_data
+    assert c.heaters["climate.gang"].paused
+    assert "climate.gang" not in on(hass)
+    # Listen gir plassen til de neste
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert "climate.gang" not in on(hass)
+    assert not c.heaters["climate.gang"].alarm
+    # Lukket: styres igjen etter 1 minutt (og minste tid av)
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    await hass.async_block_till_done()
+    for _ in range(6):
+        await step(hass, freezer, entry)
+    assert not c.heaters["climate.gang"].paused
+    assert "climate.gang" in on(hass)
+
+
+async def test_fire_alarm_stops_heaters_until_reset(hass, calls, freezer):
+    from homeassistant.exceptions import HomeAssistantError
+    import pytest
+
+    hass.states.async_set("binary_sensor.roykvarsler", "off", {"device_class": "smoke"})
+    entry = await setup_list(
+        hass, calls, data={"smoke_sensors": ["binary_sensor.roykvarsler"]}
+    )
+    c = entry.runtime_data
+    await entry.runtime_data.async_set_mode("climate.bad", "on")
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert on(hass)
+    hass.states.async_set("binary_sensor.roykvarsler", "on", {"device_class": "smoke"})
+    await hass.async_block_till_done()
+    await step(hass, freezer, entry)
+    assert c.fire
+    assert on(hass) == []  # også «alltid på»
+    with pytest.raises(HomeAssistantError):
+        await c.async_fire_reset()
+    hass.states.async_set("binary_sensor.roykvarsler", "off", {"device_class": "smoke"})
+    await hass.async_block_till_done()
+    await step(hass, freezer, entry)
+    assert c.fire and on(hass) == []  # står av til knappen trykkes
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": "button.effektstyring_gjenopprett_brannalarm"},
+        blocking=True,
+    )
+    assert not c.fire
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert "climate.bad" in on(hass)

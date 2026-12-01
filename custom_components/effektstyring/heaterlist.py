@@ -139,6 +139,7 @@ class HeaterList:
         need = float(self.rotation.option(OPT_NEED))
         return (
             heater.mode == "auto"
+            and not heater.paused
             and heater.available
             and heater.deviation is not None
             and heater.deviation <= -need
@@ -160,7 +161,7 @@ class HeaterList:
     def request(self) -> None:
         """Vurder på nytt (kalles hvert minutt og når noe endres)."""
         r = self.rotation
-        if not r.enabled:
+        if not r.enabled and not r.fire:
             return
         if self._task is not None and not self._task.done():
             return
@@ -180,14 +181,26 @@ class HeaterList:
     async def step(self) -> None:
         """Ett steg: ta ut ferdige, hold grensen, bytt, legg til én."""
         r = self.rotation
-        if not r.enabled or r._lock.locked() or r._stopping.is_set():
+        if r._lock.locked() or r._stopping.is_set():
             return
         now = dt_util.utcnow()
+        if r.fire:
+            # Brannalarm: alle ovner av, også de som står «alltid på»
+            burning = [e for e in r.heaters if self.is_on(e)]
+            if burning:
+                await self._set(burning, False, now, "brannalarm")
+            return
+        if not r.enabled:
+            return
         blocked = r.load.blocked_entities if r.load is not None else set()
         heaters = r.heaters
         on = [heaters[e] for e in self.on if e not in blocked]
 
-        # 0. Faste ovner: alltid av slås av, alltid på slås på
+        # 0. Dør eller vindu åpent, og faste ovner: alltid av slås av, alltid på på
+        door = [h.entity_id for h in on if h.paused]
+        if door:
+            await self._set(door, False, now, "dør eller vindu åpent")
+            return
         wrong_off = [h.entity_id for h in on if h.mode == "off"]
         if wrong_off:
             await self._set(wrong_off, False, now, "alltid av")
@@ -197,6 +210,7 @@ class HeaterList:
             for h in heaters.values()
             if h.mode == "on"
             and h.available
+            and not h.paused
             and h.entity_id not in blocked
             and not self.is_on(h.entity_id)
         ]

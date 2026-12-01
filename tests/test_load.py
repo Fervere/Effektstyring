@@ -50,7 +50,7 @@ async def load_entry(hass, calls, easee, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
-        minor_version=2,
+        minor_version=3,
         data={
             "heaters": [*A, *B],
             "house_power": "sensor.hus",

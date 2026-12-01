@@ -99,6 +99,7 @@
           "re_load": "Fuse and load shedding",
           "re_charger": "EV charger",
           "re_extras": "Water heater, comfort and night setback",
+          "re_safety": "Doors, windows and fire alarm",
           "re_save": "Save and restart"
         }
       },
@@ -183,6 +184,16 @@
           "water_temp": "Optional. Without it the heater runs by hours.",
           "comfort_entity": "Gets three temperatures per day.",
           "setback_entities": "Preferably only the heat pump."
+        }
+      },
+      "re_safety": {
+        "title": "Doors, windows and fire alarm",
+        "description": "Smoke detectors: if one triggers, the charger, heaters and water heater stop until you press «Restore after fire alarm».\n\nDoor and window per heater: open for over 2 minutes turns the heater off until it has been closed for 1 minute. The fields below are the heaters: {heaters}.",
+        "data": {
+          "smoke_sensors": "Smoke detectors"
+        },
+        "data_description": {
+          "smoke_sensors": "The alert names the room, from the sensor's or device's area."
         }
       }
     },
@@ -296,6 +307,7 @@
               "car_step": "Minimum current change",
               "cheap_start": "Cheap hours from",
               "cheap_end": "Cheap hours until",
+              "battery_auto": "Battery capacity automatic",
               "battery_kwh": "Battery capacity"
             },
             "data_description": {
@@ -304,7 +316,8 @@
               "car_step": "Fewer commands to the Easee cloud.",
               "cheap_start": "Hour of day.",
               "cheap_end": "Hour of day.",
-              "battery_kwh": "Used by the charging plan."
+              "battery_kwh": "Used by the charge plan when not learned, or when automatic is off.",
+              "battery_auto": "Learns the battery size from sessions where the battery rose at least 20 %. Off: the number below is used."
             }
           },
           "water": {
@@ -501,7 +514,8 @@
         "charger": "Charger not responding",
         "comfort": "Night setback and comfort",
         "week": "Weekly summary",
-        "month": "Monthly report"
+        "month": "Monthly report",
+        "door": "Door or window open"
       }
     },
     "notify_persistent": {
@@ -597,7 +611,8 @@
           "sensor_fault": "Meter fault",
           "emergency": "Emergency stop",
           "full": "Charged",
-          "planned": "Charging to plan"
+          "planned": "Charging to plan",
+          "fire": "Fire alarm"
         }
       },
       "capacity_tier": {
@@ -693,6 +708,9 @@
       },
       "price_spot": {
         "name": "Electricity price with spot"
+      },
+      "cost_total": {
+        "name": "Electricity cost total"
       }
     },
     "binary_sensor": {
@@ -776,6 +794,9 @@
       },
       "summary": {
         "name": "Send weekly summary"
+      },
+      "fire_reset": {
+        "name": "Restore after fire alarm"
       }
     },
     "number": {
@@ -824,6 +845,14 @@
           "not_loaded": "Effektstyring is not loaded."
         }
       }
+    }
+  },
+  "exceptions": {
+    "smoke_still_active": {
+      "message": "The smoke detector is still triggered."
+    },
+    "fire_active": {
+      "message": "Fire alarm: restore after the fire alarm first."
     }
   }
 }

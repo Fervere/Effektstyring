@@ -34,8 +34,10 @@ from .const import (
     CONF_METER_ENERGY,
     CONF_METER_MODE,
     CONF_NORGES_SENSOR,
+    CONF_OPENINGS,
     CONF_PRICE,
     CONF_SETBACK_ENTITIES,
+    CONF_SMOKE,
     CONF_SOC,
     CONF_SPOT,
     CONF_VOLTAGE,
@@ -57,6 +59,7 @@ from .const import (
     OPT_ALARM_DELAY,
     OPT_AUTO_MAX_TIER,
     OPT_BASE_AVG,
+    OPT_BATTERY_AUTO,
     OPT_BATTERY_KWH,
     OPT_BUFFER_AUTO,
     OPT_CAR_MAX,
@@ -242,7 +245,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Veiviser: velg ovner, deretter sensorer, sikring, lader og ekstra."""
 
     VERSION = 2
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Samle data mellom stegene."""
@@ -414,6 +417,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
                 "re_load",
                 "re_charger",
                 "re_extras",
+                "re_safety",
                 "re_save",
             ],
         )
@@ -492,6 +496,54 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
             self._re_update(EXTRAS_SCHEMA, user_input)
             return await self.async_step_reconfigure()
         return self._re_form("re_extras", EXTRAS_SCHEMA)
+
+    async def async_step_re_safety(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Røykvarslere, og dører og vinduer per ovn."""
+        heaters = list(self._data.get(CONF_HEATERS) or [])
+        opening = _entities(
+            "binary_sensor",
+            multiple=True,
+            device_class=["door", "window", "opening", "garage_door"],
+        )
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_SMOKE): _entities(
+                    "binary_sensor",
+                    multiple=True,
+                    device_class=["smoke", "heat", "gas"],
+                ),
+                **{vol.Optional(h): opening for h in heaters},
+            }
+        )
+        if user_input is not None:
+            smoke = user_input.get(CONF_SMOKE) or []
+            if smoke:
+                self._data[CONF_SMOKE] = smoke
+            else:
+                self._data.pop(CONF_SMOKE, None)
+            openings = {h: user_input[h] for h in heaters if user_input.get(h)}
+            if openings:
+                self._data[CONF_OPENINGS] = openings
+            else:
+                self._data.pop(CONF_OPENINGS, None)
+            return await self.async_step_reconfigure()
+        current = {
+            **(
+                {CONF_SMOKE: self._data[CONF_SMOKE]}
+                if self._data.get(CONF_SMOKE)
+                else {}
+            ),
+            **(self._data.get(CONF_OPENINGS) or {}),
+        }
+        return self.async_show_form(
+            step_id="re_safety",
+            data_schema=self.add_suggested_values_to_schema(schema, current),
+            description_placeholders={
+                "heaters": ", ".join(f"{self._name(h)} = {h}" for h in heaters) or "–"
+            },
+        )
 
     async def async_step_re_save(
         self, user_input: dict[str, Any] | None = None
@@ -599,6 +651,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_CAR_STEP: _number(1, 10, 1, "A"),
         OPT_CHEAP_START: _number(0, 23, 1, "h"),
         OPT_CHEAP_END: _number(0, 23, 1, "h"),
+        OPT_BATTERY_AUTO: selector.BooleanSelector(),
         OPT_BATTERY_KWH: _number(10, 200, 1, "kWh"),
     },
     "water": {

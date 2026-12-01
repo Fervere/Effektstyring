@@ -11,7 +11,14 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import CONF_HEATERS, DOMAIN, LEGACY_DATA, LEGACY_OPTIONS, ORE_OPTIONS
+from .const import (
+    CONF_HEATERS,
+    DOMAIN,
+    LEGACY_DATA,
+    LEGACY_OPTIONS,
+    OPT_NOTIFY_KINDS,
+    ORE_OPTIONS,
+)
 from .controller import RotationController
 from .load import LoadController
 from .panel import (
@@ -105,6 +112,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 except TypeError, ValueError:
                     options.pop(key)
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+    if entry.version == 2 and entry.minor_version < 3:
+        # Ny varseltype: dør eller vindu åpent (på for de som har valgt typer)
+        options = dict(entry.options)
+        kinds = options.get(OPT_NOTIFY_KINDS)
+        if isinstance(kinds, list) and "door" not in kinds:
+            options[OPT_NOTIFY_KINDS] = [*kinds, "door"]
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
     return True
 
 

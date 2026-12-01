@@ -79,7 +79,7 @@ async def test_cost_from_house_meter(hass, calls, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
-        minor_version=2,
+        minor_version=3,
         data={
             "heaters": ["climate.stue"],
             "house_power": "sensor.hus",
@@ -149,7 +149,7 @@ async def test_consumers_and_sensors(hass, calls, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
-        minor_version=2,
+        minor_version=3,
         data={
             "heaters": ["climate.stue"],
             "house_power": "sensor.hus",
@@ -191,7 +191,7 @@ async def test_migrates_prices_to_ore(hass, calls):
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.options["grid_day"] == pytest.approx(32)
     assert entry.options["supplier_markup"] == pytest.approx(5.9)
     s = entry.runtime_data.price_settings()

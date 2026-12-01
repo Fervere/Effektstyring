@@ -253,3 +253,25 @@ async def test_reconfigure_menu(hass, entry):
     assert entry.data["meter_energy"] == "sensor.han"
     assert entry.data["heaters"] == A
     assert entry.data["house_power"] == "sensor.hus"
+
+
+async def test_reconfigure_safety(hass, entry):
+    hass.states.async_set("binary_sensor.royk", "off", {"device_class": "smoke"})
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    result = await entry.start_reconfigure_flow(hass)
+    assert "re_safety" in result["menu_options"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_safety"}
+    )
+    assert result["step_id"] == "re_safety"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"smoke_sensors": ["binary_sensor.royk"], A[0]: ["binary_sensor.dor"]},
+    )
+    assert result["type"] == "menu"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_save"}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["smoke_sensors"] == ["binary_sensor.royk"]
+    assert entry.data["openings"] == {A[0]: ["binary_sensor.dor"]}

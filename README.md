@@ -205,6 +205,25 @@ har hoppet opp totalt. Etter en omstart fylles tiden Home Assistant var nede med
 etter start, fordelt på riktig time (også for kapasitetsleddet). Bruk den som **Strømnett** i Energi-dashbordet, og pluggenes egne
 kWh-sensorer under Individuelle enheter.
 
+**Kostnad:** velg `sensor.effektstyring_stromkostnad_total` som «entitet som sporer totalkostnad» for Strømnett. Den
+teller kroner med prisen du faktisk har (strøm, påslag, energiledd, avgifter og mva), og rettes etter måleren som
+forbruket. Kapasitetsleddet og månedsbeløpene er ikke med, fordi dashbordet regner per kWh; de står på Kostnad-fanen.
+
+### Dører og vinduer
+
+Under Konfigurer på nytt → **Dører, vinduer og brannalarm** velger du dør- og vindussensorer per ovn. Står en åpen i
+over 2 minutter, slås ovnen av og tar ikke plass i listen (også om den står «alltid på»), og avviksvarselet holdes
+tilbake. Når den har vært lukket i 1 minutt, styres ovnen som vanlig igjen. Står den åpen i over 30 minutter, kommer
+ett varsel (varseltypen «Dør eller vindu åpent»), med navnet og rommet til sensoren. Siden viser «dør åpen» på ovnen.
+
+### Brannalarm
+
+Velg røykvarslerne i samme steg. Går en av dem: laderen stoppes, alle ovner (også «alltid på») og berederen slås av,
+og alle trinn kobles ut. Du får en alarm med hvilken varsler og hvilket rom (området til sensoren eller enheten). Det
+holdes slik til du trykker **Gjenopprett etter brannalarm** på siden (eller
+`button.effektstyring_gjenopprett_brannalarm`), og det går først når røykvarslerne er stille. «Alle på» og
+«Gjenopprett laster» virker ikke under brannalarm.
+
 ### Varsler
 
 Under ⚙ → Varsler velges mottakere etter prioritet, og **Hva som varsles**: kapasitetstrinn, utkobling, sikring,
@@ -303,6 +322,14 @@ Lademodus **Klar til avreise** lader til *Lad til* % innen `time.effektstyring_a
 Laststyringen kan fortsatt ta ned strømmen, men en lav og jevn plan ligger som regel godt under det som er
 ledig. Uten kjent batterinivå lader den som i Smart-modus.
 
+**Batterikapasiteten læres** (Innstillinger → Billading → Batterikapasitet automatisk, på som standard): etter hver
+lading der batteriet steg minst 20 % regnes kWh fra nettet delt på økningen, ganget med 0,9. Batterinivået fra bilen
+kommer ofte sent, så økningen måles 10 minutter etter at ladingen stoppet. Snittet av de 5 siste brukes. Lading-fanen
+og Læring-fanen viser hver lading (dato, fra → til %, kWh, per 100 % og resultat) og hvordan verdien har endret seg.
+
+**Hvem lagde toppen:** når laster kobles ut, sikringen er truet eller bilen strupes, viser varselet og ladeloggen hvem
+som brukte mest akkurat da, f.eks. «varmepumpe 2,1 kW, bereder 2,0 kW».
+
 ### Komfortplan og nattsenk
 
 **Komfortplan:** Varmepumpen får tre temperaturer per døgn (standard 05:00 22°, 08:00 20°, 15:00 22°).
@@ -343,7 +370,7 @@ Automasjoner og dashbord som bruker dem må oppdateres. Siden i menyen erstatter
 ## Konfigurer på nytt
 
 Effektstyring → ⋮ → **Konfigurer på nytt** er en meny: Ovner og effektsensorer · Måling, priser og forbrukere ·
-Sikring og utkobling · Billader · Bereder, komfort og nattsenk. Endringene lagres når du velger **Lagre og start på
+Sikring og utkobling · Billader · Bereder, komfort og nattsenk · Dører, vinduer og brannalarm. Endringene lagres når du velger **Lagre og start på
 nytt**.
 
 ## Installasjon
@@ -549,6 +576,8 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `sensor.effektstyring_husets_energi` | kWh i sanntid, rettet etter målerens teller (Energi-dashbordet) |
 | `sensor.effektstyring_stromkostnad_i_dag` / `_stromkostnad_maned` | Kostnad, med kostnad per forbruker som attributter |
 | `sensor.effektstyring_spart_norgespris_maned` | Hva Norgespris har spart mot spot denne måneden |
+| `sensor.effektstyring_stromkostnad_total` | Løpende kroner til Energi-dashbordet (nullstilles aldri) |
+| `button.effektstyring_gjenopprett_brannalarm` | Tilbake til vanlig styring etter brannalarm |
 | `select.effektstyring_<ovn>_styring` | Auto / Alltid på / Alltid av per ovn |
 
 ## Innstillinger (Konfigurer)

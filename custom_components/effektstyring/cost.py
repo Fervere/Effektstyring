@@ -46,6 +46,8 @@ class CostTracker:
         self.hours: dict[str, dict[str, float]] = {}
         # Forbruk per time og forbruker, 31 døgn: {timestart: {"house": kWh, nøkkel: kWh}}
         self.hourly: dict[str, dict[str, float]] = {}
+        # Løpende kroner med avtalen din, nullstilles aldri (Energi-dashbordet)
+        self.total_cost = 0.0
 
     def add(
         self,
@@ -88,6 +90,7 @@ class CostTracker:
             paid = kwh * actual
         else:
             paid = norges
+        self.total_cost += paid
         for bucket in (m, self.days.setdefault(day, _empty())):
             bucket["kwh"] += kwh
             bucket["norges"] += norges
@@ -132,6 +135,7 @@ class CostTracker:
         local = dt_util.as_local(hour_start)
         day = local.date().isoformat()
         month = day[:7]
+        self.total_cost += paid
         for bucket in (self.months.get(month), self.days.get(day)):
             if bucket is None:
                 continue
@@ -251,6 +255,7 @@ class CostTracker:
             "use_days": self.use_days,
             "use_months": self.use_months,
             "hours": self.hours,
+            "total_cost": round(self.total_cost, 4),
             "hourly": {
                 k: {n: round(v, 4) for n, v in d.items()}
                 for k, d in self.hourly.items()
@@ -274,3 +279,4 @@ class CostTracker:
         self.use_months = data.get("use_months") or {}
         self.hours = data.get("hours") or {}
         self.hourly = data.get("hourly") or {}
+        self.total_cost = float(data.get("total_cost") or 0.0)

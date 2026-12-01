@@ -170,7 +170,7 @@ async def full_entry(hass, calls, easee, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
-        minor_version=2,
+        minor_version=3,
         data={
             "heaters": [*A, *B],
             "house_power": "sensor.hus",
@@ -1149,3 +1149,44 @@ def test_forecast_uses_workdays_for_holidays():
     christmas = datetime(2026, 12, 25).date()
     assert _workday(christmas) is True
     assert _workday(christmas, {christmas: False}) is False
+
+
+async def test_fire_alarm_stops_charger_and_water(hass, full_entry, easee, freezer):
+    c = full_entry.runtime_data
+    await tick(hass, freezer, 10, 3000, 7000)
+    await hass.services.async_call(
+        "input_boolean",
+        "turn_on",
+        {"entity_id": "input_boolean.bereder"},
+        blocking=True,
+    )
+    assert state(hass, "input_boolean.bereder") == "on"
+    c.data["smoke_sensors"] = ["binary_sensor.royk"]
+    hass.states.async_set("binary_sensor.royk", "on", {"device_class": "smoke"})
+    for _ in range(3):
+        await tick(hass, freezer, 30, 3000, 7000)
+    assert c.fire
+    assert easee[-1]["current_p1"] == 0
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert c.load.reason == "fire"
+    assert any("Brannalarm" in m.get("title", "") for m in full_entry.messages)
+
+
+async def test_top_consumers_text(hass, full_entry):
+    c = full_entry.runtime_data
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    hass.states.async_set("sensor.lader_effekt", "7400", {"unit_of_measurement": "W"})
+    assert c.top_text().startswith("billader 7,4 kW, bereder 2,0 kW")
+    assert c.top_text(("charger",)).startswith("bereder 2,0 kW")
+
+
+def test_cost_total_counter():
+    from custom_components.effektstyring.cost import CostTracker
+
+    t = CostTracker()
+    now = dt_util.utcnow()
+    t.add(now, 2.0, None, 1.0, 5000)
+    assert t.total_cost == pytest.approx(2.0)
+    restored = CostTracker()
+    restored.restore(t.as_dict())
+    assert restored.total_cost == pytest.approx(2.0)

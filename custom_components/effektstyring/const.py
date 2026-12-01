@@ -41,6 +41,8 @@ CONF_CHARGER_POWER = "charger_power"
 CONF_SOC = "soc_sensor"
 CONF_WORKDAY = "workday_sensor"
 CONF_CHARGER_CAP = "charger_cap"
+CONF_OPENINGS = "openings"  # {ovn: [dør- og vindussensorer]}
+CONF_SMOKE = "smoke_sensors"  # røykvarslere: alt av ved brannalarm
 
 OPT_MAX_CURRENT = "max_current"
 OPT_MAX_POWER = "max_power"
@@ -72,6 +74,7 @@ NOTIFY_KINDS = [
     "comfort",
     "week",
     "month",
+    "door",
 ]
 PERSISTENT_LEVELS = ["off", "info", "advarsel", "alarm"]
 OPT_SCRIPT_ENABLED = "notify_script_enabled"
@@ -164,6 +167,7 @@ HOUR_MODES = ["off", "fixed", "tier"]
 # ------------------------------------------------------------- avreiseplan
 OPT_DEPARTURE = "departure"
 OPT_BATTERY_KWH = "battery_kwh"
+OPT_BATTERY_AUTO = "battery_auto"  # lær batteristørrelsen fra ladingene
 
 # ------------------------------------------------------------- komfort
 CONF_COMFORT = "comfort_entity"
@@ -209,6 +213,7 @@ DEFAULTS.update(
         OPT_LIST_SWAP_DIFF: 1.0,
         OPT_DEPARTURE: "07:00",
         OPT_BATTERY_KWH: 78.0,
+        OPT_BATTERY_AUTO: True,
         OPT_COMFORT: True,
         "comfort_1_time": "05:00",
         "comfort_1_temp": 22.0,

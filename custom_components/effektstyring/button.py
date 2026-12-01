@@ -21,6 +21,8 @@ async def async_setup_entry(
     entities: list[ButtonEntity] = [AllOnButton(controller)]
     if controller.load.active:
         entities += [RestoreLoadsButton(controller), SummaryButton(controller)]
+    if controller.smoke_sensors:
+        entities.append(FireResetButton(controller))
     async_add_entities(entities)
 
 
@@ -67,3 +69,18 @@ class AllOnButton(RotationEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Slå på."""
         await self.controller.async_all_on()
+
+
+class FireResetButton(RotationEntity, ButtonEntity):
+    """Tilbake til vanlig styring etter brannalarm."""
+
+    _attr_translation_key = "fire_reset"
+    _attr_icon = "mdi:fire-off"
+
+    def __init__(self, controller: RotationController) -> None:
+        """Opprett."""
+        super().__init__(controller, "button", "fire_reset", "gjenopprett_brannalarm")
+
+    async def async_press(self) -> None:
+        """Gjenopprett når røykvarslerne er stille."""
+        await self.controller.async_fire_reset()

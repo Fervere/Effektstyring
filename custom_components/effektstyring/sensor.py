@@ -277,6 +277,19 @@ def _descriptions(
                 attributes=lambda c: _uses(c, "month"),
             ),
         ]
+        items.append(
+            RotationSensorDescription(
+                # Til Energi-dashbordet: «entitet som sporer totalkostnad»
+                key="cost_total",
+                object_id="stromkostnad_total",
+                translation_key="cost_total",
+                device_class=SensorDeviceClass.MONETARY,
+                state_class=SensorStateClass.TOTAL,
+                native_unit_of_measurement="NOK",
+                suggested_display_precision=2,
+                value=lambda c: round(c.cost.total_cost, 2),
+            )
+        )
         if c.data.get(CONF_SPOT):
             items.append(
                 RotationSensorDescription(

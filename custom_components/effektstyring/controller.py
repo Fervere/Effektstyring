@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import logging
 from typing import Any
@@ -18,11 +18,14 @@ from homeassistant.const import (
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfPower,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -42,6 +45,8 @@ from .const import (
     CONF_METER_ENERGY,
     CONF_METER_MODE,
     CONF_NORGES_SENSOR,
+    CONF_OPENINGS,
+    CONF_SMOKE,
     CONF_SPOT,
     CONF_WORKDAY,
     DEFAULTS,
@@ -97,6 +102,9 @@ from .water_plan import spot_prices
 _LOGGER = logging.getLogger(__name__)
 
 _MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+OPEN_PAUSE = 120  # s åpent før ovnen slås av
+CLOSED_RESUME = 60  # s lukket før den styres igjen
+OPEN_WARN = 1800  # s åpent før varsel
 # Lengste tidsrom vi regner energi over uten ny kontroll (tick går hvert minutt)
 _MAX_GAP = 300
 _STORE_VERSION = 1
@@ -145,6 +153,11 @@ class Heater:
     on_today: int = 0  # ganger slått på i dag
     extra_today: int = 0  # ganger slått på som ekstra/av listen i dag
     mode: str = "auto"  # «auto», «on» (alltid på) eller «off» (alltid av)
+    openings: list[str] = field(default_factory=list)  # dører og vinduer
+    open_since: datetime | None = None
+    closed_since: datetime | None = None
+    paused: bool = False  # av fordi dør eller vindu står åpent
+    open_warned: bool = False
 
     @property
     def max_power(self) -> float | None:
@@ -243,6 +256,11 @@ class RotationController:
             entity_id: Heater(entity_id)
             for entity_id in entry.data.get(CONF_HEATERS) or []
         }
+        openings = entry.data.get(CONF_OPENINGS) or {}
+        for heater in self.heaters.values():
+            heater.openings = list(openings.get(heater.entity_id) or [])
+        self.fire = False
+        self.fire_since: datetime | None = None
         configured = entry.data.get(CONF_HEATER_POWER) or {}
         for heater in self.heaters.values():
             heater.power_source = configured.get(heater.entity_id) or find_power_sensor(
@@ -298,7 +316,9 @@ class RotationController:
         stored = await self._store.async_load()
         if stored:
             self._restore(stored)
-        watched = {*self.heaters, *self.power_sources}
+        watched = {*self.heaters, *self.power_sources, *self.smoke_sensors}
+        for heater in self.heaters.values():
+            watched.update(heater.openings)
         if self.house_source:
             watched.add(self.house_source)
         self._unsubs.append(
@@ -335,6 +355,12 @@ class RotationController:
 
     def _restore(self, data: dict[str, Any]) -> None:
         self.enabled = data.get("enabled", True)
+        self.fire = bool(data.get("fire"))
+        since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
+        self.fire_since = dt_util.as_utc(since) if since else None
+        for entity_id in data.get("paused") or []:
+            if entity_id in self.heaters and self.heaters[entity_id].openings:
+                self.heaters[entity_id].paused = True
         if data.get("day") == self._day:
             energy = data.get("energy_today", 0.0)
             # Eldre versjoner lagret per gruppe
@@ -382,6 +408,9 @@ class RotationController:
             "modes": {
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
+            "paused": [h.entity_id for h in self.heaters.values() if h.paused],
+            "fire": self.fire,
+            "fire_since": self.fire_since.isoformat() if self.fire_since else None,
             "max_power": {
                 h.entity_id: h.learned_power
                 for h in self.heaters.values()
@@ -442,6 +471,7 @@ class RotationController:
         """Oppdater alle beregninger."""
         now = dt_util.utcnow()
         self._sample(now)
+        self._check_fire(now)
         for heater in self.heaters.values():
             self._update_heater(heater, now)
         self._notify()
@@ -655,6 +685,26 @@ class RotationController:
             if source not in used:
                 out[source] = (source, self._device_name(source))
         return out
+
+    def top_consumers(
+        self, exclude: tuple[str, ...] = (), limit: int = 3, min_w: float = 500.0
+    ) -> list[tuple[str, float]]:
+        """De som bruker mest akkurat nå: [(navn, W)], størst først."""
+        out = []
+        for key, (source, name) in self.consumers().items():
+            if key in exclude:
+                continue
+            watts = self._power_of(source)
+            if watts is not None and watts >= min_w:
+                out.append((name, watts))
+        return sorted(out, key=lambda x: -x[1])[:limit]
+
+    def top_text(self, exclude: tuple[str, ...] = ()) -> str:
+        """«varmepumpe 2,1 kW, bereder 2,0 kW», eller tom."""
+        return ", ".join(
+            f"{name.lower()} {watts / 1000:.1f} kW".replace(".", ",")
+            for name, watts in self.top_consumers(exclude)
+        )
 
     def _device_name(self, entity_id: str) -> str:
         """Enhetens navn (f.eks. «Vaskemaskin»), ellers sensorens."""
@@ -883,6 +933,8 @@ class RotationController:
                 value = getattr(tuner, kind)
                 if value is not None:
                     values[f"tune_{kind}"] = value
+            if load.battery.learned is not None:
+                values["battery"] = load.battery.learned
         deviation = self.learn.meter_deviation()
         if deviation is not None:
             values["meter_dev"] = deviation
@@ -1028,7 +1080,141 @@ class RotationController:
 
     # ------------------------------------------------------------------ avvik
 
+    def _update_opening(self, heater: Heater, now: datetime) -> None:
+        """Dør eller vindu åpent: ovnen av etter 2 min, tilbake 1 min etter lukket."""
+        if not heater.openings:
+            return
+        opened = [
+            e
+            for e in heater.openings
+            if (s := self.hass.states.get(e)) is not None and s.state == STATE_ON
+        ]
+        is_open = bool(opened)
+        name = self.load.name(heater.entity_id) if self.load else heater.entity_id
+        if is_open:
+            heater.closed_since = None
+            heater.open_since = heater.open_since or now
+            seconds = (now - heater.open_since).total_seconds()
+            if not heater.paused and seconds >= OPEN_PAUSE:
+                heater.paused = True
+                self._set_alarm(heater, False)
+                self.note_switch(
+                    heater.entity_id,
+                    False,
+                    f"{name}: dør eller vindu åpent",
+                    "heater_off",
+                )
+                self.heater_list.request()
+            if (
+                heater.paused
+                and not heater.open_warned
+                and seconds >= OPEN_WARN
+                and self.load is not None
+            ):
+                heater.open_warned = True
+                self.load._send(
+                    "🚪 Dør eller vindu åpent",
+                    f"{', '.join(self._where(e) for e in opened)} har stått åpent i "
+                    f"{seconds / 60:.0f} minutter. {name} står av til det lukkes.",
+                    kind="door",
+                    group=f"door_{heater.entity_id}",
+                )
+            return
+        heater.open_since = None
+        if heater.paused:
+            heater.closed_since = heater.closed_since or now
+            if (now - heater.closed_since).total_seconds() >= CLOSED_RESUME:
+                heater.paused = False
+                heater.closed_since = None
+                if heater.open_warned and self.load is not None:
+                    self.load._send(
+                        "✅ Lukket",
+                        f"{name} styres som vanlig igjen.",
+                        kind="door",
+                        group=f"door_{heater.entity_id}",
+                        resolves=True,
+                    )
+                heater.open_warned = False
+                self.note_switch(
+                    heater.entity_id, True, f"{name}: lukket, styres igjen", "heater_on"
+                )
+                self.heater_list.request()
+
+    # ------------------------------------------------------------------ brann
+
+    @property
+    def smoke_sensors(self) -> list[str]:
+        """Røykvarslerne som stopper alt."""
+        return list(self.data.get(CONF_SMOKE) or [])
+
+    def smoke_active(self) -> list[str]:
+        """Røykvarslere som er utløst nå."""
+        return [
+            e
+            for e in self.smoke_sensors
+            if (s := self.hass.states.get(e)) is not None and s.state == STATE_ON
+        ]
+
+    def _where(self, entity_id: str) -> str:
+        """«Røykvarsler (Stue)»: navnet og området fra entiteten eller enheten."""
+        state = self.hass.states.get(entity_id)
+        name = state.name if state else entity_id
+        entry = er.async_get(self.hass).async_get(entity_id)
+        area_id = entry.area_id if entry else None
+        if area_id is None and entry and entry.device_id:
+            device = dr.async_get(self.hass).async_get(entry.device_id)
+            area_id = device.area_id if device else None
+        area = ar.async_get(self.hass).async_get_area(area_id) if area_id else None
+        if area is None or area.name.lower() in name.lower():
+            return name
+        return f"{name} ({area.name})"
+
+    def _check_fire(self, now: datetime) -> None:
+        active = self.smoke_active()
+        if not active or self.fire:
+            return
+        self.fire = True
+        self.fire_since = now
+        names = ", ".join(self._where(e) for e in active)
+        if self.load is not None:
+            self.load._event("fire", sensors=active)
+            self.load._send(
+                "🔥 Brannalarm",
+                f"{names} er utløst. Lader, ovner og bereder er slått av. "
+                "Trykk «Gjenopprett etter brannalarm» på Effektstyring-siden når alt er trygt.",
+                priority="alarm",
+                group="fire",
+            )
+            self.load.request()
+        self.heater_list.request()
+        self._save()
+
+    async def async_fire_reset(self) -> None:
+        """Tilbake til vanlig styring etter brannalarm."""
+        if self.smoke_active():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="smoke_still_active"
+            )
+        if not self.fire:
+            return
+        self.fire = False
+        self.fire_since = None
+        if self.load is not None:
+            self.load._event("fire_reset")
+            self.load._send(
+                "✅ Brannalarm avsluttet",
+                "Effektstyringen styrer som vanlig igjen.",
+                priority="alarm",
+                group="fire",
+                resolves=True,
+            )
+            await self.load.async_restore_all()
+        self.heater_list.request()
+        self._save()
+        self.refresh()
+
     def _update_heater(self, heater: Heater, now: datetime) -> None:
+        self._update_opening(heater, now)
         state = self.hass.states.get(heater.entity_id)
         heater.available = state is not None and state.state not in _MISSING
         if not heater.available:
@@ -1067,7 +1253,8 @@ class RotationController:
         cold = float(self.option(OPT_COLD_LIMIT))
         warm = float(self.option(OPT_WARM_LIMIT))
         kind = None
-        if heater.deviation is not None:
+        # Dør åpen eller brannalarm: avviket er ventet, ingen varsel
+        if heater.deviation is not None and not heater.paused and not self.fire:
             if cold > 0 and heater.deviation <= -cold:
                 kind = "cold"
             elif warm > 0 and heater.deviation >= warm:
@@ -1149,13 +1336,17 @@ class RotationController:
 
     async def async_all_on(self) -> None:
         """Slå på alle ovner (f.eks. etter at automatikken er slått av)."""
+        if self.fire:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="fire_active"
+            )
         blocked = self.load.blocked_entities if self.load is not None else set()
         async with self._lock:
             await self.async_command(
                 [
                     e
                     for e, h in self.heaters.items()
-                    if e not in blocked and h.mode != "off"
+                    if e not in blocked and h.mode != "off" and not h.paused
                 ],
                 SERVICE_TURN_ON,
             )
