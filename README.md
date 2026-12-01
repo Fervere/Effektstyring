@@ -209,6 +209,14 @@ kWh-sensorer under Individuelle enheter.
 teller kroner med prisen du faktisk har (strøm, påslag, energiledd, avgifter og mva), og rettes etter måleren som
 forbruket. Kapasitetsleddet og månedsbeløpene er ikke med, fordi dashbordet regner per kWh; de står på Kostnad-fanen.
 
+### Nedkjøling per rom
+
+Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen
+(høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller
+brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Læring-fanen rangerer rommene i
+**Hvor varmen forsvinner raskest**. Mister et rom varmen dobbelt så fort som snittet, kommer et tips om å sjekke dør,
+vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
+
 ### Ferie
 
 Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hjemme.

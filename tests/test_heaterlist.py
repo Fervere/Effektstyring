@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -354,3 +355,25 @@ async def test_warm_alarm_only_when_heater_is_on(hass, calls, freezer):
         await step(hass, freezer, entry)
     assert c.heaters["climate.stue"].alarm
     assert c.heaters["climate.stue"].kind == "warm"
+
+
+async def test_cooling_rate_learned_when_off(hass, calls, freezer):
+    from .conftest import set_heater, set_power
+
+    entry = await setup_list(hass, calls)
+    c = entry.runtime_data
+    c.heater_list.request = lambda: None
+    set_heater(hass, "climate.kjokken", "off", current=21.0, target=21.0)
+    set_power(hass, "sensor.kjokken_w", 0)
+    await step(hass, freezer, entry)
+    # Etter 10 min starter målingen, så faller det 1° på en time
+    for minute in range(70):
+        temp = 21.0 if minute < 10 else 21.0 - (minute - 10) / 60
+        set_heater(hass, "climate.kjokken", "off", current=round(temp, 2), target=21.0)
+        await step(hass, freezer, entry, seconds=60)
+    set_heater(hass, "climate.kjokken", "heat", current=20.0, target=21.0)
+    set_power(hass, "sensor.kjokken_w", 1000)
+    await step(hass, freezer, entry)
+    h = c.heaters["climate.kjokken"]
+    assert h.cool_n == 1
+    assert h.cool_rate == pytest.approx(1.0, abs=0.1)

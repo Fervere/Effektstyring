@@ -271,6 +271,12 @@ def heaters(inp: Inputs) -> list[dict[str, Any]]:
     hours = _hours(inp, 7)
     out = []
     count = len(hours)
+    rates = sorted(
+        i["cool_rate"]
+        for i in inp.heaters.values()
+        if i.get("cool_rate") is not None and (i.get("cool_n") or 0) >= 5
+    )
+    median_cool = rates[len(rates) // 2] if len(rates) >= 3 else None
     for entity_id, info in inp.heaters.items():
         name = inp.names.get(entity_id, entity_id)
         rated = (info.get("rated") or 0) / 1000
@@ -290,7 +296,23 @@ def heaters(inp: Inputs) -> list[dict[str, Any]]:
                         key=f"heater_duty:{entity_id}",
                     )
                 )
-        if (info.get("on_today") or 0) >= 15:
+        cool = info.get("cool_rate")
+        fast = (
+            cool is not None and median_cool and cool >= 2 * median_cool and cool >= 0.5
+        )
+        if fast and (info.get("cool_n") or 0) >= 5:
+            out.append(
+                tip(
+                    "heaters",
+                    "tip",
+                    f"{name} mister varmen fort",
+                    f"Når ovnen er av, faller {name} {_num(cool)}° i timen, dobbelt så "
+                    f"fort som snittet av rommene ({_num(median_cool)}°/t). Derfor slår den "
+                    "seg ofte på. Sjekk dør, vindu, ventil eller tetting der.",
+                    key=f"heater_cool:{entity_id}",
+                )
+            )
+        elif (info.get("on_today") or 0) >= 15:
             out.append(
                 tip(
                     "heaters",

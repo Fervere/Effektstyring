@@ -1048,6 +1048,7 @@ class EffektstyringPanel extends HTMLElement {
           h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
           this._str(h.entity_id) === "unavailable" ? `<span class="tag bad">borte</span>` : "",
           h.on_today ? `<span class="tag ${h.on_today > 12 ? "warn" : ""}" title="Slått på ${h.on_today} ganger i dag, ${h.controlled_today || 0} av styringen">↻ ${h.on_today}</span>` : "",
+          h.cool_rate ? `<span class="tag" title="Når ovnen er av, faller rommet ${fmt(h.cool_rate, 1)}° i timen (snitt av ${h.cool_n} målinger). Se rangeringen på Læring-fanen.">−${fmt(h.cool_rate, 1)}°/t</span>` : "",
         ].join("");
         const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
         return `<div class="heater ${on ? "is-on" : ""}" data-action="more" data-entity="${esc(h.entity_id)}">
@@ -1670,6 +1671,22 @@ class EffektstyringPanel extends HTMLElement {
     </div>`;
   }
 
+  _coolingCard(e) {
+    const list = (e.heaters || []).filter((h) => h.cool_rate).sort((a, b) => b.cool_rate - a.cool_rate);
+    if (!list.length) return "";
+    const max = list[0].cool_rate;
+    const mid = list[Math.floor(list.length / 2)].cool_rate;
+    const rows = list
+      .map((h, i) => {
+        const fast = list.length >= 3 && h.cool_rate >= 2 * mid;
+        return `<div class="cool-row"><span class="cool-rank">${i + 1}</span><span class="cool-name">${esc(h.name)}</span><div class="cool-bar"><div class="${fast ? "fast" : ""}" style="width:${((h.cool_rate / max) * 100).toFixed(1)}%"></div></div><span class="cool-val">−${fmt(h.cool_rate, 1)}°/t</span><span class="muted small">↻ ${h.on_today || 0} i dag · ${h.cool_n} målinger</span></div>`;
+      })
+      .join("");
+    return `<section class="card wide"><header><ha-icon icon="mdi:thermometer-chevron-down"></ha-icon><h2>Hvor varmen forsvinner raskest</h2>${this._infoTip("Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen (høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller brannalarm, teller ikke. Tallet er et glidende snitt. Det avhenger av utetemperaturen, så sammenlign rommene med hverandre: et rom som faller dobbelt så fort som snittet, har ofte en dør, et vindu, en ventil eller dårlig tetting.")}</header>
+      <div class="cool-list">${rows}</div>
+    </section>`;
+  }
+
   _batteryCard(e, withForget = false) {
     const b = e.learning?.charging?.battery;
     if (!b) return "";
@@ -1938,6 +1955,7 @@ class EffektstyringPanel extends HTMLElement {
       this._cardTips(e, ["heaters", "water", "data"], "Tips om ovner og bereder"),
       this._learnWater(e),
       this._learnHeaters(e),
+      this._coolingCard(e),
       e.learning.charging ? this._tuningCard(e, true) : "",
       e.learning.charging ? this._batteryCard(e, true) : "",
       this._learnMeter(e),
@@ -2737,6 +2755,15 @@ function bucket(points, t0, t1, count) {
 }
 
 const CSS = `
+.cool-list { display: flex; flex-direction: column; gap: 6px; }
+.cool-row { display: grid; grid-template-columns: 22px minmax(90px, 160px) 1fr 64px auto; gap: 8px; align-items: center; font-size: 13px; }
+.cool-rank { color: var(--es-muted); text-align: right; }
+.cool-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cool-bar { height: 10px; background: var(--es-line); border-radius: 5px; overflow: hidden; }
+.cool-bar > div { height: 100%; background: var(--es-house); border-radius: 5px; }
+.cool-bar > div.fast { background: var(--es-warn); }
+.cool-val { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .cool-row { grid-template-columns: 18px 1fr auto; row-gap: 3px; } .cool-row .cool-rank { grid-row: 1; grid-column: 1; } .cool-row .cool-name { grid-row: 1; grid-column: 2; } .cool-row .cool-val { grid-row: 1; grid-column: 3; } .cool-row .cool-bar { grid-row: 2; grid-column: 2 / -1; } .cool-row .small { grid-row: 3; grid-column: 2 / -1; } }
 .problem-box { margin: 12px 16px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--es-bad) 45%, transparent); background: color-mix(in srgb, var(--es-bad) 8%, var(--es-card)); }
 .problem-box header { display: flex; align-items: center; gap: 8px; }
 .problem-box ul { margin: 6px 0 0; }

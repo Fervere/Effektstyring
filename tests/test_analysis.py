@@ -182,3 +182,29 @@ def test_learn_log_track_and_snapshots():
     restored.restore(log.as_dict())
     assert restored.noted["heater:x"] == 1100
     assert len(restored.events) == 2
+
+
+def test_heater_losing_heat_fast():
+    from custom_components.effektstyring.analysis import heaters
+
+    info = {
+        f"climate.r{i}": {
+            "rated": 1000,
+            "deviation": 0,
+            "on_today": 4,
+            "cool_rate": 0.4,
+            "cool_n": 8,
+        }
+        for i in range(4)
+    }
+    info["climate.gang"] = {
+        "rated": 1000,
+        "deviation": 0,
+        "on_today": 18,
+        "cool_rate": 1.1,
+        "cool_n": 8,
+    }
+    tips = heaters(inputs({}, heaters=info, names={"climate.gang": "Gang"}))
+    titles = [t["title"] for t in tips]
+    assert "Gang mister varmen fort" in titles
+    assert "Gang slås av og på mye" not in titles  # årsaken er nedkjølingen

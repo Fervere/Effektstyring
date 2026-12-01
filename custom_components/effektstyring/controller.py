@@ -103,6 +103,9 @@ from .water_plan import spot_prices
 _LOGGER = logging.getLogger(__name__)
 
 _MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+COOL_SETTLE = 600  # s av før nedkjølingen måles (ovnen er fortsatt varm)
+COOL_MIN = 1800  # s korteste måling
+COOL_MAX = 3 * 3600  # s lengste måling
 OPEN_PAUSE = 120  # s åpent før ovnen slås av
 CLOSED_RESUME = 60  # s lukket før den styres igjen
 OPEN_WARN = 1800  # s åpent før varsel
@@ -160,6 +163,12 @@ class Heater:
     paused: bool = False  # av fordi dør eller vindu står åpent
     open_warned: bool = False
     vacation_off: bool = False  # av mens dere er på ferie
+    # Nedkjøling når ovnen er av: glidende snitt i grader per time
+    cool_rate: float | None = None
+    cool_n: int = 0
+    cool_last: float | None = None
+    off_since: datetime | None = None
+    cool_episode: tuple[datetime, float] | None = None
 
     @property
     def held_off(self) -> bool:
@@ -367,6 +376,14 @@ class RotationController:
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
+        for entity_id, value in (data.get("cooling") or {}).items():
+            if (
+                entity_id in self.heaters
+                and isinstance(value, list)
+                and len(value) == 3
+            ):
+                h = self.heaters[entity_id]
+                h.cool_rate, h.cool_n, h.cool_last = value[0], int(value[1]), value[2]
         for entity_id in data.get("paused") or []:
             if entity_id in self.heaters and self.heaters[entity_id].openings:
                 self.heaters[entity_id].paused = True
@@ -418,6 +435,11 @@ class RotationController:
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
             "paused": [h.entity_id for h in self.heaters.values() if h.paused],
+            "cooling": {
+                h.entity_id: [h.cool_rate, h.cool_n, h.cool_last]
+                for h in self.heaters.values()
+                if h.cool_rate is not None
+            },
             "vacation": self.vacation.as_dict(),
             "fire": self.fire,
             "fire_since": self.fire_since.isoformat() if self.fire_since else None,
@@ -752,6 +774,8 @@ class RotationController:
                     "rated": h.max_power,
                     "deviation": h.deviation,
                     "on_today": h.on_today,
+                    "cool_rate": h.cool_rate,
+                    "cool_n": h.cool_n,
                 }
                 for h in self.heaters.values()
             },
@@ -1248,6 +1272,8 @@ class RotationController:
             )
         if heater.power_source:
             heater.power = self._power_of(heater.power_source)
+        self._track_cooling(heater, now)
+        if heater.power_source:
             # Merkeeffekten læres: høyeste effekt ovnen har trukket
             # Enkeltstående topper (feilmåling, W/kW) skal ikke låse en for høy verdi
             # Høyeste målte effekt. Mye høyere må holde seg et minutt (se learn.py).
@@ -1288,6 +1314,48 @@ class RotationController:
         if kind and heater.since is not None:
             delay = timedelta(minutes=float(self.option(OPT_ALARM_DELAY)))
             self._set_alarm(heater, now - heater.since >= delay)
+
+    def _track_cooling(self, heater: Heater, now: datetime) -> None:
+        """Hvor raskt rommet kjøles når ovnen er av (grader per time)."""
+        temp = heater.temperature
+        disturbed = heater.held_off or self.fire or self.vacation.away_now(now)
+        if temp is None or not heater.available or disturbed:
+            heater.off_since = heater.cool_episode = None
+            return
+        if self._heating(heater):
+            self._finish_cooling(heater, now, temp)
+            heater.off_since = None
+            return
+        heater.off_since = heater.off_since or now
+        if heater.cool_episode is None:
+            if (now - heater.off_since).total_seconds() >= COOL_SETTLE:
+                heater.cool_episode = (now, temp)
+            return
+        if (now - heater.cool_episode[0]).total_seconds() >= COOL_MAX:
+            self._finish_cooling(heater, now, temp)
+            heater.cool_episode = (now, temp)
+
+    def _finish_cooling(self, heater: Heater, now: datetime, temp: float) -> None:
+        episode, heater.cool_episode = heater.cool_episode, None
+        if episode is None:
+            return
+        hours = (now - episode[0]).total_seconds() / 3600
+        drop = episode[1] - temp
+        if hours < COOL_MIN / 3600 or drop < 0.1:
+            return  # for kort, eller rommet ble varmere (peis, sol)
+        rate = drop / hours
+        heater.cool_last = round(rate, 2)
+        heater.cool_rate = round(
+            rate if heater.cool_rate is None else 0.7 * heater.cool_rate + 0.3 * rate, 3
+        )
+        heater.cool_n += 1
+        self.learn.track(
+            "heaters",
+            f"cool:{heater.entity_id}",
+            f"{self.load.name(heater.entity_id) if self.load else heater.entity_id}: nedkjøling",
+            heater.cool_rate,
+            "°/t",
+        )
 
     def _heating(self, heater: Heater) -> bool:
         """Ovnen står på og trekker strøm (uten effektsensor: står på)."""
