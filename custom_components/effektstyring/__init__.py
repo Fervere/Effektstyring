@@ -11,7 +11,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import CONF_HEATERS, DOMAIN, LEGACY_DATA, LEGACY_OPTIONS
+from .const import CONF_HEATERS, DOMAIN, LEGACY_DATA, LEGACY_OPTIONS, ORE_OPTIONS
 from .controller import RotationController
 from .load import LoadController
 from .panel import (
@@ -66,7 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Versjon 1 (to grupper) til 2 (én liste med ovner)."""
+    """Versjon 1 (to grupper) til 2 (én liste), 2.2: beløp per kWh i øre."""
     if entry.version > 2:
         return False
     if entry.version == 1:
@@ -93,8 +93,18 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for key in LEGACY_OPTIONS:
             options.pop(key, None)
         hass.config_entries.async_update_entry(
-            entry, data=data, options=options, version=2
+            entry, data=data, options=options, version=2, minor_version=1
         )
+    if entry.version == 2 and entry.minor_version < 2:
+        # Beløp per kWh: kr -> øre
+        options = dict(entry.options)
+        for key in ORE_OPTIONS:
+            if key in options and options[key] not in (None, ""):
+                try:
+                    options[key] = round(float(options[key]) * 100, 4)
+                except TypeError, ValueError:
+                    options.pop(key)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
     return True
 
 

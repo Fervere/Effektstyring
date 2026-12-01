@@ -64,7 +64,7 @@
           "soc_sensor": "F.eks. sensor.polestar_2_battery_charge_level.",
           "workday_sensor": "Fridager regnes som billige hele døgnet.",
           "charger_cap": "Sensor eller tall i ampere. Bilen lader aldri over denne.",
-          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen."
+          "price_sensor": "Sensor i kr/kWh eller øre/kWh, f.eks. en totalpris-sensor. Valgfritt: uten den brukes prisen integrasjonen regner ut."
         },
         "title": "Billader (valgfritt)"
       },
@@ -165,7 +165,7 @@
           "soc_sensor": "F.eks. sensor.polestar_2_battery_charge_level.",
           "workday_sensor": "Fridager regnes som billige hele døgnet.",
           "charger_cap": "Sensor eller tall i ampere. Bilen lader aldri over denne.",
-          "price_sensor": "kr/kWh, f.eks. sensor.totalpris_norgespris_modell. Gir kostnad for ladingen."
+          "price_sensor": "Sensor i kr/kWh eller øre/kWh, f.eks. en totalpris-sensor. Valgfritt: uten den brukes prisen integrasjonen regner ut."
         }
       },
       "re_extras": {
@@ -250,9 +250,9 @@
             "data_description": {
               "max_current": "Lasten holdes under denne. La det være god margin til sikringen.",
               "max_power": "W. 0 slår av.",
-              "hour_mode": "Av: ingen grense per time. Fast: grensen under. Etter kapasitetstrinn: maks trinn minus bufferen, regnet ut fra månedens topper (venter til måneden har 3 døgn med data, og bruker den faste grensen så lenge).",
+              "hour_mode": "Av: ingen grense per time. Fast: grensen under. Etter kapasitetstrinn: trinngrensen minus bufferen, regnet ut fra månedens topper. De første tre døgnene i måneden brukes forrige måneds trinn; er det ukjent, brukes den faste grensen.",
               "hour_limit": "kWh per time når Timesgrense er Fast.",
-              "max_tier": "Trinnet timen holdes innenfor når Timesgrense er Etter kapasitetstrinn. Automatisk: bli i trinnet måneden er i.",
+              "max_tier": "Trinnet timen holdes innenfor når Timesgrense er Etter kapasitetstrinn. Automatisk: bli i trinnet måneden er i (de første tre døgnene forrige måneds trinn).",
               "auto_max_tier": "Automatisk sikter aldri høyere enn dette, heller ikke de første døgnene i måneden når den bruker forrige måneds trinn. Er måneden allerede over, holdes dagens trinn.",
               "hour_buffer_auto": "Lærer bufferen selv: opp når en time gikk over grensen, ned forsiktig etter et døgn uten. Av: tallet under brukes.",
               "hour_buffer": "kWh som holdes av under timesgrensen.",
@@ -278,11 +278,11 @@
             },
             "data_description": {
               "grid_name": "Vises på Kostnad-fanen.",
-              "grid_day": "Kr/kWh hverdager kl. 06–22, fra nettselskapets prisliste (L-nett 2026: 0,32 med mva).",
-              "grid_night": "Kr/kWh kl. 22–06 og fridager (L-nett 2026: 0,17 med mva).",
+              "grid_day": "Øre/kWh hverdager kl. 06–22, fra nettselskapets prisliste (L-nett 2026: 32 med mva).",
+              "grid_night": "Øre/kWh kl. 22–06, helg og helligdager (L-nett 2026: 17 med mva).",
               "grid_fixed_fee": "Kr per måned, hvis nettselskapet har fastledd i tillegg til kapasitetsleddet.",
-              "tiers": "Kommaseparert, fra nettselskapet. F.eks. 2,5,10,15,20.",
-              "tier_prices": "Én mer enn grensene. F.eks. 170,290,465,715,965,1215.",
+              "tiers": "Kommaseparert, fra nettselskapet. L-nett 2026: 2,5,10,15,20.",
+              "tier_prices": "Kr per måned, én mer enn grensene. L-nett 2026: 150,250,400,650,900,1150.",
               "grid_incl_vat": "På: energiledd, fastledd og trinnpriser er med mva, slik nettselskapet viser dem."
             },
             "description": "Energiledd, fastledd og kapasitetsledd. Standard er et eksempel (L-nett 2026, med mva); endre til ditt nettselskap."
@@ -323,7 +323,7 @@
               "water_temp_drop": "Varm når den har falt"
             },
             "data_description": {
-              "water_mode": "Smart: varmer i billig periode om natten, i timene huset ellers bruker minst, og lærer hvor lenge den trenger (termostaten bryter når tanken er full). Om dagen sjekker den om vannet er varmt og fyller på før «klar kl.». Spotpris: samme behov i de billigste timene fra Nord Pool. Automatisk og Tidsplan som før.",
+              "water_mode": "Automatisk: varmer i billige timer og ellers når den må. Tidsplan: står på unntatt i av-periodene. Smart: varmer i billig periode om natten, i timene huset ellers bruker minst, og lærer hvor lenge den trenger (termostaten bryter når tanken er full). Om dagen sjekker den om vannet er varmt og fyller på før «klar kl.». Spotpris: samme behov i de billigste timene fra Nord Pool.",
               "water_order": "Ved overlast: etter ovnene (varmt vann er viktigst) eller før.",
               "water_yield_car": "Berederen tar pause når bilen ikke får nok strøm i «Klar til avreise» eller «Lad nå», til bilen er ferdig. Kaldt vann går likevel foran.",
               "water_off_windows": "F.eks. 03:00-05:00,17:00-22:00. Fridager er den på hele døgnet.",
@@ -384,7 +384,7 @@
           },
           "price": {
             "name": "Staten",
-            "description": "Norgespris, avgifter, mva og strømstøtte. Satsene for 2026; de endres ved nyttår. Uten mva, slik Skatteetaten viser dem.",
+            "description": "Norgespris, avgifter, mva og strømstøtte. Satsene for 2026; de endres ved nyttår. Øre uten mva, slik Skatteetaten viser dem.",
             "data": {
               "norgespris_ex": "Norgespris",
               "consumption_tax": "Forbruksavgift",
@@ -398,11 +398,11 @@
               "spot_is_total": "Spotpris-sensoren er totalpris"
             },
             "data_description": {
-              "norgespris_ex": "Kr/kWh uten mva. 0,40 i 2025–2026.",
-              "consumption_tax": "Kr/kWh uten mva. 0,0713 i 2026 (hele året).",
-              "enova_tax": "Kr/kWh uten mva. 0,01.",
+              "norgespris_ex": "Øre/kWh uten mva. 40 i 2025–2026 (50 med mva).",
+              "consumption_tax": "Øre/kWh uten mva. 7,13 i 2026 (hele året).",
+              "enova_tax": "Øre/kWh uten mva. 1,0.",
               "vat_percent": "25 %, eller 0 % i tiltakssonen i Nord-Troms og Finnmark.",
-              "support_threshold": "Kr/kWh uten mva. Bare for spotpris, per time. 0,77 i 2026.",
+              "support_threshold": "Øre/kWh uten mva. Bare for spotpris, per time. 77 i 2026.",
               "support_share": "Andelen av spotprisen over terskelen staten dekker. 90 % i 2026.",
               "support_cap": "kWh per måned med strømstøtte.",
               "norgespris_cap": "Forbruk over taket koster spotpris uten strømstøtte. 5000 kWh for bolig, 1000 for fritidsbolig.",
@@ -424,9 +424,9 @@
             "data_description": {
               "supplier_name": "Vises på Kostnad-fanen.",
               "price_agreement": "Det du betaler for selve strømmen. De andre avtalene regnes også ut, til sammenligning.",
-              "supplier_markup": "Kr/kWh, slik strømselskapet viser det (f.eks. 5,90 øre = 0,059).",
+              "supplier_markup": "Øre/kWh, slik strømselskapet viser det (f.eks. 5,90).",
               "supplier_monthly": "Kr per måned.",
-              "fixed_price": "Kr/kWh, bare ved fastpris.",
+              "fixed_price": "Øre/kWh, bare ved fastpris.",
               "supplier_incl_vat": "På: skriv inn beløpene med mva, slik de står på nettsiden eller regningen."
             }
           }

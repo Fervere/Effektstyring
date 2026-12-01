@@ -64,7 +64,7 @@
           "soc_sensor": "E.g. the car's state of charge.",
           "workday_sensor": "Days off are cheap all day.",
           "charger_cap": "Sensor or number in amps. Never charges above it.",
-          "price_sensor": "Price per kWh. Gives the charging cost."
+          "price_sensor": "Sensor in NOK/kWh or øre/kWh. Optional: without it the integration's own price is used."
         },
         "title": "EV charger (optional)"
       },
@@ -165,7 +165,7 @@
           "soc_sensor": "E.g. the car's state of charge.",
           "workday_sensor": "Days off are cheap all day.",
           "charger_cap": "Sensor or number in amps. Never charges above it.",
-          "price_sensor": "Price per kWh. Gives the charging cost."
+          "price_sensor": "Sensor in NOK/kWh or øre/kWh. Optional: without it the integration's own price is used."
         }
       },
       "re_extras": {
@@ -250,9 +250,9 @@
             "data_description": {
               "max_current": "Load is kept below this. Leave margin to the fuse.",
               "max_power": "W. 0 disables.",
-              "hour_mode": "Off, a fixed kWh limit, or computed from the capacity tier (max tier minus buffer).",
+              "hour_mode": "Off: no hourly limit. Fixed: the limit below. By capacity tier: the tier limit minus the buffer, from the month's peaks. The first three days of the month use last month's tier; if unknown, the fixed limit.",
               "hour_limit": "kWh per hour when the hourly limit is Fixed.",
-              "max_tier": "Tier to stay within. Automatic: stay in the current tier.",
+              "max_tier": "The tier the hour is kept within when Hourly limit is By capacity tier. Automatic: stay in the month's tier (the first three days: last month's tier).",
               "auto_max_tier": "Automatic never aims higher than this, also not in the first days of the month when it uses last month's tier. If the month is already above, the current tier is kept.",
               "hour_buffer_auto": "Learns the buffer: up after an hour over the limit, slowly down after a day without.",
               "hour_buffer": "kWh kept in reserve below the hourly limit.",
@@ -278,11 +278,11 @@
             },
             "data_description": {
               "grid_name": "Shown on the Cost tab.",
-              "grid_day": "NOK/kWh weekdays 06–22, from the price list (L-nett 2026: 0.32 with VAT).",
-              "grid_night": "NOK/kWh 22–06 and days off (L-nett 2026: 0.17 with VAT).",
+              "grid_day": "Øre/kWh weekdays 06–22, from the grid company's price list (L-nett 2026: 32 with VAT).",
+              "grid_night": "Øre/kWh 22–06, weekends and holidays (L-nett 2026: 17 with VAT).",
               "grid_fixed_fee": "NOK per month, if the grid company has a fixed fee besides the capacity charge.",
-              "tiers": "Comma separated, from your grid company.",
-              "tier_prices": "One more than the limits.",
+              "tiers": "Comma-separated, from the grid company. L-nett 2026: 2,5,10,15,20.",
+              "tier_prices": "NOK per month, one more than the limits. L-nett 2026: 150,250,400,650,900,1150.",
               "grid_incl_vat": "On: energy charge, fixed fee and tier prices include VAT, as the grid company lists them."
             },
             "description": "Energy charge, fixed fee and capacity charge. The default is an example (L-nett 2026, with VAT); change to your grid company."
@@ -323,7 +323,7 @@
               "water_temp_drop": "Heat when it has dropped"
             },
             "data_description": {
-              "water_mode": "Smart: heats in the cheap night period, in the hours the house otherwise uses least, and learns how long it needs (the thermostat cuts when the tank is full). During the day it checks whether the water is hot and tops up before «ready at». Spot price: the same need in the cheapest hours from Nord Pool. Automatic and Schedule as before.",
+              "water_mode": "Automatic: heats in cheap hours and otherwise when it must. Schedule: on except in the off periods. Smart: heats in the cheap night period, in the hours the house uses least, and learns how long it needs. Spot: the same need in the cheapest Nord Pool hours.",
               "water_order": "On overload: after the heaters or before them.",
               "water_yield_car": "The water heater pauses while the car is limited in plan or charge-now mode.",
               "water_off_windows": "E.g. 03:00-05:00,17:00-22:00. On all day on days off.",
@@ -384,7 +384,7 @@
           },
           "price": {
             "name": "Government",
-            "description": "Norgespris, fees, VAT and support. The 2026 rates; they change at New Year. Without VAT, as the tax authority lists them.",
+            "description": "Norgespris, fees, VAT and support. The 2026 rates; they change at New Year. Øre without VAT, as the tax authority lists them.",
             "data": {
               "norgespris_ex": "Norgespris",
               "consumption_tax": "Consumption tax",
@@ -398,11 +398,11 @@
               "spot_is_total": "The spot sensor is the total price"
             },
             "data_description": {
-              "norgespris_ex": "NOK/kWh without VAT. 0.40 in 2025–2026.",
-              "consumption_tax": "NOK/kWh without VAT. 0.0713 in 2026 (all year).",
-              "enova_tax": "NOK/kWh without VAT. 0.01.",
+              "norgespris_ex": "Øre/kWh without VAT. 40 in 2025–2026 (50 with VAT).",
+              "consumption_tax": "Øre/kWh without VAT. 7.13 in 2026 (all year).",
+              "enova_tax": "Øre/kWh without VAT. 1.0.",
               "vat_percent": "25 %, or 0 % in the incentive zone in Nord-Troms and Finnmark.",
-              "support_threshold": "NOK/kWh without VAT. Spot only, per hour. 0.77 in 2026.",
+              "support_threshold": "Øre/kWh without VAT. Spot price only, per hour. 77 in 2026.",
               "support_share": "The share of the spot price above the threshold that is covered. 90 % in 2026.",
               "support_cap": "kWh per month with support.",
               "norgespris_cap": "Use above the cap costs the spot price without support. 5000 kWh for homes, 1000 for cabins.",
@@ -424,9 +424,9 @@
             "data_description": {
               "supplier_name": "Shown on the Cost tab.",
               "price_agreement": "What you pay for the energy. The other agreements are calculated too, for comparison.",
-              "supplier_markup": "NOK/kWh, as the supplier lists it (e.g. 5.90 øre = 0.059).",
+              "supplier_markup": "Øre/kWh, as the supplier lists it (e.g. 5.90).",
               "supplier_monthly": "NOK per month.",
-              "fixed_price": "NOK/kWh, fixed price only.",
+              "fixed_price": "Øre/kWh, fixed price only.",
               "supplier_incl_vat": "On: enter amounts with VAT, as on the website or bill."
             }
           }

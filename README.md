@@ -139,13 +139,13 @@ Integrasjonen regner ut hele prisen per kWh, som på regningen:
     pris = energi + påslag + energiledd + forbruksavgift + Enova − strømstøtte (alt med mva)
 
 Satsene ligger i tre seksjoner under ⚙, så de er lette å oppdatere når et selskap endrer priser. Hos strømselskap og
-nettselskap skriver du inn beløpene **med mva**, slik de står på nettsiden (kan slås av per seksjon).
+nettselskap skriver du inn beløpene **med mva**, slik de står på nettsiden (kan slås av per seksjon). Beløp per kWh skrives i **øre** (32, ikke 0,32), månedsbeløp i kr. Ved oppdatering fra 3.14 regnes tallene du har lagt inn om automatisk.
 
 | Seksjon | Innstillinger | Standard (eksempel, endre til ditt) |
 |---|---|---|
-| **Strømselskap** | navn, avtale (Norgespris / Spotpris / Fastpris), påslag, fast beløp per måned, fastpris | Lyse: 0,059 kr/kWh (5,90 øre) og 55 kr/mnd |
-| **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2026: 0,32 / 0,17 kr/kWh, trinn 150 / 250 / 400 / 650 / 900 / 1150 kr |
-| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 0,40 kr/kWh og 5000 kWh; 0,0713 og 0,01 kr/kWh uten mva; 25 %; 90 % over 0,77 kr/kWh, 5000 kWh |
+| **Strømselskap** | navn, avtale (Norgespris / Spotpris / Fastpris), påslag, fast beløp per måned, fastpris | Lyse: 5,90 øre/kWh og 55 kr/mnd |
+| **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2026: 32 / 17 øre/kWh, trinn 150 / 250 / 400 / 650 / 900 / 1150 kr |
+| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 40 øre/kWh og 5000 kWh; 7,13 og 1,0 øre/kWh uten mva; 25 %; 90 % over 77 øre/kWh, 5000 kWh |
 
 Spotpris-sensoren skal være den rå Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på
 **Spotpris-sensoren er totalpris**. En valgfri **Norgespris totalpris**-sensor går foran utregningen. Norgespris over
@@ -431,7 +431,7 @@ av typene climate, switch, input_boolean, water_heater, fan og light.
 | Batterinivå | `sensor.polestar_2_battery_charge_level` |
 | Arbeidsdag | `binary_sensor.arbeidsdag_sensor` |
 | Ekstra ladetak | valgfri sensor eller tall i ampere |
-| Strømpris | `sensor.totalpris_norgespris_modell` (kr/kWh, gir kostnad for ladingen) |
+| Strømpris (valgfritt) | En totalpris-sensor i kr/kWh eller øre/kWh. Uten den brukes prisen integrasjonen regner ut |
 
 Laderen styres med `easee.set_circuit_dynamic_limit` på fase 1, slik som i skriptet ditt. Det sendes ingen kommando når bilen ikke er koblet til (laderstatus `disconnected`), og når statusen er ukjent (oppstart, Easee-skyen nede) kan grensen bare gå ned. Tidslinjen viser «Lading startet» først når laderen faktisk lader.
 

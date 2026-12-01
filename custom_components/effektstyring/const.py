@@ -252,7 +252,7 @@ DEFAULTS.update(
     }
 )
 
-# Strømpris: beløp per kWh uten mva, månedsbeløp med mva
+# Strømpris: beløp per kWh i øre, månedsbeløp i kr
 OPT_AGREEMENT = "price_agreement"
 OPT_NORGES_EX = "norgespris_ex"
 OPT_FIXED_PRICE = "fixed_price"
@@ -273,19 +273,30 @@ OPT_GRID_NAME = "grid_name"
 OPT_SUPPLIER_VAT = "supplier_incl_vat"  # beløpene fra strømselskapet er med mva
 OPT_GRID_VAT = "grid_incl_vat"  # beløpene fra nettselskapet er med mva
 AGREEMENTS = ["norgespris", "spot", "fixed"]
+# Beløp per kWh oppgis i øre, slik selskapene og Skatteetaten viser dem
+ORE_OPTIONS = (
+    OPT_NORGES_EX,
+    OPT_FIXED_PRICE,
+    OPT_MARKUP,
+    OPT_GRID_DAY,
+    OPT_GRID_NIGHT,
+    OPT_CONSUMPTION_TAX,
+    OPT_ENOVA,
+    OPT_SUPPORT_THRESHOLD,
+)
 DEFAULTS.update(
     {
         OPT_AGREEMENT: "norgespris",
-        OPT_NORGES_EX: 0.40,
+        OPT_NORGES_EX: 40.0,
         OPT_FIXED_PRICE: 0.0,
-        OPT_MARKUP: 0.059,
+        OPT_MARKUP: 5.9,
         OPT_SUPPLIER_MONTHLY: 55.0,
-        OPT_GRID_DAY: 0.32,
-        OPT_GRID_NIGHT: 0.17,
-        OPT_CONSUMPTION_TAX: 0.0713,
-        OPT_ENOVA: 0.01,
+        OPT_GRID_DAY: 32.0,
+        OPT_GRID_NIGHT: 17.0,
+        OPT_CONSUMPTION_TAX: 7.13,
+        OPT_ENOVA: 1.0,
         OPT_VAT: 25.0,
-        OPT_SUPPORT_THRESHOLD: 0.77,
+        OPT_SUPPORT_THRESHOLD: 77.0,
         OPT_SUPPORT_SHARE: 90.0,
         OPT_SUPPORT_CAP: 5000.0,
         OPT_SPOT_INCL_VAT: False,

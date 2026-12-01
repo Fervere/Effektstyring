@@ -86,6 +86,7 @@ async def test_house_energy_sensor(hass, calls, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
+        minor_version=2,
         data={
             "heaters": ["climate.stue"],
             "house_power": "sensor.hus",
@@ -156,6 +157,7 @@ async def test_meter_hour_replaces_estimate_in_peaks_and_cost(hass, calls, freez
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
+        minor_version=2,
         data={
             "heaters": ["climate.stue"],
             "house_power": "sensor.hus",

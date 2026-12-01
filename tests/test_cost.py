@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
+import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -70,6 +71,7 @@ def test_months_and_restore():
 
 
 async def test_cost_from_house_meter(hass, calls, freezer):
+    freezer.move_to("2026-12-02 12:02:00+00:00")  # tidlig i timen
     set_heater(hass, "climate.stue", "off")
     set_power(hass, "sensor.hus", 6000)
     hass.states.async_set("sensor.spot", "150", {"unit_of_measurement": "øre/kWh"})
@@ -77,6 +79,7 @@ async def test_cost_from_house_meter(hass, calls, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
+        minor_version=2,
         data={
             "heaters": ["climate.stue"],
             "house_power": "sensor.hus",
@@ -135,6 +138,7 @@ def test_restore_old_format():
 
 
 async def test_consumers_and_sensors(hass, calls, freezer):
+    freezer.move_to("2026-12-02 12:02:00+00:00")  # tidlig i timen
     set_heater(hass, "climate.stue", "off")
     set_power(hass, "sensor.hus", 3000)
     hass.states.async_set(
@@ -145,6 +149,7 @@ async def test_consumers_and_sensors(hass, calls, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
+        minor_version=2,
         data={
             "heaters": ["climate.stue"],
             "house_power": "sensor.hus",
@@ -172,3 +177,22 @@ async def test_consumers_and_sensors(hass, calls, freezer):
     assert float(state.state) > 0
     assert "sensor.vask" in state.attributes or "Resten av huset" in state.attributes
     assert hass.states.get("sensor.effektstyring_spart_norgespris_maned") is None
+
+
+async def test_migrates_prices_to_ore(hass, calls):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Effektstyring",
+        version=2,
+        minor_version=1,
+        data={"heaters": ["climate.stue"], "house_power": "sensor.hus"},
+        options={**DEFAULTS, "grid_day": 0.32, "supplier_markup": 0.059},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.minor_version == 2
+    assert entry.options["grid_day"] == pytest.approx(32)
+    assert entry.options["supplier_markup"] == pytest.approx(5.9)
+    s = entry.runtime_data.price_settings()
+    assert s.grid_day == pytest.approx(0.32 / 1.25)

@@ -242,6 +242,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Veiviser: velg ovner, deretter sensorer, sikring, lader og ekstra."""
 
     VERSION = 2
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Samle data mellom stegene."""
@@ -563,16 +564,16 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
                 options=AGREEMENTS, translation_key="agreement"
             )
         ),
-        OPT_MARKUP: _number(0, 5, "any", "kr/kWh"),
+        OPT_MARKUP: _number(0, 500, "any", "øre/kWh"),
         OPT_SUPPLIER_MONTHLY: _number(0, 2000, "any", "kr"),
-        OPT_FIXED_PRICE: _number(0, 10, "any", "kr/kWh"),
+        OPT_FIXED_PRICE: _number(0, 1000, "any", "øre/kWh"),
         OPT_SUPPLIER_VAT: selector.BooleanSelector(),
     },
     # Nettselskapet: energiledd, fastledd og kapasitetsledd
     "tariff": {
         OPT_GRID_NAME: _text(),
-        OPT_GRID_DAY: _number(0, 5, "any", "kr/kWh"),
-        OPT_GRID_NIGHT: _number(0, 5, "any", "kr/kWh"),
+        OPT_GRID_DAY: _number(0, 500, "any", "øre/kWh"),
+        OPT_GRID_NIGHT: _number(0, 500, "any", "øre/kWh"),
         OPT_FIXED_FEE: _number(0, 5000, "any", "kr"),
         OPT_TIERS: _text(),
         OPT_TIER_PRICES: _text(),
@@ -580,12 +581,12 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     },
     # Staten: Norgespris, avgifter, mva og strømstøtte
     "price": {
-        OPT_NORGES_EX: _number(0, 5, "any", "kr/kWh"),
+        OPT_NORGES_EX: _number(0, 500, "any", "øre/kWh"),
         OPT_NORGES_CAP: _number(0, 100000, 100, "kWh"),
-        OPT_CONSUMPTION_TAX: _number(0, 1, "any", "kr/kWh"),
-        OPT_ENOVA: _number(0, 1, "any", "kr/kWh"),
+        OPT_CONSUMPTION_TAX: _number(0, 100, "any", "øre/kWh"),
+        OPT_ENOVA: _number(0, 100, "any", "øre/kWh"),
         OPT_VAT: _number(0, 50, 1, "%"),
-        OPT_SUPPORT_THRESHOLD: _number(0, 5, "any", "kr/kWh"),
+        OPT_SUPPORT_THRESHOLD: _number(0, 500, "any", "øre/kWh"),
         OPT_SUPPORT_SHARE: _number(0, 100, 1, "%"),
         OPT_SUPPORT_CAP: _number(0, 100000, 100, "kWh"),
         OPT_SPOT_INCL_VAT: selector.BooleanSelector(),

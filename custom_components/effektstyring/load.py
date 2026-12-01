@@ -1521,8 +1521,15 @@ class LoadController:
 
     @property
     def price(self) -> float | None:
-        """Strømpris nå (kr/kWh)."""
-        return _number(self._state(self.price_source))
+        """Strømpris nå (kr/kWh): valgt prissensor, ellers prisen med avtalen din."""
+        if self.price_source:
+            return self.rotation._price(self.price_source)
+        try:
+            prices = self.rotation.prices()
+        except Exception:  # noqa: BLE001 - prisen er bare til visning
+            return None
+        chosen = prices.agreement or prices.norgespris
+        return round(chosen.total, 4) if chosen is not None else None
 
     @property
     def charge_cost(self) -> float | None:

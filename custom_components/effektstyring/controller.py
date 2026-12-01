@@ -569,7 +569,12 @@ class RotationController:
             # Eldre innstilling var med mva
             norges = float(options[OPT_NORGESPRIS]) / (1 + float(o(OPT_VAT)) / 100)
         else:
-            norges = float(o(OPT_NORGES_EX))
+            norges = float(o(OPT_NORGES_EX)) / 100
+
+        def kr(key: str) -> float:
+            # Innstillingene er i øre per kWh
+            return float(o(key)) / 100
+
         vat = 1 + float(o(OPT_VAT)) / 100
         # Strømselskap og nettselskap oppgis gjerne med mva; modellen regner uten
         sup = vat if o(OPT_SUPPLIER_VAT) else 1.0
@@ -577,14 +582,14 @@ class RotationController:
         return PriceSettings(
             agreement=str(o(OPT_AGREEMENT)),
             norgespris=norges,
-            fixed=float(o(OPT_FIXED_PRICE)) / sup,
-            markup=float(o(OPT_MARKUP)) / sup,
-            grid_day=float(o(OPT_GRID_DAY)) / grid,
-            grid_night=float(o(OPT_GRID_NIGHT)) / grid,
-            consumption_tax=float(o(OPT_CONSUMPTION_TAX)),
-            enova=float(o(OPT_ENOVA)),
+            fixed=kr(OPT_FIXED_PRICE) / sup,
+            markup=kr(OPT_MARKUP) / sup,
+            grid_day=kr(OPT_GRID_DAY) / grid,
+            grid_night=kr(OPT_GRID_NIGHT) / grid,
+            consumption_tax=kr(OPT_CONSUMPTION_TAX),
+            enova=kr(OPT_ENOVA),
             vat=float(o(OPT_VAT)),
-            support_threshold=float(o(OPT_SUPPORT_THRESHOLD)),
+            support_threshold=kr(OPT_SUPPORT_THRESHOLD),
             support_share=float(o(OPT_SUPPORT_SHARE)),
             support_cap=float(o(OPT_SUPPORT_CAP)),
             norges_cap=float(o(OPT_NORGES_CAP)),

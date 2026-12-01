@@ -29,6 +29,7 @@ async def setup_list(hass, calls, **options):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
+        minor_version=2,
         data={
             "heaters": H,
             "heater_power": {h: f"sensor.{h.split('.')[1]}_w" for h in H},
