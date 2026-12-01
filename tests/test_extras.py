@@ -1049,3 +1049,20 @@ async def test_no_hour_warning_early_month_without_history(
     load.last_month = {"month": "2026-11", "average": 3.0}  # trinn 2–5
     load._check_tariff(dt_util.utcnow())
     assert "⚠️ Timen gir nytt trinn" in sent
+
+
+async def test_no_new_tier_notice_while_month_fills(hass, full_entry, freezer):
+    load = full_entry.runtime_data.load
+    load.last_month = {"month": "2026-11", "average": 7.0}  # trinn 5–10
+    sent = []
+    load._send = lambda title, *a, **k: sent.append(title)
+    freezer.move_to("2026-12-01 12:15:00+01:00")
+    for day, peak in (("2026-12-01", 7.5), ("2026-12-02", 7.0)):
+        load.daily_peaks[day] = peak
+        load._check_tariff(dt_util.utcnow())
+        freezer.tick(86400)
+    # Snittet steg fra 0–2 til 2–5, men aldri over forrige måneds trinn
+    assert "📈 Nytt kapasitetstrinn" not in sent
+    load.daily_peaks["2026-12-03"] = 30.0  # over 5–10 også med tre døgn
+    load._check_tariff(dt_util.utcnow())
+    assert "📈 Nytt kapasitetstrinn" in sent

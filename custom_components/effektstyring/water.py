@@ -326,11 +326,13 @@ class WaterHeater:
         water_level = load.water_level
         if water_level is not None and load.level >= water_level:
             self.reason = "shed"
+            self._count_blocked(now)
             return
         rated = self.rated
         own = rated if on and self.running else (self.power or 0.0)
         room = allowed - (base - own)  # plass for berederen
         if await self._yield_to_car(now, on):
+            self._count_blocked(now)
             return
         mode = self.option(OPT_WATER_MODE)
         if mode == "schedule":
@@ -555,6 +557,20 @@ class WaterHeater:
                 # Ble ikke full: trenger mer neste gang
                 self._learn(block, s["heat"] + 1800, "not_full")
         self.load._save()
+
+    def _count_blocked(self, now: datetime) -> None:
+        """Utkoblet eller vike for bilen i en planlagt blokk: tell som sperret.
+
+        Ellers lærer den at blokken trenger mer tid, når det var laststyringen
+        som holdt den av.
+        """
+        if self.option(OPT_WATER_MODE) not in ("smart", "spot"):
+            return
+        dt = (now - self._smart_last).total_seconds() if self._smart_last else 0.0
+        self._smart_last = now
+        s = self.session
+        if s is not None and not s["done"] and 0 < dt <= 300:
+            s["blocked"] += dt
 
     async def _smart_step(
         self, now: datetime, on: bool, held: bool, room: float, rated: float, mode: str

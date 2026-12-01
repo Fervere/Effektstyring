@@ -1824,6 +1824,11 @@ class LoadController:
         except TypeError, ValueError:
             return None
 
+    def _tier_changed(self, status: TariffStatus) -> None:
+        self.stats.add("tier_changes")
+        self._event("tier", tier=status.label, reason=status.reason)
+        self._send("📈 Nytt kapasitetstrinn", status.reason, kind="tier")
+
     def _check_tariff(self, now: datetime) -> None:
         """Varsle ved nytt trinn og når timen ligger an til å gi nytt trinn."""
         status = self.tariff_status(now)
@@ -1833,11 +1838,19 @@ class LoadController:
         if month != self._tier_month:
             self._tier_month = month
             self._tier = None
-        if self._tier is not None and status.tier != self._tier:
-            self.stats.add("tier_changes")
-            self._event("tier", tier=status.label, reason=status.reason)
-            self._send("📈 Nytt kapasitetstrinn", status.reason, kind="tier")
-        self._tier = status.tier
+        if status.days < 3:
+            # Snittet er kunstig lavt de første døgnene (manglende døgn teller
+            # som 0) og stiger hver dag. Varsle bare når det går over forrige
+            # måneds trinn; det er da noe faktisk har endret seg.
+            baseline = self.last_month_tier(now)
+            reference = self._tier if self._tier is not None else baseline
+            if reference is not None and status.tier > reference:
+                self._tier_changed(status)
+            self._tier = None if reference is None else max(status.tier, reference)
+        else:
+            if self._tier is not None and status.tier != self._tier:
+                self._tier_changed(status)
+            self._tier = status.tier
         projected = self.rotation.hour_projected
         hour_key = dt_util.as_local(now).strftime("%Y-%m-%dT%H")
         if (

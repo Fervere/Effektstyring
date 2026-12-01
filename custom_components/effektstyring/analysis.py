@@ -339,6 +339,8 @@ def tier_margin(inp: Inputs) -> list[dict[str, Any]]:
     s = inp.status
     if s is None or s.to_next is None or s.next_cost is None or s.cost is None:
         return []
+    if s.days < 3:
+        return []  # snittet er kunstig lavt før måneden har tre døgn
     if s.to_next > 0.5:
         return []
     raise_needed = s.to_next * 3
