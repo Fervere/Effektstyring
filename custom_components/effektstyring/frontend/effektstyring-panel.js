@@ -798,7 +798,7 @@ class EffektstyringPanel extends HTMLElement {
     for (const d of p.deviations || []) {
       const since = d.since ? ` siden ${clock(new Date(d.since))}` : "";
       const dev = d.deviation !== null && d.deviation !== undefined ? `${d.deviation > 0 ? "+" : ""}${fmt(d.deviation, 1, "°")}` : "";
-      rows.push(`<li data-action="more" data-entity="${esc(d.entity_id)}"><b>${esc(d.name)}</b> ${d.kind === "warm" ? "for varm" : "for kald"} ${dev}${since}<div class="muted small">Avviket har vart lenger enn «Forsinkelse før varsel». Sjekk settpunkt, vindu eller om ovnen er for liten.</div></li>`);
+      rows.push(`<li data-action="more" data-entity="${esc(d.entity_id)}"><b>${esc(d.name)}</b> ${d.kind === "warm" ? "for varm" : "for kald"} ${dev}${since}<div class="muted small">${d.kind === "warm" ? "Ovnen står på selv om rommet er varmt. Sjekk termostaten eller releet." : "Avviket har vart lenger enn «Forsinkelse før varsel». Sjekk vindu eller dør, settpunktet, eller om ovnen er for liten eller ikke slår seg på."}</div></li>`);
     }
     for (const name of p.unavailable || []) rows.push(`<li><b>${esc(name)}</b> har ingen kontakt<div class="muted small">Termostaten svarer ikke (unavailable). Sjekk batteri eller Zigbee/wifi.</div></li>`);
     for (const name of p.failed || []) rows.push(`<li><b>${esc(name)}</b>: siste kommando feilet<div class="muted small">Av eller på gikk ikke gjennom. Prøver igjen ved neste vurdering.</div></li>`);
@@ -1043,7 +1043,7 @@ class EffektstyringPanel extends HTMLElement {
         const tags = [
           mode !== "auto" ? `<span class="tag ${mode === "on" ? "warn" : ""}">${HEATER_MODE[mode].label.toLowerCase()}</span>` : "",
           h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
-          h.alarm ? `<span class="tag warn">avvik</span>` : "",
+          h.alarm ? `<span class="tag warn">avvik</span>` : h.warm_off ? `<span class="tag" title="Varmere enn settpunktet, men ovnen er av: varmen kommer fra noe annet (peis, sol, rommet ved siden av). Ingen alarm.">varmt, ovn av</span>` : "",
           h.door ? `<span class="tag warn" title="Står av til døren eller vinduet har vært lukket i 1 minutt">dør åpen</span>` : h.door_open ? `<span class="tag" title="Slås av etter 2 minutter">dør åpen</span>` : "",
           h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
           this._str(h.entity_id) === "unavailable" ? `<span class="tag bad">borte</span>` : "",

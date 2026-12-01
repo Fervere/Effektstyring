@@ -597,7 +597,7 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `sensor.effektstyring_status` / `_ovner_pa` | Styringen går / er avslått, og antall ovner på |
 | `sensor.effektstyring_snittemperatur` / `_snittavvik` | Snitt for alle ovnene |
 | `sensor.effektstyring_<ovn>_temperatur` / `_settpunkt` / `_avvik` | Per ovn |
-| `binary_sensor.effektstyring_<ovn>_avviksvarsel` | Temperaturavvik over grensen lenge nok |
+| `binary_sensor.effektstyring_<ovn>_avviksvarsel` | For kaldt over grensen lenge nok, eller for varmt mens ovnen står på (termostat eller rele som ikke slår av). For varmt med ovnen av (peis, sol) gir ingen alarm |
 | `sensor.effektstyring_ovner_effekt` / `_ovner_energi` | Alle ovnene (krever effektsensorer) |
 | `sensor.effektstyring_strompris` | Din strømpris nå, alt inkludert (kr/kWh), med oppdeling som attributter |
 | `sensor.effektstyring_strompris_norgespris` / `_strompris_spot` | Samme pris med Norgespris og med spot (med strømstøtte) |

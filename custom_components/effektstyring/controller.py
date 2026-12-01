@@ -1276,7 +1276,9 @@ class RotationController:
         ):
             if cold > 0 and heater.deviation <= -cold:
                 kind = "cold"
-            elif warm > 0 and heater.deviation >= warm:
+            elif warm > 0 and heater.deviation >= warm and self._heating(heater):
+                # For varmt er bare en feil når ovnen står på (termostat eller
+                # rele som ikke slår av). Er den av, kommer varmen fra noe annet.
                 kind = "warm"
 
         if kind != heater.kind:
@@ -1286,6 +1288,16 @@ class RotationController:
         if kind and heater.since is not None:
             delay = timedelta(minutes=float(self.option(OPT_ALARM_DELAY)))
             self._set_alarm(heater, now - heater.since >= delay)
+
+    def _heating(self, heater: Heater) -> bool:
+        """Ovnen står på og trekker strøm (uten effektsensor: står på)."""
+        state = self.hass.states.get(heater.entity_id)
+        if state is None or state.state in ("off", *_MISSING):
+            return False
+        if heater.power_source and heater.power is not None:
+            return heater.power >= 100
+        action = state.attributes.get("hvac_action")
+        return action != "idle" if action else True
 
     def _set_alarm(self, heater: Heater, active: bool) -> None:
         if heater.alarm == active:

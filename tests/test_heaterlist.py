@@ -333,3 +333,24 @@ async def test_fire_alarm_stops_heaters_until_reset(hass, calls, freezer):
     for _ in range(3):
         await step(hass, freezer, entry)
     assert "climate.bad" in on(hass)
+
+
+async def test_warm_alarm_only_when_heater_is_on(hass, calls, freezer):
+    from .conftest import set_heater, set_power
+
+    entry = await setup_list(hass, calls, alarm_delay=0)
+    c = entry.runtime_data
+    # Peisen: rommet er 3,5 over, ovnen er av -> ingen alarm
+    set_heater(hass, "climate.stue", "off", current=24.5, target=21.0)
+    set_power(hass, "sensor.stue_w", 0)
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert not c.heaters["climate.stue"].alarm
+    # Ovnen står på og trekker strøm selv om det er varmt -> alarm
+    set_heater(hass, "climate.stue", "heat", current=24.5, target=21.0)
+    set_power(hass, "sensor.stue_w", 1000)
+    c.heater_list.request = lambda: None  # ikke la listen slå den av
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert c.heaters["climate.stue"].alarm
+    assert c.heaters["climate.stue"].kind == "warm"

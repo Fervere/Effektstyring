@@ -46,6 +46,7 @@ from .const import (
     OPT_SUPPLIER_NAME,
     OPT_TIERS,
     OPT_VAC_DEVICES,
+    OPT_WARM_LIMIT,
     OPT_WATER_DAY_END,
     OPT_WATER_HOURS,
     OPT_WATER_MODE,
@@ -399,6 +400,9 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "blocked": heater.entity_id in blocked,
                 "alarm": heater.alarm,
                 "deviation": heater.deviation,
+                "warm_off": heater.deviation is not None
+                and heater.deviation >= float(c.option(OPT_WARM_LIMIT))
+                and not c._heating(heater),
                 "temperature": heater.temperature,
                 "setpoint": heater.setpoint,
                 "power": heater.power,
