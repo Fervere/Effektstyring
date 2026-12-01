@@ -199,16 +199,16 @@
       },
       "re_vacation": {
         "title": "Ferie",
-        "description": "Termostatene og turene stilles inn på Ferie-fanen. Her velger du det ferien trenger fra Home Assistant.",
+        "description": "Alle ovnene i ovnslisten er alltid med i ferien. Type (ovn eller gulvvarme), hva som skjer og bortetemperatur stiller du på Ferie-fanen. Her velger du det ferien trenger fra Home Assistant, og eventuelt termostater som ikke er i ovnslisten.",
         "data": {
-          "vacation_extra": "Ekstra termostater (gulvvarme)",
+          "vacation_extra": "Termostater utenfor ovnslisten",
           "vacation_calendar": "Kalender",
           "vacation_keyword": "Nøkkelord i tittelen",
           "vacation_persons": "Personer",
           "vacation_proximity": "Avstand fra Proximity"
         },
         "data_description": {
-          "vacation_extra": "Termostater som ikke er med i ovnslisten, f.eks. gulvvarme på badene. Bare ferien styrer dem.",
+          "vacation_extra": "Bare termostater som ikke er i ovnslisten vises her. Har du lagt badene inn som ovner, er de allerede med: sett type Gulvvarme på Ferie-fanen.",
           "vacation_calendar": "Hendelser med nøkkelordet blir turer av seg selv.",
           "vacation_keyword": "Standard «ferie». Store og små bokstaver er det samme.",
           "vacation_persons": "Er noen hjemme i 10 minutter mens ferien står på, avsluttes den og varmen settes tilbake.",

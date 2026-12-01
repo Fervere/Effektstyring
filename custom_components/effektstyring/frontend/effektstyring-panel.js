@@ -434,7 +434,7 @@ class EffektstyringPanel extends HTMLElement {
         this._vacation({ action: "stop" });
         break;
       case "vac-del":
-        this._vacation({ action: "delete", id: data.id });
+        this._vacation({ action: "delete", trip_id: data.id });
         break;
       case "vac-add": {
         const d = this._vacDraftValues();

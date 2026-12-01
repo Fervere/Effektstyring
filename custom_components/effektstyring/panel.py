@@ -786,7 +786,7 @@ def _when(value: Any) -> datetime | None:
         vol.Required("type"): f"{DOMAIN}/vacation",
         vol.Required("entry_id"): str,
         vol.Required("action"): vol.In(["add", "delete", "now", "stop", "device"]),
-        vol.Optional("id"): str,
+        vol.Optional("trip_id"): str,
         vol.Optional("name"): str,
         vol.Optional("start"): str,
         vol.Optional("end"): vol.Any(str, None),
@@ -822,7 +822,7 @@ def ws_vacation(
             return
         vac.add_trip(msg.get("name") or "Ferie", start, end)
     elif action == "delete":
-        vac.delete_trip(msg.get("id") or "")
+        vac.delete_trip(msg.get("trip_id") or "")
     elif action == "now":
         vac.start_now(_when(msg.get("end")))
     elif action == "stop":
@@ -834,10 +834,14 @@ def ws_vacation(
             return
         current = vac.device(entity_id)
         devices = dict(entry.options.get(OPT_VAC_DEVICES) or {})
+        stored = devices.get(entity_id) or {}
+        kind = msg.get("device_type", current["type"])
+        # Bytter type uten egen temperatur: standard for den nye typen (20° gulvvarme)
+        temp = msg.get("temp", stored.get("temp"))
         devices[entity_id] = {
-            "type": msg.get("device_type", current["type"]),
+            "type": kind,
             "action": msg.get("device_action", current["action"]),
-            "temp": msg.get("temp", current["temp"]),
+            **({"temp": temp} if temp is not None else {}),
         }
         hass.config_entries.async_update_entry(
             entry, options={**entry.options, OPT_VAC_DEVICES: devices}

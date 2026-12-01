@@ -168,3 +168,43 @@ async def test_list_heater_off_on_vacation(hass, calls, setpoints, freezer):
     for _ in range(8):
         await step(hass, freezer, entry)
     assert not c.heaters["climate.gang"].vacation_off
+
+
+async def test_change_type_gets_floor_default_temp(hass, calls, hass_ws_client):
+    entry = await setup_list(hass, calls)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "effektstyring/vacation",
+            "entry_id": entry.entry_id,
+            "action": "device",
+            "entity_id": "climate.bad",
+            "device_type": "floor",
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    assert entry.runtime_data.vacation.device("climate.bad")["temp"] == 20
+
+
+async def test_add_and_delete_trip_over_websocket(hass, calls, hass_ws_client):
+    entry = await setup_list(hass, calls)
+    client = await hass_ws_client(hass)
+    base = {"type": "effektstyring/vacation", "entry_id": entry.entry_id}
+    await client.send_json_auto_id(
+        {
+            **base,
+            "action": "add",
+            "name": "Hytta",
+            "start": "2027-01-08T10:00:00",
+            "end": "2027-01-10T12:00:00",
+        }
+    )
+    assert (await client.receive_json())["success"]
+    vac = entry.runtime_data.vacation
+    assert [t.name for t in vac.trips] == ["Hytta"]
+    await client.send_json_auto_id(
+        {**base, "action": "delete", "trip_id": vac.trips[0].id}
+    )
+    assert (await client.receive_json())["success"]
+    assert vac.trips == []

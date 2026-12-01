@@ -199,16 +199,16 @@
       },
       "re_vacation": {
         "title": "Vacation",
-        "description": "Thermostats and trips are set on the Vacation tab. Here you choose what the vacation needs from Home Assistant.",
+        "description": "All heaters in the heater list are always part of the vacation. Type (heater or floor heating), action and vacation temperature are set on the Vacation tab. Here you choose what the vacation needs from Home Assistant, and any thermostats not in the heater list.",
         "data": {
-          "vacation_extra": "Extra thermostats (floor heating)",
+          "vacation_extra": "Thermostats outside the heater list",
           "vacation_calendar": "Calendar",
           "vacation_keyword": "Keyword in the title",
           "vacation_persons": "Persons",
           "vacation_proximity": "Distance from Proximity"
         },
         "data_description": {
-          "vacation_extra": "Thermostats not in the heater list, e.g. bathroom floor heating. Only the vacation controls them.",
+          "vacation_extra": "Only thermostats not in the heater list are shown. If the bathrooms are added as heaters, they are already included: set type Floor heating on the Vacation tab.",
           "vacation_calendar": "Events with the keyword become trips automatically.",
           "vacation_keyword": "Default «ferie». Case does not matter.",
           "vacation_persons": "If someone is home for 10 minutes during the vacation, it ends and the heat is restored.",
