@@ -448,11 +448,10 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "fire": {
             "active": c.fire,
             "since": c.fire_since.isoformat() if c.fire_since else None,
-            "sensors": [c._where(e) for e in c.smoke_active()],
+            "sensors": [c._where(e) for e in c.smoke_active()]
+            + [f"{c._where(e)} {t:.0f} °C" for e, t in c.hot_rooms()],
             "count": len(c.smoke_sensors),
-        }
-        if c.smoke_sensors
-        else None,
+        },
         "list": {
             "budget": c.heater_list.budget,
             "used": round(c.heater_list.used),

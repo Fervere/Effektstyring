@@ -243,7 +243,8 @@
               "need_heat": "Trenger varme under",
               "cold_limit": "Grense for kaldt avvik",
               "warm_limit": "Grense for varmt avvik",
-              "alarm_delay": "Forsinkelse før varsel"
+              "alarm_delay": "Forsinkelse før varsel",
+              "fire_temp": "Brannalarm over"
             },
             "data_description": {
               "list_limit": "Effekt: summen av merkeeffekten. Antall: de N kaldeste. Begge: den som nås først.",
@@ -255,7 +256,8 @@
               "need_heat": "Grader under settpunkt før en ovn slås på.",
               "cold_limit": "Grader under settpunkt. 0 slår av varselet.",
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
-              "alarm_delay": "Avviket må vare så lenge."
+              "alarm_delay": "Avviket må vare så lenge.",
+              "fire_temp": "Måler en termostat så mye i over et minutt, startes brannalarm: lader, ovner og bereder stoppes til du gjenoppretter. 0 slår av."
             },
             "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."
           },
@@ -912,6 +914,9 @@
     },
     "fire_active": {
       "message": "Brannalarm: gjenopprett etter brannalarm først."
+    },
+    "still_hot": {
+      "message": "Et rom er fortsatt over brannfare-grensen."
     }
   }
 }

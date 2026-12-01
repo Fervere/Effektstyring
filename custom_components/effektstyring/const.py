@@ -19,11 +19,13 @@ LEGACY_OPTIONS = (
 
 OPT_COLD_LIMIT = "cold_limit"
 OPT_WARM_LIMIT = "warm_limit"
+OPT_FIRE_TEMP = "fire_temp"  # romtemperatur som gir brannalarm, 0 = av
 OPT_ALARM_DELAY = "alarm_delay"
 OPT_HOUR_LIMIT = "hour_limit"
 
 DEFAULTS = {
     OPT_COLD_LIMIT: 2.0,
+    OPT_FIRE_TEMP: 40.0,
     OPT_WARM_LIMIT: 3.0,
     OPT_ALARM_DELAY: 45,
     OPT_HOUR_LIMIT: 10.0,

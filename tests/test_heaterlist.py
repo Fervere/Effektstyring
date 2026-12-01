@@ -377,3 +377,27 @@ async def test_cooling_rate_learned_when_off(hass, calls, freezer):
     h = c.heaters["climate.kjokken"]
     assert h.cool_n == 1
     assert h.cool_rate == pytest.approx(1.0, abs=0.1)
+
+
+async def test_hot_room_starts_fire_alarm(hass, calls, freezer):
+    from homeassistant.exceptions import HomeAssistantError
+
+    from .conftest import set_heater
+
+    entry = await setup_list(hass, calls)
+    c = entry.runtime_data
+    for _ in range(2):
+        await step(hass, freezer, entry)
+    assert on(hass)
+    set_heater(hass, "climate.gang", "heat", current=41.0, target=21.0)
+    await step(hass, freezer, entry)
+    assert not c.fire  # én måling: venter et minutt
+    await step(hass, freezer, entry)
+    assert c.fire
+    assert on(hass) == []
+    with pytest.raises(HomeAssistantError):
+        await c.async_fire_reset()
+    set_heater(hass, "climate.gang", "off", current=25.0, target=21.0)
+    await step(hass, freezer, entry)
+    await c.async_fire_reset()
+    assert not c.fire

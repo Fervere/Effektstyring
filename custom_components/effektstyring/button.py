@@ -21,8 +21,8 @@ async def async_setup_entry(
     entities: list[ButtonEntity] = [AllOnButton(controller)]
     if controller.load.active:
         entities += [RestoreLoadsButton(controller), SummaryButton(controller)]
-    if controller.smoke_sensors:
-        entities.append(FireResetButton(controller))
+    # Alltid: brannalarm kan også komme fra romtemperaturen
+    entities.append(FireResetButton(controller))
     async_add_entities(entities)
 
 

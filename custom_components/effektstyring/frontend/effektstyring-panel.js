@@ -810,12 +810,12 @@ class EffektstyringPanel extends HTMLElement {
     const f = e.fire;
     if (!f || !f.active) return "";
     const since = f.since ? clock(new Date(f.since)) : "";
-    const still = f.sensors.length ? `Utløst nå: ${esc(f.sensors.join(", "))}.` : "Røykvarslerne er stille.";
+    const still = f.sensors.length ? `Utløst nå: ${esc(f.sensors.join(", "))}.` : "Røykvarslerne er stille, og ingen rom er over brannfare-grensen.";
     const btn = e.entities.fire_reset ? this._button(e.entities.fire_reset, "Gjenopprett etter brannalarm", "mdi:fire-off") : "";
     return `<section class="card wide alarm fire">
       <header><ha-icon icon="mdi:fire-alert"></ha-icon><h2>Brannalarm</h2><span class="chip bad">siden ${since}</span></header>
       <p>Lader, ovner og bereder er slått av, og alle trinn er koblet ut. ${still}</p>
-      ${f.sensors.length ? `<p class="muted small">Gjenoppretting går først når røykvarslerne er stille.</p>` : ""}
+      ${f.sensors.length ? `<p class="muted small">Gjenoppretting går først når røykvarslerne er stille og temperaturen er under grensen.</p>` : ""}
       <div class="controls">${btn}</div>
     </section>`;
   }

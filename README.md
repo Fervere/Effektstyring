@@ -254,11 +254,16 @@ ett varsel (varseltypen «Dør eller vindu åpent»), med navnet og rommet til s
 
 ### Brannalarm
 
-Velg røykvarslerne i samme steg. Går en av dem: laderen stoppes, alle ovner (også «alltid på») og berederen slås av,
+Velg røykvarslerne i samme steg (valgfritt). Går en av dem: laderen stoppes, alle ovner (også «alltid på») og berederen slås av,
 og alle trinn kobles ut. Du får en alarm med hvilken varsler og hvilket rom (området til sensoren eller enheten). Det
 holdes slik til du trykker **Gjenopprett etter brannalarm** på siden (eller
 `button.effektstyring_gjenopprett_brannalarm`), og det går først når røykvarslerne er stille. «Alle på» og
 «Gjenopprett laster» virker ikke under brannalarm.
+
+Brannalarmen starter også av **romtemperaturen**: måler en termostat 40 °C eller mer i over et minutt (Innstillinger
+→ Ovner → «Brannalarm over», 0 slår av). Varselet sier hvilket rom og hvilken temperatur. Gjenoppretting går først
+når temperaturen er under grensen igjen. En termostat med feilmåling kan altså også stoppe huset; da gjenoppretter du
+når målingen er normal.
 
 ### Varsler
 

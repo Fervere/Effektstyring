@@ -59,6 +59,7 @@ from .const import (
     OPT_COLD_LIMIT,
     OPT_CONSUMPTION_TAX,
     OPT_ENOVA,
+    OPT_FIRE_TEMP,
     OPT_FIXED_FEE,
     OPT_FIXED_PRICE,
     OPT_GRID_DAY,
@@ -278,6 +279,7 @@ class RotationController:
         self.fire = False
         self.fire_since: datetime | None = None
         self.vacation = Vacation(self)
+        self._hot_since: datetime | None = None
         configured = entry.data.get(CONF_HEATER_POWER) or {}
         for heater in self.heaters.values():
             heater.power_source = configured.get(heater.entity_id) or find_power_sensor(
@@ -1207,18 +1209,41 @@ class RotationController:
             return name
         return f"{name} ({area.name})"
 
+    def hot_rooms(self) -> list[tuple[str, float]]:
+        """Termostater som måler over brannfare-grensen: [(entitet, °C)]."""
+        limit = float(self.option(OPT_FIRE_TEMP) or 0)
+        if limit <= 0:
+            return []
+        out = []
+        for entity_id in self.vacation.entities():
+            heater = self.heaters.get(entity_id)
+            temp = heater.temperature if heater else self.vacation._temp(entity_id)
+            if temp is not None and temp >= limit:
+                out.append((entity_id, temp))
+        return out
+
     def _check_fire(self, now: datetime) -> None:
         active = self.smoke_active()
-        if not active or self.fire:
+        hot = self.hot_rooms()
+        # Over grensen to målinger på rad (minst et minutt): ikke en enkelt feilmåling
+        if hot and not active:
+            self._hot_since = self._hot_since or now
+            if (now - self._hot_since).total_seconds() < 60:
+                return
+        else:
+            self._hot_since = None
+        if (not active and not hot) or self.fire:
             return
         self.fire = True
         self.fire_since = now
-        names = ", ".join(self._where(e) for e in active)
+        parts = [f"{self._where(e)} er utløst" for e in active]
+        parts += [f"{self._where(e)} måler {t:.0f} °C" for e, t in hot]
+        names = ", ".join(parts)
         if self.load is not None:
-            self.load._event("fire", sensors=active)
+            self.load._event("fire", sensors=active, hot=[e for e, _ in hot])
             self.load._send(
                 "🔥 Brannalarm",
-                f"{names} er utløst. Lader, ovner og bereder er slått av. "
+                f"{names}. Lader, ovner og bereder er slått av. "
                 "Trykk «Gjenopprett etter brannalarm» på Effektstyring-siden når alt er trygt.",
                 priority="alarm",
                 group="fire",
@@ -1232,6 +1257,10 @@ class RotationController:
         if self.smoke_active():
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="smoke_still_active"
+            )
+        if self.hot_rooms():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="still_hot"
             )
         if not self.fire:
             return
