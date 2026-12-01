@@ -27,7 +27,13 @@ MIN_DAYS = 7  # døgn med historikk før prognosen vises
 SEED = 7
 
 
-def _workday(day: date) -> bool:
+Workdays = dict[date, bool] | None
+
+
+def _workday(day: date, workdays: Workdays = None) -> bool:
+    """Arbeidsdag fra arbeidsdag-sensoren (helligdager), ellers mandag–fredag."""
+    if workdays and day in workdays:
+        return workdays[day]
     return day.weekday() < 5
 
 
@@ -59,7 +65,7 @@ def day_totals(hourly: dict[str, dict[str, float]], today: date) -> dict[date, f
 
 
 def hour_profile(
-    hourly: dict[str, dict[str, float]], today: date
+    hourly: dict[str, dict[str, float]], today: date, workdays: Workdays = None
 ) -> dict[bool, dict[int, tuple[float, float | None]]]:
     """Snitt kWh og pris per klokketime, for arbeidsdag (True) og fridag (False).
 
@@ -74,7 +80,7 @@ def hour_profile(
         if local.date() >= today:
             continue
         item = (values.get("house", 0.0), values.get("price"))
-        for key in (_workday(local.date()), None):
+        for key in (_workday(local.date(), workdays), None):
             sums[key].setdefault(local.hour, []).append(item)
 
     def average(rows: dict[int, list]) -> dict[int, tuple[float, float | None]]:
@@ -149,6 +155,7 @@ def tier_forecast(
     tiers: list[float],
     prices: list[float],
     today_rest: float | None = None,
+    workdays: Workdays = None,
 ) -> TierForecast | None:
     """Simuler resten av måneden.
 
@@ -162,7 +169,7 @@ def tier_forecast(
     today = local.date()
     by_type: dict[bool, list[float]] = {True: [], False: []}
     for day, peak in history.items():
-        by_type[_workday(day)].append(peak)
+        by_type[_workday(day, workdays)].append(peak)
     every = [*by_type[True], *by_type[False]]
     for key in (True, False):
         if len(by_type[key]) < 3:
@@ -171,7 +178,7 @@ def tier_forecast(
     remaining = [today + timedelta(days=n) for n in range(1, last_day - today.day + 1)]
     known = [v for d, v in month_peaks.items() if d != today.isoformat()]
     rng = random.Random(SEED)
-    type_mean = _mean(by_type[_workday(today)])
+    type_mean = _mean(by_type[_workday(today, workdays)])
     counts: dict[int, int] = {}
     averages: list[float] = []
     costs: list[float] = []
@@ -181,10 +188,12 @@ def tier_forecast(
         if today_rest is None:
             today_final = today_peak
         else:
-            factor = rng.choice(by_type[_workday(today)]) / max(type_mean, 0.01)
+            factor = rng.choice(by_type[_workday(today, workdays)]) / max(
+                type_mean, 0.01
+            )
             today_final = max(today_peak, today_rest * factor)
         peaks = [*known, today_final]
-        peaks += [rng.choice(by_type[_workday(d)]) for d in remaining]
+        peaks += [rng.choice(by_type[_workday(d, workdays)]) for d in remaining]
         top = sorted(peaks, reverse=True)[:3]
         average = sum(top) / 3
         tier = tier_of(average, tiers)
@@ -222,11 +231,13 @@ class DayForecast:
 
 
 def rest_of_day(
-    profile: dict[bool, dict[int, tuple[float, float | None]]], now: datetime
+    profile: dict[bool, dict[int, tuple[float, float | None]]],
+    now: datetime,
+    workdays: Workdays = None,
 ) -> DayForecast:
     """Forventet kWh for timene etter denne i dag."""
     local = dt_util.as_local(now)
-    prof = profile.get(_workday(local.date()), {})
+    prof = profile.get(_workday(local.date(), workdays), {})
     hours = {h: round(prof[h][0], 3) for h in range(local.hour + 1, 24) if h in prof}
     if not hours:
         return DayForecast()
@@ -253,6 +264,7 @@ def month_energy(
     so_far_cost: float | None,
     totals: dict[date, float],
     fallback_price: float | None,
+    workdays: Workdays = None,
 ) -> EnergyForecast | None:
     """Resten av måneden time for time fra profilen.
 
@@ -274,7 +286,7 @@ def month_energy(
         tzinfo=local.tzinfo,
     )
     # Resten av timen nå regnes som en halv profiltime
-    first = profile[_workday(today)].get(local.hour)
+    first = profile[_workday(today, workdays)].get(local.hour)
     if first:
         part = 1 - local.minute / 60
         kwh += first[0] * part
@@ -284,7 +296,7 @@ def month_energy(
         else:
             cost += first[0] * part * price
     while hour < end:
-        row = profile[_workday(hour.date())].get(hour.hour)
+        row = profile[_workday(hour.date(), workdays)].get(hour.hour)
         if row:
             kwh += row[0]
             price = row[1] if row[1] is not None else fallback_price

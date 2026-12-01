@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 from typing import Any
 
@@ -43,6 +43,7 @@ from .const import (
     CONF_METER_MODE,
     CONF_NORGES_SENSOR,
     CONF_SPOT,
+    CONF_WORKDAY,
     DEFAULTS,
     DOMAIN,
     EVENT_DEVIATION,
@@ -256,6 +257,9 @@ class RotationController:
         self.learn = LearnLog()
         self._tips: tuple[datetime, list[dict[str, Any]]] | None = None
         self._forecast: tuple[datetime, dict[str, Any]] | None = None
+        # Arbeidsdag per dato fra arbeidsdag-sensoren (helligdager), til prognosene
+        self.workdays: dict[date, bool] = {}
+        self._workdays_at: datetime | None = None
         self._hour_seen: tuple[datetime | None, float] = (None, 0.0)
         self._cost_last: datetime | None = None
         self._meter_stale = False
@@ -423,6 +427,11 @@ class RotationController:
     @callback
     def _handle_tick(self, now: datetime) -> None:
         self.refresh()
+        if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
+            self._workdays_at = now
+            self.entry.async_create_background_task(
+                self.hass, self.async_refresh_workdays(), f"{DOMAIN} arbeidsdager"
+            )
         self.heater_list.request()
         # Sjelden nok til å skåne SD-kort
         if now.minute % 5 == 0:
@@ -695,6 +704,37 @@ class RotationController:
         self._tips = (now, result)
         return result
 
+    async def async_refresh_workdays(self) -> None:
+        """Spør arbeidsdag-integrasjonen om de siste 31 og neste 40 døgnene.
+
+        workday.check_date tar helligdager med. Uten sensoren, eller med en
+        sensor fra en annen integrasjon, brukes mandag–fredag.
+        """
+        source = self.data.get(CONF_WORKDAY)
+        if not source or not self.hass.services.has_service("workday", "check_date"):
+            return
+        today = dt_util.now().date()
+        result: dict[date, bool] = {}
+        for n in range(-31, 41):
+            day = today + timedelta(days=n)
+            try:
+                response = await self.hass.services.async_call(
+                    "workday",
+                    "check_date",
+                    {"entity_id": source, "check_date": day.isoformat()},
+                    blocking=True,
+                    return_response=True,
+                )
+            except Exception:  # noqa: BLE001 - annen sensor, eller ikke klar ennå
+                _LOGGER.debug("Fikk ikke arbeidsdag for %s fra %s", day, source)
+                return
+            value = (response or {}).get(source, {}).get("workday")
+            if isinstance(value, bool):
+                result[day] = value
+        if result:
+            self.workdays = result
+            self._forecast = None
+
     def forecast(self, now: datetime | None = None) -> dict[str, Any]:
         """Prognoser for trinnet, resten av dagen og regningen (5 min mellomlager)."""
         now = now or dt_util.utcnow()
@@ -710,8 +750,9 @@ class RotationController:
         hourly = self.cost.hourly
         tiers = parse_numbers(load.option(OPT_TIERS))
         prices = load.tier_prices()
-        profile = hour_profile(hourly, today)
-        day = rest_of_day(profile, now)
+        workdays = self.workdays
+        profile = hour_profile(hourly, today, workdays)
+        day = rest_of_day(profile, now, workdays)
         history = day_peaks(hourly, today)
         # Målerens døgntopper i måneden er riktigere enn timeloggen
         for d, v in load.daily_peaks.items():
@@ -734,7 +775,7 @@ class RotationController:
             }
         }
         tier = tier_forecast(
-            month_peaks, today_peak, now, history, tiers, prices, day.peak
+            month_peaks, today_peak, now, history, tiers, prices, day.peak, workdays
         )
         result["tier"] = tier.as_dict(tiers) if tier else None
         m = self.cost.months.get(month) or {}
@@ -748,6 +789,7 @@ class RotationController:
             so_far_cost,
             day_totals(hourly, today),
             fallback,
+            workdays,
         )
         result["energy"] = None if energy is None else energy.__dict__
         fees = self.monthly_fees()

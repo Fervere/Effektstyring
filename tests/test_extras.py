@@ -1117,3 +1117,34 @@ async def test_forecast_from_controller(hass, full_entry, freezer):
     assert f["day"]["peak_hour"] == 17
     assert f["energy"]["kwh"] == pytest.approx(240 + 22 * 27 - 9.5 * 1.0, abs=3)
     assert f["bill"]["expected"] > f["energy"]["cost"]
+
+
+async def test_workdays_from_workday_service(hass, full_entry, freezer):
+    from homeassistant.core import SupportsResponse
+
+    freezer.move_to("2026-12-20 12:00:00+01:00")
+    calls = []
+
+    async def check(call):
+        day = call.data["check_date"]
+        calls.append(day)
+        holiday = str(day) in ("2026-12-25", "2026-12-26")
+        workday = not holiday and dt_util.parse_date(str(day)).weekday() < 5
+        return {"binary_sensor.arbeidsdag": {"workday": workday}}
+
+    hass.services.async_register(
+        "workday", "check_date", check, supports_response=SupportsResponse.ONLY
+    )
+    c = full_entry.runtime_data
+    await c.async_refresh_workdays()
+    assert len(calls) == 72
+    assert c.workdays[datetime(2026, 12, 25).date()] is False  # fredag, 1. juledag
+    assert c.workdays[datetime(2026, 12, 24).date()] is True
+
+
+def test_forecast_uses_workdays_for_holidays():
+    from custom_components.effektstyring.forecast import _workday
+
+    christmas = datetime(2026, 12, 25).date()
+    assert _workday(christmas) is True
+    assert _workday(christmas, {christmas: False}) is False

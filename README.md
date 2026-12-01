@@ -282,6 +282,8 @@ hver for seg):
 | Nå-kortet (spotavtale) | **I morgen**: de billigste tre timene og den dyreste timen. |
 
 Toppene i historikken er allerede styrt av automatikken, så prognosen regner med at den holder som før.
+Med arbeidsdag-sensor fra Workday-integrasjonen hentes arbeidsdag og fridag for hver dato (også helligdager som
+25. og 26. desember) med `workday.check_date`. Uten den regnes mandag–fredag som arbeidsdager.
 
 Trinn-fanen viser også **Timeforbruk** for i dag og i går: hver time som søyle, døgnets topp (den som teller),
 timen nå som estimat og streken for det timen tåler. De første tre døgnene i måneden viser kortet og Nå-kortet
