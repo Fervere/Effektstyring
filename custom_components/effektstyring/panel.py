@@ -871,6 +871,7 @@ def ws_vacation(
         vol.Optional("lower"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=10)),
         vol.Optional("boost"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=10)),
         vol.Optional("sensor"): vol.Any(str, None),
+        vol.Optional("normal"): vol.All(vol.Coerce(float), vol.Range(min=5, max=35)),
     }
 )
 @websocket_api.require_admin
@@ -891,6 +892,15 @@ def ws_heater_control(
     if entity_id not in entry.runtime_data.heaters:
         connection.send_error(msg["id"], "not_found", "Ukjent ovn")
         return
+    if "normal" in msg:
+        entry.async_create_background_task(
+            hass,
+            entry.runtime_data.async_set_normal(entity_id, msg["normal"]),
+            f"{DOMAIN} settpunkt",
+        )
+        if len(msg) <= 5:  # bare temperaturen: ingen endring i styringen
+            connection.send_result(msg["id"], {})
+            return
     sensor = msg.get("sensor", ...)
     if sensor not in (..., None, "") and hass.states.get(sensor) is None:
         connection.send_error(msg["id"], "not_found", "Fant ikke sensoren")

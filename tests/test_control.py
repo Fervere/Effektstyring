@@ -94,3 +94,30 @@ async def test_external_sensor_boosts_setpoint(hass, calls, temps, freezer):
         await step(hass, freezer, entry)
     assert hass.states.get("climate.stue").state == "off"
     assert hass.states.get("climate.stue").attributes["temperature"] == 21.0
+
+
+async def test_set_normal_from_panel(hass, calls, temps, freezer, hass_ws_client):
+    entry = await setup_list(hass, calls, list_budget_w=5000)
+    c = entry.runtime_data
+    set_heater(hass, "climate.stue", "off", current=22.0, target=21.0)
+    await step(hass, freezer, entry)
+    client = await hass_ws_client(hass)
+    base = {"type": "effektstyring/heater_control", "entry_id": entry.entry_id}
+    # Av og på: settes rett på termostaten
+    await client.send_json_auto_id(
+        {**base, "entity_id": "climate.kjokken", "normal": 22.5}
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 22.5
+    # Senket: det nye vanlige minus senk
+    await set_control(hass, entry, "climate.stue", mode="setpoint", lower=2)
+    await step(hass, freezer, entry)
+    assert c.heaters["climate.stue"].lowered
+    await client.send_json_auto_id(
+        {**base, "entity_id": "climate.stue", "normal": 23.0}
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert c.heaters["climate.stue"].normal == 23.0
+    assert hass.states.get("climate.stue").attributes["temperature"] == 21.0

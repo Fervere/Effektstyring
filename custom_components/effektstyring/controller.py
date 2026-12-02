@@ -1531,6 +1531,30 @@ class RotationController:
                 blocking=True,
             )
 
+    async def async_set_normal(self, entity_id: str, value: float) -> None:
+        """Nytt vanlig settpunkt fra siden (senket/løftet flyttes like mye)."""
+        heater = self.heaters[entity_id]
+        heater.normal = heater.setpoint = value
+        state = self.hass.states.get(entity_id)
+        if heater.managed:
+            if heater.control == "setpoint" and heater.lowered:
+                target = value - heater.lower
+            elif state is not None and state.state != "off":
+                target = self._on_target(heater)
+            else:
+                target = value
+        else:
+            target = value
+        async with self._lock:
+            if entity_id in self.vacation.applied:
+                # Ferien har senket den: det nye settpunktet gjelder når dere kommer hjem
+                self.vacation.applied[entity_id]["setpoint"] = value
+            else:
+                await self._set_temp(heater, target)
+        self.refresh()
+        self.heater_list.request()
+        self._save()
+
     async def async_restore_setpoints(self) -> None:
         """Vanlige settpunkter tilbake (automatikken slått av)."""
         for heater in self.heaters.values():

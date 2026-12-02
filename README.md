@@ -221,6 +221,7 @@ hver har vært på.
 
 | Valg | Virkning |
 |---|---|
+| **Temp** | Det vanlige settpunktet. Er ovnen senket eller løftet nå, flyttes det like mye |
 | **Av og på** (standard) | Effektstyring slår termostaten av og på |
 | **Senk settpunkt** | Termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk» (standard 2°); når den skal på, settes det vanlige tilbake. Termostaten melder temperatur hele tiden og styrer releet selv |
 | **Temperatursensor** | Listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens føler. Når listen vil ha varme, løftes settpunktet med «Løft» (standard 2°), så termostaten varmer selv om dens egen føler synes det er nok. Det løftede settpunktet er en øvre sperre |

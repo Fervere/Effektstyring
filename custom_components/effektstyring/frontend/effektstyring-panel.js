@@ -553,7 +553,7 @@ class EffektstyringPanel extends HTMLElement {
     } else if (kind === "hctl") {
       const msg = { type: "effektstyring/heater_control", entry_id: this.entry.entry_id, entity_id: el.dataset.entity };
       const field = el.dataset.field;
-      if (field === "lower" || field === "boost") {
+      if (field === "lower" || field === "boost" || field === "normal") {
         const n = parseFloat(String(el.value).replace(",", "."));
         if (!Number.isFinite(n)) return;
         msg[field] = n;
@@ -1279,12 +1279,14 @@ class EffektstyringPanel extends HTMLElement {
         const lower = `<input class="vac-temp" type="number" step="0.5" min="0.5" max="10" data-change="hctl" data-entity="${id}" data-field="lower" value="${h.lower}" ${h.control === "setpoint" ? "" : "disabled"}> °`;
         const sensorSel = `<select data-change="hctl" data-entity="${id}" data-field="sensor"><option value="">Termostaten</option>${sensors.map(([sid, name]) => `<option value="${esc(sid)}" ${sid === h.temp_sensor ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
         const boost = `<input class="vac-temp" type="number" step="0.5" min="0.5" max="10" data-change="hctl" data-entity="${id}" data-field="boost" value="${h.boost}" ${h.temp_sensor ? "" : "disabled"}> °`;
-        const now = h.control === "setpoint" || h.temp_sensor ? `<span class="muted small">vanlig ${fmt(h.normal, 1, "°")}${h.lowered ? " · senket nå" : ""}</span>` : "";
-        return `<tr><td>${esc(h.name)}${now ? `<br>${now}` : ""}</td><td>${mode}</td><td>${lower}</td><td>${sensorSel}</td><td>${boost}</td></tr>`;
+        const now = h.lowered ? `<span class="muted small">senket nå</span>` : "";
+        const normal = h.normal ?? h.setpoint;
+        const temp = `<input class="vac-temp" type="number" step="0.5" min="5" max="35" data-change="hctl" data-entity="${id}" data-field="normal" value="${normal ?? ""}"> °`;
+        return `<tr><td>${esc(h.name)}${now ? `<br>${now}` : ""}</td><td>${temp}</td><td>${mode}</td><td>${lower}</td><td>${sensorSel}</td><td>${boost}</td></tr>`;
       })
       .join("");
-    return `<section class="card wide set-card"><header><ha-icon icon="mdi:tune-vertical"></ha-icon><h2>Styring per ovn</h2>${this._infoTip("Av og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.")}</header>
-      <div class="cs-table-wrap"><table class="cs-table vac-dev"><thead><tr><th>Ovn</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th></tr></thead><tbody>${rows}</tbody></table></div>
+    return `<section class="card wide set-card"><header><ha-icon icon="mdi:tune-vertical"></ha-icon><h2>Styring per ovn</h2>${this._infoTip("Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.")}</header>
+      <div class="cs-table-wrap"><table class="cs-table vac-dev"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th></tr></thead><tbody>${rows}</tbody></table></div>
     </section>`;
   }
 
