@@ -217,6 +217,10 @@ hver har vært på.
 
 ### Styring per ovn
 
+Knappen **Temp** ved siden av Automatikk på Ovner-kortet viser − og + ved hver ovn, så du kan stille temperaturen der
+(steg på 0,5°). Trykk igjen for å skjule. Innstillinger-siden er en liste du åpner og lukker per seksjon; det du har
+åpent huskes i nettleseren.
+
 Øverst i Innstillinger velger du for hver ovn:
 
 | Valg | Virkning |

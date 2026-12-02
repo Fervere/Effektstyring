@@ -517,6 +517,44 @@ class EffektstyringPanel extends HTMLElement {
         this._range = Number(data.value);
         this._schedule(true);
         break;
+      case "temp-edit":
+        this._tempEdit = !this._tempEdit;
+        if (!this._tempEdit) this._tempPending = {};
+        this._schedule(true);
+        break;
+      case "tstep": {
+        const h = (this.entry?.heaters || []).find((x) => x.entity_id === data.entity);
+        if (!h) break;
+        this._tempPending = this._tempPending || {};
+        const base = this._tempPending[h.entity_id] ?? h.normal ?? h.setpoint ?? 21;
+        const value = Math.min(35, Math.max(5, Math.round((base + parseFloat(data.delta)) * 2) / 2));
+        this._tempPending[h.entity_id] = value;
+        this._schedule(true);
+        clearTimeout(this._tempTimers?.[h.entity_id]);
+        this._tempTimers = this._tempTimers || {};
+        this._tempTimers[h.entity_id] = setTimeout(() => {
+          this._hass
+            .callWS({ type: "effektstyring/heater_control", entry_id: this.entry.entry_id, entity_id: h.entity_id, normal: value })
+            .then(() => setTimeout(() => this._loadInfo(), 800))
+            .catch((err) => this._toast(err?.message || "Kunne ikke lagre"));
+        }, 700);
+        break;
+      }
+      case "set-toggle": {
+        this._setOpen = this._setOpen || this._loadSetOpen();
+        const name = data.sec;
+        if (this._setOpen.has(name)) this._setOpen.delete(name);
+        else this._setOpen.add(name);
+        try {
+          localStorage.setItem("es-set-open", JSON.stringify([...this._setOpen]));
+        } catch (err) {
+          /* ingen lagring */
+        }
+        this._schedule(true);
+        break;
+      }
+      case "noop":
+        break;
       case "problems":
         this._problemsOpen = !this._problemsOpen;
         this._schedule(true);
@@ -604,7 +642,7 @@ class EffektstyringPanel extends HTMLElement {
 
   _infoTip(text) {
     if (!text) return "";
-    return `<span class="info" tabindex="0" role="button" aria-label="Slik virker det" data-tip="${esc(text)}"><ha-icon icon="mdi:information-outline"></ha-icon></span>`;
+    return `<span class="info" tabindex="0" role="button" data-action="noop" aria-label="Slik virker det" data-tip="${esc(text)}"><ha-icon icon="mdi:information-outline"></ha-icon></span>`;
   }
 
   async _setOption(key, value) {
@@ -1067,7 +1105,14 @@ class EffektstyringPanel extends HTMLElement {
         const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
         return `<div class="heater ${on ? "is-on" : ""}" data-action="more" data-entity="${esc(h.entity_id)}">
           <div class="h-name">${modeBtn}<span class="dot ${on ? "on" : ""}"></span>${esc(h.name)}${tags}</div>
-          <div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>
+          ${
+            this._tempEdit
+              ? (() => {
+                  const normal = this._tempPending?.[h.entity_id] ?? h.normal ?? set;
+                  return `<div class="h-temp h-edit"><span class="muted">${fmt(temp, 1, "°")}</span><button class="tstep" data-action="tstep" data-entity="${esc(h.entity_id)}" data-delta="-0.5" aria-label="Ned">−</button><b>${fmt(normal, 1, "°")}</b><button class="tstep" data-action="tstep" data-entity="${esc(h.entity_id)}" data-delta="0.5" aria-label="Opp">+</button></div>`;
+                })()
+              : `<div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>`
+          }
           <div class="h-dev ${devClass}">${dev === null ? "–" : `${dev > 0 ? "+" : ""}${fmt(dev, 1, "°")}`}</div>
           <div class="h-pow"><div class="pbar"><div style="width:${Math.round(share * 100)}%"></div></div><span>${power !== null && power !== undefined ? kw(power) : on ? "på" : "av"}</span></div>
         </div>`;
@@ -1086,6 +1131,7 @@ class EffektstyringPanel extends HTMLElement {
       ${hint}
       <div class="controls">
         ${this._toggle(e.entities.enabled, "Automatikk")}
+        <button class="btn ${this._tempEdit ? "active" : ""}" data-action="temp-edit" title="Still temperaturen på ovnene"><ha-icon icon="mdi:thermometer"></ha-icon>Temp</button>
         <span class="spacer"></span>
         ${this._str(e.entities.enabled) === "off" ? this._button(e.entities.all_on, "Alle på", "mdi:radiator") : ""}
       </div>
@@ -1254,17 +1300,29 @@ class EffektstyringPanel extends HTMLElement {
         .map((f) => this._optField(sec.name, f, settings.values[f.key], settings))
         .join("");
       const about = this._t(`options.step.init.sections.${sec.name}.description`);
-      return `<section class="card set-card"><header><ha-icon icon="${icons[sec.name] || "mdi:cog"}"></ha-icon><h2>${esc(title)}</h2>${this._infoTip(about)}</header>${
-        top ? `<div class="controls column">${top}</div>` : ""
-      }<div class="opts">${fields}</div></section>`;
+      return this._setSection(sec.name, icons[sec.name] || "mdi:cog", title, about, `${top ? `<div class="controls column">${top}</div>` : ""}<div class="opts">${fields}</div>`);
     });
     return `<div class="settings-page">
       ${this._controlCard(e)}
-      <div class="set-grid">${cards.join("")}</div>
+      <div class="set-grid set-list">${cards.join("")}</div>
       <a class="more-link" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog-outline"></ha-icon>Ovner, sensorer, lader og bereder: Konfigurer på nytt under integrasjonen</a>
     </div>`;
   }
 
+
+  _loadSetOpen() {
+    try {
+      return new Set(JSON.parse(localStorage.getItem("es-set-open") || "[]"));
+    } catch (err) {
+      return new Set();
+    }
+  }
+
+  _setSection(name, icon, title, about, body, wide = false) {
+    this._setOpen = this._setOpen || this._loadSetOpen();
+    const open = this._setOpen.has(name);
+    return `<section class="card set-card fold ${open ? "open" : ""} ${wide ? "wide" : ""}"><header data-action="set-toggle" data-sec="${esc(name)}" role="button" aria-expanded="${open}"><ha-icon icon="${icon}"></ha-icon><h2>${esc(title)}</h2>${this._infoTip(about)}<span class="spacer"></span><ha-icon class="chev" icon="mdi:chevron-down"></ha-icon></header>${open ? `<div class="fold-body">${body}</div>` : ""}</section>`;
+  }
 
   _controlCard(e) {
     const states = this._hass?.states || {};
@@ -1285,9 +1343,7 @@ class EffektstyringPanel extends HTMLElement {
         return `<tr><td>${esc(h.name)}${now ? `<br>${now}` : ""}</td><td>${temp}</td><td>${mode}</td><td>${lower}</td><td>${sensorSel}</td><td>${boost}</td></tr>`;
       })
       .join("");
-    return `<section class="card wide set-card"><header><ha-icon icon="mdi:tune-vertical"></ha-icon><h2>Styring per ovn</h2>${this._infoTip("Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.")}</header>
-      <div class="cs-table-wrap"><table class="cs-table vac-dev"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th></tr></thead><tbody>${rows}</tbody></table></div>
-    </section>`;
+    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.", `<div class="cs-table-wrap"><table class="cs-table vac-dev"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
   }
 
   // ------------------------------------------------------------------ ferie
@@ -3268,7 +3324,20 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .tl.load ha-icon { color: var(--es-warn); }
 .tl.car ha-icon { color: var(--es-car); }
 .settings-page { max-width: 1100px; margin: 0 auto; }
+.set-card.fold > header { cursor: pointer; user-select: none; -webkit-user-select: none; }
+.set-card.fold:not(.open) > header { margin-bottom: 0; }
+.set-card.fold .chev { color: var(--es-muted); transition: transform .15s; }
+.set-card.fold.open .chev { transform: rotate(180deg); }
+.fold-body { margin-top: 10px; }
+.settings-page > .set-card.fold.wide { margin-bottom: 10px; }
+.h-edit { display: flex; align-items: center; gap: 6px; }
+.h-edit b { min-width: 46px; text-align: center; }
+.tstep { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--es-line); background: var(--es-card); color: var(--primary-text-color); font-size: 18px; line-height: 1; cursor: pointer; }
+.tstep:active { background: var(--es-line); }
+.btn.active { color: var(--primary-color); border-color: var(--primary-color); }
 .set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
+.set-grid.set-list { grid-template-columns: 1fr; gap: 10px; max-width: 900px; }
+.settings-page > .set-card.fold.wide { max-width: 900px; box-sizing: border-box; }
 .set-card .controls { margin-top: 12px; gap: 14px; }
 .opts { display: grid; gap: 0; margin-top: 8px; }
 .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--es-line); font-size: 14px; }
