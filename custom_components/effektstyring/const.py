@@ -345,3 +345,8 @@ DEFAULTS.update(
         OPT_VAC_WATER_ON: 6.0,
     }
 )
+
+# Styring per ovn: {ovn: {"mode": "switch"|"setpoint", "lower", "sensor", "boost"}}
+OPT_HEATER_CONTROL = "heater_control"
+HEATER_CONTROLS = ["switch", "setpoint"]
+DEFAULTS[OPT_HEATER_CONTROL] = {}

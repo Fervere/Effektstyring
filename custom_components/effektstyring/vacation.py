@@ -199,6 +199,9 @@ class Vacation:
             return None
 
     def _setpoint(self, entity_id: str) -> float | None:
+        heater = self.rotation.heaters.get(entity_id)
+        if heater is not None and heater.managed and heater.normal is not None:
+            return heater.normal  # ikke det senkede eller løftede settpunktet
         state = self.rotation.hass.states.get(entity_id)
         if state is None:
             return None

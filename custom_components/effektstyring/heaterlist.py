@@ -102,6 +102,17 @@ class HeaterList:
     def is_on(self, entity_id: str) -> bool:
         """Står på (alt annet enn av)."""
         state = self.rotation.hass.states.get(entity_id)
+        if state is None or state.state in ("off", "unavailable", "unknown"):
+            return False
+        heater = self.rotation.heaters.get(entity_id)
+        # Senk-styring: termostaten står på, men listen har senket den = av
+        return not (
+            heater is not None and heater.control == "setpoint" and heater.lowered
+        )
+
+    def is_powered(self, entity_id: str) -> bool:
+        """Termostaten står på (også senket)."""
+        state = self.rotation.hass.states.get(entity_id)
         return state is not None and state.state not in (
             "off",
             "unavailable",
@@ -186,16 +197,18 @@ class HeaterList:
         now = dt_util.utcnow()
         if r.fire:
             # Brannalarm: alle ovner av, også de som står «alltid på»
-            burning = [e for e in r.heaters if self.is_on(e)]
+            burning = [e for e in r.heaters if self.is_powered(e)]
             if burning:
-                await self._set(burning, False, now, "brannalarm")
+                await self._set(burning, False, now, "brannalarm", hard=True)
             return
         # Brannfare i et rom: ovnen der av, også når automatikken er av
         hot = [
-            h.entity_id for h in r.heaters.values() if h.hot and self.is_on(h.entity_id)
+            h.entity_id
+            for h in r.heaters.values()
+            if h.hot and self.is_powered(h.entity_id)
         ]
         if hot:
-            await self._set(hot, False, now, "brannfare")
+            await self._set(hot, False, now, "brannfare", hard=True)
             return
         if not r.enabled:
             return
@@ -204,17 +217,21 @@ class HeaterList:
         on = [heaters[e] for e in self.on if e not in blocked]
 
         # 0. Dør eller vindu åpent, og faste ovner: alltid av slås av, alltid på på
-        door = [h.entity_id for h in on if h.paused]
+        # Helt av (også termostater med senk-styring): dør, ferie, alltid av
+        powered = [
+            h for e, h in heaters.items() if e not in blocked and self.is_powered(e)
+        ]
+        door = [h.entity_id for h in powered if h.paused]
         if door:
-            await self._set(door, False, now, "dør eller vindu åpent")
+            await self._set(door, False, now, "dør eller vindu åpent", hard=True)
             return
-        away = [h.entity_id for h in on if h.vacation_off]
+        away = [h.entity_id for h in powered if h.vacation_off]
         if away:
-            await self._set(away, False, now, "ferie")
+            await self._set(away, False, now, "ferie", hard=True)
             return
-        wrong_off = [h.entity_id for h in on if h.mode == "off"]
+        wrong_off = [h.entity_id for h in powered if h.mode == "off"]
         if wrong_off:
-            await self._set(wrong_off, False, now, "alltid av")
+            await self._set(wrong_off, False, now, "alltid av", hard=True)
             return
         wrong_on = [
             h.entity_id
@@ -316,12 +333,17 @@ class HeaterList:
             self.last_action = "swap"
 
     async def _set(
-        self, entity_ids: list[str], on: bool, now: datetime, reason: str = ""
+        self,
+        entity_ids: list[str],
+        on: bool,
+        now: datetime,
+        reason: str = "",
+        hard: bool = False,
     ) -> None:
         r = self.rotation
         service = SERVICE_TURN_ON if on else SERVICE_TURN_OFF
         async with r._lock:
-            failed = await r.async_command(entity_ids, service)
+            failed = await r.async_command(entity_ids, service, hard=hard)
         for entity_id in entity_ids:
             if entity_id not in failed:
                 self._changed[entity_id] = now

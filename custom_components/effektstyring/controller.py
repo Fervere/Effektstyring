@@ -52,6 +52,7 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     EVENT_DEVIATION,
+    HEATER_CONTROLS,
     HEATER_MODES,
     OPT_AGREEMENT,
     OPT_ALARM_DELAY,
@@ -65,6 +66,7 @@ from .const import (
     OPT_GRID_DAY,
     OPT_GRID_NIGHT,
     OPT_GRID_VAT,
+    OPT_HEATER_CONTROL,
     OPT_HEATER_RATED,
     OPT_HOUR_LIMIT,
     OPT_MARKUP,
@@ -167,6 +169,19 @@ class Heater:
     open_warned: bool = False
     vacation_off: bool = False  # av mens dere er på ferie
     hot: bool = False  # av for brannfare (rommet over grensen)
+    # Styring: «switch» (av og på) eller «setpoint» (senk settpunktet)
+    control: str = "switch"
+    lower: float = 2.0  # grader senket når listen vil ha den av
+    boost: float = 2.0  # grader over settpunktet når listen vil ha den på (med sensor)
+    temp_sensor: str | None = None  # ekstern temperatursensor
+    normal: float | None = None  # det vanlige settpunktet (det du har valgt)
+    lowered: bool = False  # settpunktet er senket av listen
+
+    @property
+    def managed(self) -> bool:
+        """Effektstyring endrer settpunktet (senk eller ekstern sensor)."""
+        return self.control == "setpoint" or bool(self.temp_sensor)
+
     # Nedkjøling når ovnen er av: glidende snitt i grader per time
     cool_rate: float | None = None
     cool_n: int = 0
@@ -356,6 +371,7 @@ class RotationController:
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._handle_stop)
         )
         self.apply_rated()
+        self.apply_control(initial=True)
         self.refresh()
 
     async def _handle_stop(self, _event: Event) -> None:
@@ -383,6 +399,11 @@ class RotationController:
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
         self._hot = dict(data.get("hot") or {})
+        for entity_id, info in (data.get("control") or {}).items():
+            h = self.heaters.get(entity_id)
+            if h is not None and isinstance(info, dict):
+                h.normal = info.get("normal")
+                h.lowered = bool(info.get("lowered"))
         for entity_id, info in self._hot.items():
             if info.get("active") and entity_id in self.heaters:
                 self.heaters[entity_id].hot = True
@@ -445,6 +466,11 @@ class RotationController:
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
             "paused": [h.entity_id for h in self.heaters.values() if h.paused],
+            "control": {
+                h.entity_id: {"normal": h.normal, "lowered": h.lowered}
+                for h in self.heaters.values()
+                if h.managed
+            },
             "hot": self._hot,
             "cooling": {
                 h.entity_id: [h.cool_rate, h.cool_n, h.cool_last]
@@ -527,6 +553,13 @@ class RotationController:
         self._notify()
 
     # ------------------------------------------------------------------ målinger
+
+    def _sensor_value(self, entity_id: str) -> float | None:
+        """Tallverdien til en sensor (f.eks. temperatur), None hvis ukjent."""
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in _MISSING:
+            return None
+        return _number(state.state)
 
     def _power_of(self, entity_id: str) -> float | None:
         """Effekt i watt fra en sensor."""
@@ -1345,12 +1378,17 @@ class RotationController:
             heater.temperature = heater.deviation = None
         else:
             heater.temperature = _number(state.attributes.get("current_temperature"))
+            if heater.temp_sensor:
+                # Ekstern sensor: rommet, ikke termostatens egen føler
+                external = self._sensor_value(heater.temp_sensor)
+                if external is not None:
+                    heater.temperature = external
             setpoint = _number(state.attributes.get("temperature"))
             if setpoint is None:
                 setpoint = _number(state.attributes.get("target_temp_low"))
             # Noen ovner skjuler settpunktet når de er av: behold siste kjente
             if setpoint is not None:
-                heater.setpoint = setpoint
+                self._track_setpoint(heater, setpoint)
             heater.deviation = (
                 round(heater.temperature - heater.setpoint, 2)
                 if heater.temperature is not None and heater.setpoint is not None
@@ -1400,6 +1438,108 @@ class RotationController:
         if kind and heater.since is not None:
             delay = timedelta(minutes=float(self.option(OPT_ALARM_DELAY)))
             self._set_alarm(heater, now - heater.since >= delay)
+
+    def _track_setpoint(self, heater: Heater, target: float) -> None:
+        """Det vanlige settpunktet, også når listen har senket eller løftet det."""
+        vacation = heater.entity_id in self.vacation.applied
+        if not heater.managed or heater.normal is None:
+            heater.normal = target if not vacation else heater.normal or target
+            heater.setpoint = target
+            return
+        if vacation:
+            heater.setpoint = target  # ferien styrer: bortetemperaturen gjelder
+            return
+        ours = (
+            heater.normal,
+            heater.normal - heater.lower,
+            heater.normal + heater.boost,
+        )
+        if all(abs(target - x) > 0.05 for x in ours):
+            heater.normal = target  # endret på termostaten: nytt vanlig settpunkt
+            heater.lowered = False
+        heater.setpoint = heater.normal
+
+    def apply_control(self, initial: bool = False) -> None:
+        """Styring per ovn fra innstillingene; endringer tas i bruk med en gang."""
+        settings = self.option(OPT_HEATER_CONTROL) or {}
+        changed = []
+        for entity_id, heater in self.heaters.items():
+            item = settings.get(entity_id) or {}
+            before = (heater.control, heater.temp_sensor)
+            heater.control = (
+                item.get("mode") if item.get("mode") in HEATER_CONTROLS else "switch"
+            )
+            heater.lower = float(item.get("lower") or 2.0)
+            heater.boost = float(item.get("boost") or 2.0)
+            heater.temp_sensor = item.get("sensor") or None
+            if before != (heater.control, heater.temp_sensor):
+                changed.append(heater)
+        if changed and not initial and self.hass.is_running:
+            self.entry.async_create_background_task(
+                self.hass, self._control_changed(changed), f"{DOMAIN} styring"
+            )
+
+    async def _control_changed(self, heaters: list[Heater]) -> None:
+        """Ny styring for en ovn: still termostaten etter den."""
+        async with self._lock:
+            for heater in heaters:
+                state = self.hass.states.get(heater.entity_id)
+                if state is None or heater.normal is None:
+                    continue
+                if heater.control == "setpoint":
+                    # Termostaten står alltid på; av = senket
+                    if state.state == "off":
+                        heater.lowered = True
+                        await self._climate(heater.entity_id, "turn_on")
+                        await self._set_temp(heater, heater.normal - heater.lower)
+                    else:
+                        heater.lowered = False
+                        await self._set_temp(heater, self._on_target(heater))
+                else:
+                    heater.lowered = False
+                    on = state.state != "off"
+                    await self._set_temp(
+                        heater, self._on_target(heater) if on else heater.normal
+                    )
+        self.heater_list.request()
+        self._save()
+
+    def _on_target(self, heater: Heater, manual: bool = False) -> float:
+        """Settpunktet når ovnen skal varme: løftet med ekstern sensor."""
+        if heater.temp_sensor and not manual:
+            return heater.normal + heater.boost
+        return heater.normal
+
+    async def _climate(self, entity_id: str, service: str) -> None:
+        async with asyncio.timeout(30):
+            await self.hass.services.async_call(
+                "climate", service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            )
+
+    async def _set_temp(self, heater: Heater, value: float | None) -> None:
+        if value is None or heater.entity_id in self.vacation.applied:
+            return
+        state = self.hass.states.get(heater.entity_id)
+        current = _number(state.attributes.get("temperature")) if state else None
+        if current is not None and abs(current - value) < 0.05:
+            return
+        async with asyncio.timeout(30):
+            await self.hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {ATTR_ENTITY_ID: heater.entity_id, "temperature": round(value, 1)},
+                blocking=True,
+            )
+
+    async def async_restore_setpoints(self) -> None:
+        """Vanlige settpunkter tilbake (automatikken slått av)."""
+        for heater in self.heaters.values():
+            if heater.managed and heater.normal is not None:
+                try:
+                    await self._set_temp(heater, heater.normal)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Settpunkt på %s feilet: %s", heater.entity_id, err)
+                heater.lowered = False
 
     def _track_cooling(self, heater: Heater, now: datetime) -> None:
         """Hvor raskt rommet kjøles når ovnen er av (grader per time)."""
@@ -1495,14 +1635,42 @@ class RotationController:
         """Overordnet status."""
         return "running" if self.enabled else "disabled"
 
-    async def async_command(self, entity_ids: list[str], service: str) -> list[str]:
-        """Send kommando til ovnene. Gir de som feilet."""
+    async def async_command(
+        self,
+        entity_ids: list[str],
+        service: str,
+        hard: bool = False,
+        manual: bool = False,
+    ) -> list[str]:
+        """Send kommando til ovnene. Gir de som feilet.
+
+        Senk-styring: av = settpunktet senkes (hard = helt av, f.eks. brann).
+        Ekstern sensor: på = settpunktet løftes så termostaten varmer.
+        """
 
         async def send(entity_id: str) -> str | None:
             state = self.hass.states.get(entity_id)
             if state is None or state.state == STATE_UNAVAILABLE:
                 return entity_id
+            heater = self.heaters.get(entity_id)
             try:
+                if heater is not None and heater.managed and heater.normal is not None:
+                    on = service == SERVICE_TURN_ON
+                    if on:
+                        if state.state == "off":
+                            await self._climate(entity_id, "turn_on")
+                        await self._set_temp(heater, self._on_target(heater, manual))
+                        heater.lowered = False
+                    elif heater.control == "setpoint" and not hard:
+                        if state.state == "off":
+                            await self._climate(entity_id, "turn_on")
+                        await self._set_temp(heater, heater.normal - heater.lower)
+                        heater.lowered = True
+                    else:
+                        await self._climate(entity_id, "turn_off")
+                        await self._set_temp(heater, heater.normal)
+                        heater.lowered = False
+                    return None
                 async with asyncio.timeout(30):
                     await self.hass.services.async_call(
                         "climate",
@@ -1535,6 +1703,7 @@ class RotationController:
                     if e not in blocked and h.mode != "off" and not h.paused
                 ],
                 SERVICE_TURN_ON,
+                manual=True,
             )
         self.refresh()
 
@@ -1565,11 +1734,16 @@ class RotationController:
         self.refresh()
         if enabled:
             self.heater_list.request()
+        else:
+            # Termostatene styrer selv igjen: vanlige settpunkter tilbake
+            async with self._lock:
+                await self.async_restore_setpoints()
         await self._store.async_save(self._as_dict())
 
     @callback
     def async_options_updated(self) -> None:
         """Ta i bruk nye innstillinger uten omstart."""
         self.apply_rated()
+        self.apply_control()
         self.refresh()
         self.heater_list.request()

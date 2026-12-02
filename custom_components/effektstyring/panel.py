@@ -30,6 +30,7 @@ from .const import (
     CONF_SPOT,
     DEFAULTS,
     DOMAIN,
+    HEATER_CONTROLS,
     OPT_AGREEMENT,
     OPT_BATTERY_AUTO,
     OPT_BATTERY_KWH,
@@ -39,6 +40,7 @@ from .const import (
     OPT_GRID_DAY,
     OPT_GRID_NAME,
     OPT_GRID_NIGHT,
+    OPT_HEATER_CONTROL,
     OPT_LIST_FIXED_COUNTS,
     OPT_NORGES_CAP,
     OPT_STABLE_AUTO,
@@ -116,6 +118,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_set_option)
     websocket_api.async_register_command(hass, ws_forget)
     websocket_api.async_register_command(hass, ws_vacation)
+    websocket_api.async_register_command(hass, ws_heater_control)
 
 
 def _clock(value: Any) -> str:
@@ -415,6 +418,12 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "controlled_today": heater.extra_today,
                 "door": heater.paused,
                 "hot": heater.hot,
+                "control": heater.control,
+                "lower": heater.lower,
+                "boost": heater.boost,
+                "temp_sensor": heater.temp_sensor,
+                "normal": heater.normal,
+                "lowered": heater.lowered,
                 "door_open": heater.open_since is not None,
                 "has_openings": bool(heater.openings),
             }
@@ -849,5 +858,58 @@ def ws_vacation(
     c.refresh()
     entry.async_create_background_task(
         hass, vac.async_step(dt_util.utcnow()), f"{DOMAIN} ferie"
+    )
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/heater_control",
+        vol.Required("entry_id"): str,
+        vol.Required("entity_id"): str,
+        vol.Optional("mode"): vol.In(HEATER_CONTROLS),
+        vol.Optional("lower"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=10)),
+        vol.Optional("boost"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=10)),
+        vol.Optional("sensor"): vol.Any(str, None),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_heater_control(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Styring per ovn: av og på eller senk settpunkt, og ekstern sensor."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if (
+        entry is None
+        or entry.domain != DOMAIN
+        or entry.state is not ConfigEntryState.LOADED
+    ):
+        connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
+        return
+    entity_id = msg["entity_id"]
+    if entity_id not in entry.runtime_data.heaters:
+        connection.send_error(msg["id"], "not_found", "Ukjent ovn")
+        return
+    sensor = msg.get("sensor", ...)
+    if sensor not in (..., None, "") and hass.states.get(sensor) is None:
+        connection.send_error(msg["id"], "not_found", "Fant ikke sensoren")
+        return
+    settings = dict(entry.options.get(OPT_HEATER_CONTROL) or {})
+    item = dict(settings.get(entity_id) or {})
+    for key in ("mode", "lower", "boost"):
+        if key in msg:
+            item[key] = msg[key]
+    if sensor is not ...:
+        if sensor:
+            item["sensor"] = sensor
+        else:
+            item.pop("sensor", None)
+    if item.get("mode", "switch") == "switch" and not item.get("sensor"):
+        settings.pop(entity_id, None)  # som før: ingenting lagret
+    else:
+        settings[entity_id] = item
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, OPT_HEATER_CONTROL: settings}
     )
     connection.send_result(msg["id"], {})

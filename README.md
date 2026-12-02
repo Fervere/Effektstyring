@@ -215,6 +215,22 @@ Grafer-fanen viser **Av og på**: én rad per ovn og en for berederen, med perio
 effektsensor regnes som på når de trekker strøm, ellers når termostaten står på. Under står hvor stor andel av tiden
 hver har vært på.
 
+### Styring per ovn
+
+Øverst i Innstillinger velger du for hver ovn:
+
+| Valg | Virkning |
+|---|---|
+| **Av og på** (standard) | Effektstyring slår termostaten av og på |
+| **Senk settpunkt** | Termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk» (standard 2°); når den skal på, settes det vanlige tilbake. Termostaten melder temperatur hele tiden og styrer releet selv |
+| **Temperatursensor** | Listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens føler. Når listen vil ha varme, løftes settpunktet med «Løft» (standard 2°), så termostaten varmer selv om dens egen føler synes det er nok. Det løftede settpunktet er en øvre sperre |
+
+Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår alltid termostaten helt av. Endrer du settpunktet på
+termostaten, blir det nytt vanlig settpunkt. Slås automatikken av, settes de vanlige settpunktene tilbake.
+
+**Tilbake til slik det var:** sett ovnen til «Av og på» og «Termostaten», så settes det vanlige settpunktet tilbake.
+Gjør det før du eventuelt installerer en eldre versjon, så ingen termostat blir stående senket eller løftet.
+
 ### Nedkjøling per rom
 
 Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen
