@@ -104,10 +104,6 @@ from .water_plan import spot_prices
 _LOGGER = logging.getLogger(__name__)
 
 _MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
-FROZEN_JUMP_S = 600  # s etter på der hoppet regnes som frosset måling
-PROBE_AFTER = 2 * 3600  # s av uten ny måling før den slås på for å sjekke
-PROBE_S = 300  # s kort sjekk
-DEFAULT_COOL = 0.4  # °/t før nedkjølingen er lært
 HOT_BACK = 5.0  # grader under grensen før ovnen styres igjen
 HOT_RESUME = 600  # s under det før den styres igjen
 COOL_SETTLE = 600  # s av før nedkjølingen måles (ovnen er fortsatt varm)
@@ -171,18 +167,6 @@ class Heater:
     open_warned: bool = False
     vacation_off: bool = False  # av mens dere er på ferie
     hot: bool = False  # av for brannfare (rommet over grensen)
-    # Termostater som slutter å melde temperatur når de er av
-    raw_temp: float | None = None
-    raw_at: datetime | None = None  # sist temperaturen endret seg
-    off_at: datetime | None = None  # slått av (termostaten)
-    on_at: datetime | None = None
-    frozen_temp: float | None = None  # temperaturen da den ble slått av
-    stale_off: bool = False  # lært: melder ikke temperatur når den er av
-    estimated: bool = False  # temperaturen nå er beregnet
-    probe: bool = False  # slås på kort for å få ny måling
-    off_changed: bool = False  # temperaturen endret seg mens den var av
-    prev_off: bool | None = None
-    probe_quiet: datetime | None = None  # ingen ny sjekk før (rommet er bare stabilt)
     # Nedkjøling når ovnen er av: glidende snitt i grader per time
     cool_rate: float | None = None
     cool_n: int = 0
@@ -399,16 +383,6 @@ class RotationController:
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
         self._hot = dict(data.get("hot") or {})
-        for entity_id, info in (data.get("temps") or {}).items():
-            h = self.heaters.get(entity_id)
-            if h is None or not isinstance(info, dict):
-                continue
-            h.stale_off = bool(info.get("stale_off"))
-            h.raw_temp = info.get("raw")
-            h.frozen_temp = info.get("frozen")
-            for attr in ("raw_at", "off_at"):
-                parsed = dt_util.parse_datetime(str(info.get(attr) or ""))
-                setattr(h, attr, dt_util.as_utc(parsed) if parsed else None)
         for entity_id, info in self._hot.items():
             if info.get("active") and entity_id in self.heaters:
                 self.heaters[entity_id].hot = True
@@ -472,16 +446,6 @@ class RotationController:
             },
             "paused": [h.entity_id for h in self.heaters.values() if h.paused],
             "hot": self._hot,
-            "temps": {
-                h.entity_id: {
-                    "stale_off": h.stale_off,
-                    "raw": h.raw_temp,
-                    "raw_at": h.raw_at.isoformat() if h.raw_at else None,
-                    "off_at": h.off_at.isoformat() if h.off_at else None,
-                    "frozen": h.frozen_temp,
-                }
-                for h in self.heaters.values()
-            },
             "cooling": {
                 h.entity_id: [h.cool_rate, h.cool_n, h.cool_last]
                 for h in self.heaters.values()
@@ -1380,9 +1344,7 @@ class RotationController:
         if not heater.available:
             heater.temperature = heater.deviation = None
         else:
-            heater.temperature = self._room_temperature(
-                heater, state, _number(state.attributes.get("current_temperature")), now
-            )
+            heater.temperature = _number(state.attributes.get("current_temperature"))
             setpoint = _number(state.attributes.get("temperature"))
             if setpoint is None:
                 setpoint = _number(state.attributes.get("target_temp_low"))
@@ -1439,109 +1401,10 @@ class RotationController:
             delay = timedelta(minutes=float(self.option(OPT_ALARM_DELAY)))
             self._set_alarm(heater, now - heater.since >= delay)
 
-    def _room_temperature(
-        self, heater: Heater, state: Any, raw: float | None, now: datetime
-    ) -> float | None:
-        """Temperaturen, også for termostater som fryser målingen når de er av.
-
-        Har ovnen stått av i over en time uten en eneste ny måling, og
-        temperaturen hopper minst 1 grad etter at den er slått på, melder
-        termostaten ikke når den er av. Da beregnes temperaturen fra siste måling
-        og nedkjølingen, og hoppet gir nedkjølingen.
-        """
-        is_off = state.state == "off"
-        was_off = heater.prev_off
-        heater.prev_off = is_off
-        changed = raw is not None and raw != heater.raw_temp
-        if changed:
-            heater.raw_temp = raw
-            heater.raw_at = now
-        if is_off and not was_off:
-            if heater.on_at is not None:
-                self._frozen_check(heater)  # kort på: sjekk med det vi har
-            heater.off_at, heater.on_at = now, None
-            heater.frozen_temp = raw
-            heater.off_changed = False
-        elif is_off and changed and heater.off_at is not None:
-            heater.off_changed = True  # melder mens den er av: ikke frosset
-        elif not is_off and was_off and heater.off_at is not None:
-            heater.on_at = now
-        elif (
-            not is_off
-            and heater.on_at is not None
-            and (now - heater.on_at).total_seconds() >= FROZEN_JUMP_S
-        ):
-            self._frozen_check(heater)
-        if raw is None:
-            return None
-        heater.estimated = False
-        frozen = heater.off_at is not None and not heater.off_changed
-        if frozen and heater.on_at is not None:
-            # På igjen: beregnet til første ferske måling er kommet
-            frozen = heater.raw_at is None or heater.raw_at <= heater.on_at
-        heater.probe = (
-            frozen
-            and is_off
-            and not heater.stale_off
-            and (now - heater.off_at).total_seconds() >= PROBE_AFTER
-            and (heater.probe_quiet is None or now >= heater.probe_quiet)
-        )
-        if heater.stale_off and frozen and heater.frozen_temp is not None:
-            hours = (now - heater.off_at).total_seconds() / 3600
-            rate = heater.cool_rate or DEFAULT_COOL
-            heater.estimated = True
-            return round(max(heater.frozen_temp - rate * hours, 5.0), 1)
-        return raw
-
-    def _frozen_check(self, heater: Heater) -> None:
-        """Ti minutter etter på: var målingen frosset mens ovnen sto av?"""
-        off_at, on_at = heater.off_at, heater.on_at
-        frozen, raw = heater.frozen_temp, heater.raw_temp
-        changed = heater.off_changed
-        heater.off_at = heater.on_at = heater.frozen_temp = None
-        if off_at is None or on_at is None or frozen is None or raw is None:
-            return
-        hours = (on_at - off_at).total_seconds() / 3600
-        jump = frozen - raw
-        if not changed and hours >= 1 and abs(jump) < 0.5:
-            # Samme temperatur etter på: rommet er stabilt, ikke sjekk igjen på 6 t
-            heater.probe_quiet = on_at + timedelta(hours=6)
-        if changed or hours < 1 or abs(jump) < 1.0:
-            return
-        if not heater.stale_off:
-            heater.stale_off = True
-            self.learn.note(
-                "heaters",
-                f"{self._label(heater)}: melder ikke temperatur når av",
-                None,
-                None,
-                "",
-                f"hoppet {-jump:+.1f}° rett etter på, etter {hours:.1f} t av",
-            )
-        if jump > 0:
-            rate = jump / hours
-            heater.cool_rate = round(
-                rate
-                if heater.cool_rate is None
-                else 0.7 * heater.cool_rate + 0.3 * rate,
-                3,
-            )
-            heater.cool_n += 1
-            heater.cool_last = round(rate, 2)
-
-    def _label(self, heater: Heater) -> str:
-        return self.load.name(heater.entity_id) if self.load else heater.entity_id
-
     def _track_cooling(self, heater: Heater, now: datetime) -> None:
         """Hvor raskt rommet kjøles når ovnen er av (grader per time)."""
         temp = heater.temperature
-        disturbed = (
-            heater.held_off
-            or self.fire
-            or self.vacation.away_now(now)
-            or heater.estimated
-            or heater.stale_off
-        )
+        disturbed = heater.held_off or self.fire or self.vacation.away_now(now)
         if temp is None or not heater.available or disturbed:
             heater.off_since = heater.cool_episode = None
             return

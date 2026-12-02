@@ -215,19 +215,6 @@ Grafer-fanen viser **Av og på**: én rad per ovn og en for berederen, med perio
 effektsensor regnes som på når de trekker strøm, ellers når termostaten står på. Under står hvor stor andel av tiden
 hver har vært på.
 
-### Termostater som ikke melder temperatur når de er av
-
-Noen termostater (ofte gulvvarme) sender ingen ny temperatur mens de står av, og viser siste verdi hele natten.
-Effektstyring tar hånd om det selv:
-
-- Har en ovn stått av i over 2 timer uten en eneste ny måling, slår listen den på en kort stund for å få en ny.
-  Er rommet varmt nok, går den av igjen etter 5 minutter. Viser den samme temperatur etterpå, er rommet bare stabilt,
-  og den sjekkes ikke igjen på 6 timer.
-- Hopper temperaturen minst 1 grad rett etter på (etter over en time av uten nye målinger), merkes termostaten som
-  «melder ikke temperatur når av». Hoppet gir også hvor raskt rommet kjøles.
-- For slike termostater beregnes temperaturen mens de er av (siste måling minus nedkjølingen), og ovnen får merket
-  **beregnet**. Da slås den på når rommet trolig er kaldt, og den ekte målingen tar over så snart den kommer.
-
 ### Nedkjøling per rom
 
 Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen
