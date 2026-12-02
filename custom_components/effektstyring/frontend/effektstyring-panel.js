@@ -1045,6 +1045,7 @@ class EffektstyringPanel extends HTMLElement {
           mode !== "auto" ? `<span class="tag ${mode === "on" ? "warn" : ""}">${HEATER_MODE[mode].label.toLowerCase()}</span>` : "",
           h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
           h.alarm ? `<span class="tag warn">avvik</span>` : h.warm_off ? `<span class="tag" title="Varmere enn settpunktet, men ovnen er av: varmen kommer fra noe annet (peis, sol, rommet ved siden av). Ingen alarm.">varmt, ovn av</span>` : "",
+          h.estimated ? `<span class="tag" title="Termostaten melder ikke temperatur når den er av. Temperaturen er beregnet fra siste måling og nedkjølingen${h.cool_rate ? ` (−${fmt(h.cool_rate, 2)}°/t)` : ""}.">beregnet</span>` : "",
           h.hot ? `<span class="tag bad" title="Over brannfare-grensen: ovnen er slått av">brannfare</span>` : "",
           h.door ? `<span class="tag warn" title="Står av til døren eller vinduet har vært lukket i 1 minutt">dør åpen</span>` : h.door_open ? `<span class="tag" title="Slås av etter 2 minutter">dør åpen</span>` : "",
           h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,

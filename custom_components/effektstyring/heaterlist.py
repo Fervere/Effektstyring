@@ -137,6 +137,13 @@ class HeaterList:
     def needs_heat(self, heater: Heater) -> bool:
         """Under settpunkt med minst terskelen."""
         need = float(self.rotation.option(OPT_NEED))
+        if (
+            heater.mode == "auto"
+            and not heater.held_off
+            and heater.available
+            and heater.probe
+        ):
+            return True  # ingen ny måling på lenge: slå på kort for å sjekke
         return (
             heater.mode == "auto"
             and not heater.held_off

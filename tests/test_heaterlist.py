@@ -401,3 +401,43 @@ async def test_hot_room_turns_off_only_that_heater(hass, calls, freezer):
     for _ in range(12):
         await step(hass, freezer, entry)
     assert not c.heaters["climate.gang"].hot
+
+
+async def test_thermostat_that_freezes_when_off(hass, calls, freezer):
+    """Gulvvarme som ikke melder temperatur når den er av."""
+    from .conftest import set_heater
+
+    entry = await setup_list(hass, calls, list_budget_w=1000)
+    c = entry.runtime_data
+    for e in ("climate.stue", "climate.kjokken", "climate.gang"):
+        await c.async_set_mode(e, "off")
+    bad = c.heaters["climate.bad"]
+
+    def thermostat(real):
+        # Melder bare temperatur når den står på
+        st = hass.states.get("climate.bad")
+        cur = st.attributes.get("current_temperature")
+        set_heater(
+            hass,
+            "climate.bad",
+            st.state,
+            current=cur if st.state == "off" else real,
+            target=24.0,
+        )
+
+    set_heater(hass, "climate.bad", "heat", current=24.5, target=24.0)
+    await step(hass, freezer, entry)
+    set_heater(hass, "climate.bad", "off", current=24.5, target=24.0)
+    await step(hass, freezer, entry)
+    # Av i 2 timer med samme måling: slås på for å sjekke, og ekte måling kommer
+    for _ in range(135):
+        thermostat(20.0)
+        await step(hass, freezer, entry, seconds=60)
+    assert bad.stale_off
+    assert bad.cool_rate == pytest.approx(4.5 / 2.0, abs=0.3)
+    # Neste gang den er av: temperaturen beregnes og synker
+    set_heater(hass, "climate.bad", "off", current=24.5, target=24.0)
+    await step(hass, freezer, entry, seconds=60)
+    await step(hass, freezer, entry, seconds=3600)
+    assert bad.estimated
+    assert bad.temperature < 24.5
