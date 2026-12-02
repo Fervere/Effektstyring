@@ -208,3 +208,36 @@ async def test_add_and_delete_trip_over_websocket(hass, calls, hass_ws_client):
     )
     assert (await client.receive_json())["success"]
     assert vac.trips == []
+
+
+async def test_floor_heating_is_shown_and_counted(hass, calls, setpoints, freezer):
+    from custom_components.effektstyring.panel import _entry_info
+
+    freezer.move_to("2026-12-04 08:00:00+01:00")
+    set_heater(hass, FLOOR, "heat", current=22.0, target=23.0)
+    hass.states.async_set(
+        FLOOR, "heat", {**hass.states.get(FLOOR).attributes, "hvac_action": "heating"}
+    )
+    hass.states.async_set(
+        "sensor.bad_gulv_effekt",
+        "800",
+        {"unit_of_measurement": "W", "device_class": "power"},
+    )
+    entry = await setup_list(
+        hass,
+        calls,
+        data={
+            "vacation_extra": [FLOOR],
+            "heater_power": {FLOOR: "sensor.bad_gulv_effekt"},
+        },
+    )
+    c = entry.runtime_data
+    assert c.floors == {FLOOR: "sensor.bad_gulv_effekt"}
+    assert FLOOR not in c.heaters
+    assert c.consumers()[FLOOR][0] == "sensor.bad_gulv_effekt"
+    info = _entry_info(hass, entry)
+    floor = info["floors"][0]
+    assert floor["entity_id"] == FLOOR
+    assert floor["action"] == "heating"
+    assert floor["temperature"] == 22.0
+    assert not floor["vacation"]

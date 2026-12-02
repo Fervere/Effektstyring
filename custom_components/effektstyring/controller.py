@@ -48,6 +48,7 @@ from .const import (
     CONF_OPENINGS,
     CONF_SMOKE,
     CONF_SPOT,
+    CONF_VAC_EXTRA,
     CONF_WORKDAY,
     DEFAULTS,
     DOMAIN,
@@ -304,6 +305,12 @@ class RotationController:
             heater.power_source = configured.get(heater.entity_id) or find_power_sensor(
                 hass, heater.entity_id
             )
+        # Gulvvarme som styrer seg selv (bare ferien rører dem): {entitet: effektsensor}
+        self.floors: dict[str, str | None] = {
+            entity_id: configured.get(entity_id) or find_power_sensor(hass, entity_id)
+            for entity_id in entry.data.get(CONF_VAC_EXTRA) or []
+            if entity_id not in self.heaters
+        }
         self.enabled = True
         self.energy_today = 0.0  # kWh for alle ovner
         self.command_failures: list[str] = []
@@ -759,6 +766,10 @@ class RotationController:
             if heater.power_source:
                 name = load.name(heater.entity_id) if load else heater.entity_id
                 out[heater.entity_id] = (heater.power_source, name)
+        for entity_id, source in self.floors.items():
+            if source:
+                name = load.name(entity_id) if load else entity_id
+                out[entity_id] = (source, name)
         if load is not None and load.water.power_source:
             out["water"] = (load.water.power_source, "Bereder")
         if load is not None and load.charger_power_source:

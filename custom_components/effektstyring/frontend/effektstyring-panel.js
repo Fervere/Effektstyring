@@ -517,6 +517,10 @@ class EffektstyringPanel extends HTMLElement {
         this._range = Number(data.value);
         this._schedule(true);
         break;
+      case "saved-mode":
+        this._savedMode = data.value;
+        this._schedule(true);
+        break;
       case "temp-edit":
         this._tempEdit = !this._tempEdit;
         if (!this._tempEdit) this._tempPending = {};
@@ -1119,6 +1123,7 @@ class EffektstyringPanel extends HTMLElement {
         </div>`;
       })
       .join("");
+    const floors = this._floorRows(e);
     const noPower = e.heaters.filter((h) => !h.power_source);
     const hint = noPower.length
       ? `<a class="hint" href="/config/repairs" target="_top"><ha-icon icon="mdi:flash-alert-outline"></ha-icon><span>${esc(noPower.map((h) => h.name).join(", "))} mangler effektsensor. Uten den brukes merkeeffekt, og listen blir mindre nøyaktig. <b>Legg til</b></span></a>`
@@ -1128,7 +1133,7 @@ class EffektstyringPanel extends HTMLElement {
       <div class="groups"><div class="group active list">
         <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}</span></div>
         ${rows}
-      </div></div>
+      </div>${floors}</div>
       ${hint}
       <div class="controls">
         ${this._toggle(e.entities.enabled, "Automatikk")}
@@ -1137,6 +1142,46 @@ class EffektstyringPanel extends HTMLElement {
         ${this._str(e.entities.enabled) === "off" ? this._button(e.entities.all_on, "Alle på", "mdi:radiator") : ""}
       </div>
     </section>`;
+  }
+
+  // Gulvvarme som styrer seg selv: bare visning (ferien styrer dem)
+  _floorRows(e) {
+    const list = e.floors || [];
+    if (!list.length) return "";
+    const rows = list
+      .map((f) => {
+        const s = this._state(f.entity_id);
+        const a = s?.attributes || {};
+        const temp = num(a.current_temperature) ?? f.temperature;
+        const set = num(a.temperature) ?? f.setpoint;
+        const state = s?.state;
+        const off = !state || ["off", "unavailable", "unknown"].includes(state);
+        const power = f.power_source ? this._val(f.power_source) : null;
+        const action = a.hvac_action ?? f.action;
+        const heating = off ? false : power !== null ? power >= 100 : action ? action === "heating" : true;
+        const dev = temp !== null && temp !== undefined && set !== null && set !== undefined ? temp - set : null;
+        const tags = [
+          f.vacation ? `<span class="tag warn" title="Ferien har senket eller slått av termostaten">ferie</span>` : "",
+          state === "off" ? `<span class="tag">av</span>` : "",
+          state === "unavailable" ? `<span class="tag bad">borte</span>` : "",
+          f.power_source ? "" : `<span class="tag" title="Uten effektsensor vises «varmer» fra termostatens egen melding">uten W</span>`,
+        ].join("");
+        const max = Math.max(power || 0, 1500);
+        const share = power !== null ? Math.min(power / max, 1) : heating ? 0.15 : 0;
+        const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
+        return `<div class="heater ${heating ? "is-on" : ""}" data-action="more" data-entity="${esc(f.entity_id)}">
+          <div class="h-name"><span class="dot ${heating ? "on" : ""}" title="${heating ? "Varmer" : "Varmer ikke"}"></span><span class="h-label">${esc(f.name)}</span></div>
+          <div class="h-tags">${tags}</div>
+          <div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>
+          <div class="h-dev ${devClass}">${dev === null ? "–" : `${dev > 0 ? "+" : ""}${fmt(dev, 1, "°")}`}</div>
+          <div class="h-pow"><div class="pbar"><div style="width:${Math.round(share * 100)}%"></div></div><span>${power !== null ? kw(power) : heating ? "varmer" : off ? "av" : "hviler"}</span></div>
+        </div>`;
+      })
+      .join("");
+    return `<div class="group list self">
+        <div class="g-head"><b>Styrer seg selv</b><span class="muted">gulvvarme, bare ferien rører dem</span>${this._infoTip("Termostatene regulerer selv og telles ikke i listen. Prikken lyser når de varmer (fra effektsensoren, eller termostatens egen melding uten sensor). Ferien senker dem før avreise og varmer opp før hjemkomst. Legges til under Konfigurer på nytt → Ferie.")}</div>
+        ${rows}
+      </div>`;
   }
 
   // ------------------------------------------------------------------ kort: grenser
@@ -1487,6 +1532,7 @@ class EffektstyringPanel extends HTMLElement {
     for (const h of e.heaters) {
       ids.push(h.entity_id, e.entities[`${h.entity_id}_temperature`], e.entities[`${h.entity_id}_setpoint`], h.power_source);
     }
+    for (const f of e.floors || []) ids.push(f.entity_id, f.power_source);
     return [...new Set(ids.filter(Boolean))];
   }
 
@@ -1581,6 +1627,15 @@ class EffektstyringPanel extends HTMLElement {
         bands: e.sources.water_power ? this._powerBands(e.sources.water_power, hours) : this._onBands(e.sources.water_heater, hours),
       });
     }
+    // Uten effektsensor står termostaten på «varme» hele tiden, så bare de med sensor vises
+    (e.floors || []).filter((f) => f.power_source).forEach((f, i) => {
+      rows.push({
+        name: f.name,
+        color: COLORS.b,
+        sep: i === 0,
+        bands: this._powerBands(f.power_source, hours),
+      });
+    });
     if (!rows.length) return `<div class="nodata">Ingen ovner</div>`;
     const w = this._chartWidth();
     const narrow = w < 500;
@@ -1588,13 +1643,18 @@ class EffektstyringPanel extends HTMLElement {
     const rowH = 20;
     const top = 4;
     const axis = 22;
-    const height = top + rows.length * rowH + axis;
+    const sepAt = rows.findIndex((r) => r.sep);
+    const gap = sepAt > 0 ? 10 : 0;
+    const rowY = (i) => top + i * rowH + (sepAt > 0 && i >= sepAt ? gap : 0);
+    const bottomY = top + rows.length * rowH + gap;
+    const height = bottomY + axis;
     const end = Date.now();
     const start = end - hours * 3600 * 1000;
     const x = (ts) => label + ((Math.max(ts, start) - start) / (end - start)) * (w - label - 8);
     let svg = "";
     rows.forEach((r, i) => {
-      const y = top + i * rowH;
+      const y = rowY(i);
+      if (r.sep && i > 0) svg += `<line x1="4" x2="${w - 8}" y1="${y - gap / 2}" y2="${y - gap / 2}" class="oo-sep"/>`;
       svg += `<rect x="${label}" y="${y + 3}" width="${w - label - 8}" height="${rowH - 6}" rx="3" class="oo-track"/>`;
       svg += `<text x="${label - 8}" y="${y + rowH / 2 + 4}" class="axis oo-name" text-anchor="end">${esc(r.name.length > (narrow ? 12 : 22) ? r.name.slice(0, narrow ? 11 : 21) + "…" : r.name)}</text>`;
       let onMs = 0;
@@ -1614,7 +1674,7 @@ class EffektstyringPanel extends HTMLElement {
       const d = new Date(ts);
       if (step === 24 ? d.getHours() !== 0 : d.getHours() % step !== 0) continue;
       const xx = x(ts);
-      svg += `<line x1="${xx}" x2="${xx}" y1="${top}" y2="${top + rows.length * rowH}" class="oo-grid"/><text x="${xx}" y="${height - 6}" class="axis" text-anchor="middle">${step === 24 ? d.toLocaleDateString("nb-NO", { weekday: "short" }) : String(d.getHours()).padStart(2, "0")}</text>`;
+      svg += `<line x1="${xx}" x2="${xx}" y1="${top}" y2="${bottomY}" class="oo-grid"/><text x="${xx}" y="${height - 6}" class="axis" text-anchor="middle">${step === 24 ? d.toLocaleDateString("nb-NO", { weekday: "short" }) : String(d.getHours()).padStart(2, "0")}</text>`;
     }
     const shares = rows.map((r) => `<span><i style="background:${r.color}"></i>${esc(r.name)} ${fmt(r.share * 100, 0)} %</span>`).join("");
     return `<div class="chart"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Av og på">${svg}</svg>
@@ -1763,7 +1823,7 @@ class EffektstyringPanel extends HTMLElement {
       ${e.charging ? card("mdi:ev-station", "Ladestrøm", this._lineChart("g_amps", amps, h, { unit: "A", height: 160, markers, format: (val) => fmt(val, 0, "A") }), "streker nederst: justeringer (grønn opp, gul ned)") : ""}
       ${e.entities.hour_energy ? card("mdi:chart-bar", "Timeforbruk", this._hourBars(e, h)) : ""}
       ${e.tariff ? this._cardMonth(e) : ""}
-      ${card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), "når ovnene og berederen har stått på")}
+      ${card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), `når ovnene og berederen har stått på${(e.floors || []).some((f) => f.power_source) ? ", gulvvarmen under streken" : ""}`)}
       ${e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) })) : ""}
       ${water.length ? card("mdi:water-boiler", "Bereder", this._lineChart("g_water", water, h, { unit: "W", height: 150, bands: this._onBands(e.sources.water_heater, h) }), "skravert = på") : ""}
       ${heaterCharts ? card("mdi:radiator", "Ovner: temperatur og settpunkt", heaterCharts) : ""}
@@ -2540,22 +2600,43 @@ class EffektstyringPanel extends HTMLElement {
   _cardNorges(e) {
     const c = e.cost;
     if (!c) return "";
-    const col = (title, b) =>
-      b
-        ? b.saved === null || b.saved === undefined
-          ? `<div class="cost-col"><span>${title}</span><b>–</b><small>${fmt(b.kwh, 0, "kWh")} · Norgespris ${fmt(b.norges, 0, "kr")}</small></div>`
-          : `<div class="cost-col"><span>${title}</span><b class="${b.saved >= 0 ? "pos" : "neg"}">${b.saved >= 0 ? "spart " : "tapt "}${fmt(Math.abs(b.saved), 0, "kr")}</b><small>${fmt(b.kwh, 0, "kWh")} · Norgespris ${fmt(b.norges, 0, "kr")} · spot ${fmt(b.spot, 0, "kr")}</small></div>`
-        : `<div class="cost-col"><span>${title}</span><b>–</b><small>ingen data ennå</small></div>`;
+    const kr = (v) => fmt(v, 0, "kr");
+    const signed = (v) => `<b class="${v >= 0 ? "pos" : "neg"}">${v >= 0 ? "" : "−"}${kr(Math.abs(v))}</b>`;
+    const col = (title, b) => {
+      if (!b) return `<div class="cost-col"><span>${title}</span><b>–</b><small>ingen data ennå</small></div>`;
+      if (b.saved === null || b.saved === undefined)
+        return `<div class="cost-col"><span>${title}</span><b>–</b><small>${fmt(b.kwh, 0, "kWh")} · Norgespris ${kr(b.norges)}</small></div>`;
+      const raw = b.raw !== null && b.raw !== undefined;
+      const rows = [
+        ["Norgespris", `<b>${kr(b.norges)}</b>`],
+        ["Spot med strømstøtte", `<b>${kr(b.spot)}</b>`],
+        ["Spot uten støtte", raw ? `<b>${kr(b.raw)}</b>` : "<b>–</b>"],
+        ["Strømstøtten", raw ? `<b>${kr(b.support)}</b>` : "<b>–</b>"],
+        ["Spart mot spot med støtte", signed(b.saved)],
+        ["Spart mot spot uten støtte", raw ? signed(b.saved_raw) : "<b>–</b>"],
+      ]
+        .map(([l, v]) => `<div><span>${l}</span>${v}</div>`)
+        .join("");
+      const note = !raw
+        ? "uten støtte telles fra versjon 3.24"
+        : b.raw_partial
+          ? `uten støtte gjelder ${fmt(b.raw_kwh, 0, "kWh")} av ${fmt(b.kwh, 0, "kWh")} (telles fra 3.24)`
+          : "";
+      return `<div class="cost-col"><span>${title}</span><b class="${b.saved >= 0 ? "pos" : "neg"}">${b.saved >= 0 ? "spart " : "tapt "}${kr(Math.abs(b.saved))}</b><small>${fmt(b.kwh, 0, "kWh")} · mot spot med strømstøtte</small>
+        <div class="cc-rows">${rows}</div>${note ? `<small>${esc(note)}</small>` : ""}</div>`;
+    };
     let spotLine = "Spotprisen er ikke tilgjengelig";
     const ps = c.prices?.spot?.total;
+    const pr = c.prices?.spot_raw?.total;
     const pn = c.prices?.norgespris?.total;
     if (ps !== undefined && ps !== null && pn !== undefined && pn !== null) {
       const d = Math.abs(ps - pn) * 100;
-      spotLine = `Nå, alt inkludert: spot ${fmt(ps, 2)} kr/kWh, Norgespris ${fmt(pn, 2)} kr/kWh (${ps > pn ? `Norgespris sparer ${fmt(d, 0)} øre/kWh` : `Norgespris er ${fmt(d, 0)} øre/kWh dyrere`})`;
+      const sup = pr !== undefined && pr !== null ? (pr - ps) * 100 : null;
+      spotLine = `Nå, alt inkludert: Norgespris ${fmt(pn, 2)} kr/kWh, spot med støtte ${fmt(ps, 2)}${pr !== undefined && pr !== null ? `, spot uten støtte ${fmt(pr, 2)}` : ""} kr/kWh. ${ps > pn ? `Norgespris sparer ${fmt(d, 0)} øre/kWh` : `Norgespris er ${fmt(d, 0)} øre/kWh dyrere`}${sup !== null ? (sup > 0.05 ? `, strømstøtten er ${fmt(sup, 0)} øre/kWh nå` : ", ingen strømstøtte nå (spot under terskelen)") : ""}`;
     }
     const capLeft = c.month && c.cap > 0 ? c.cap - c.month.kwh : null;
     return `<section class="card wide">
-      <header><ha-icon icon="mdi:cash-multiple"></ha-icon><h2>Norgespris mot spotpris</h2><span class="muted">hele prisen per kWh, med strømstøtte for spot</span></header>
+      <header><ha-icon icon="mdi:cash-multiple"></ha-icon><h2>Norgespris, spot og strømstøtte</h2><span class="muted">hele prisen per kWh, alt inkludert</span>${this._infoTip("Norgespris er det du betaler (opp til taket). Spot med strømstøtte er hva samme forbruk hadde kostet med spotpris, der staten dekker en andel av spotprisen over terskelen (⚙ → Staten). Spot uten støtte er ren spotpris. Strømstøtten er forskjellen mellom de to. Alt med nettleie, avgifter og mva, regnet hvert minutt.")}</header>
       <p class="muted small">${esc(spotLine)}${capLeft !== null ? ` · ${fmt(Math.max(0, capLeft), 0, "kWh")} igjen av taket denne måneden` : ""}</p>
       <div class="cost-cols">${col("I dag", c.today)}${col("Denne måneden", c.month)}${col("Forrige måned", c.last_month)}</div>
       ${this._savedChart(c)}
@@ -2566,8 +2647,11 @@ class EffektstyringPanel extends HTMLElement {
     const now = new Date();
     const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const values = {};
-    for (const [d, v] of Object.entries(c.days || {})) if (v.saved !== null && v.saved !== undefined) values[Number(d.slice(8, 10))] = v;
-    if (!Object.keys(values).length) return `<div class="nodata">Søylene per døgn kommer når det er målt en stund</div>`;
+    const raw = this._savedMode === "raw";
+    const field = raw ? "saved_raw" : "saved";
+    for (const [d, v] of Object.entries(c.days || {})) if (v[field] !== null && v[field] !== undefined) values[Number(d.slice(8, 10))] = { ...v, saved: v[field] };
+    const modeBtns = `<div class="seg-btns saved-seg"><button class="${raw ? "" : "active"}" data-action="saved-mode" data-value="spot">Mot spot med støtte</button><button class="${raw ? "active" : ""}" data-action="saved-mode" data-value="raw">Mot spot uten støtte</button></div>`;
+    if (!Object.keys(values).length) return `${modeBtns}<div class="nodata">${raw ? "Spot uten støtte telles fra versjon 3.24. Søylene kommer i morgen." : "Søylene per døgn kommer når det er målt en stund"}</div>`;
     const w = this._chartWidth();
     const height = 160;
     const left = 40;
@@ -2594,8 +2678,8 @@ class EffektstyringPanel extends HTMLElement {
       if (d === 1 || d % 5 === 0) svg += `<text x="${xPos + step / 2}" y="${height - 6}" class="axis" text-anchor="middle">${d}</text>`;
     }
     this._charts.saved = { kind: "bar", bars, step, left, right, w };
-    return `<div class="chart" data-chart="saved"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Spart per døgn">${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
-      <div class="legend"><span><i class="sw-pos"></i>Spart med Norgespris</span><span><i class="sw-neg"></i>Dyrere enn spot</span></div></div>`;
+    return `${modeBtns}<div class="chart" data-chart="saved"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Spart per døgn">${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
+      <div class="legend"><span><i class="sw-pos"></i>Spart med Norgespris</span><span><i class="sw-neg"></i>Dyrere enn spot${raw ? " uten støtte" : ""}</span></div></div>`;
   }
 
   _cardHourUse(e) {
@@ -2925,6 +3009,7 @@ function bucket(points, t0, t1, count) {
 const CSS = `
 .oo-track { fill: var(--es-line); opacity: .45; }
 .oo-grid { stroke: var(--es-line); stroke-width: 1; }
+.oo-sep { stroke: var(--es-muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
 .oo-name { font-size: 11px; }
 .oo-legend span i { width: 10px; height: 10px; border-radius: 2px; }
 .cool-list { display: flex; flex-direction: column; gap: 6px; }
@@ -3113,6 +3198,11 @@ const CSS = `
 .cost-col b.pos { color: var(--es-ok); }
 .cost-col b.neg { color: var(--es-bad); }
 .cost-col small { color: var(--es-muted); font-size: 12px; }
+.cc-rows { display: grid; gap: 2px; margin: 8px 0 4px; font-size: 13px; }
+.cc-rows > div { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--es-line); padding-top: 2px; }
+.cost-col .cc-rows span { font-size: 13px; }
+.cost-col .cc-rows b { font-size: 13px; font-weight: 600; }
+.seg-btns.saved-seg { margin: 4px 0 6px; }
 .bar-pos { fill: var(--es-ok); }
 .bar-neg { fill: var(--es-bad); }
 .legend .sw-pos { background: var(--es-ok); }
@@ -3167,9 +3257,12 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .toggle.on .knob::after { left: 16px; }
 .groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .group { border: 1px solid var(--es-line); border-radius: 10px; padding: 8px 10px; }
+.groups:has(> .group.self) { grid-template-columns: 1fr; }
+.group.self { border-style: dashed; }
 .group.active { border-color: color-mix(in srgb, var(--primary-color) 50%, var(--es-line)); }
 .g-head { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; font-size: 14px; }
 .g-head .muted { font-size: 13px; }
+.g-head b { white-space: nowrap; }
 .g-badge { width: 22px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center; color: #fff; font-size: 12px; font-weight: 600; }
 .heater { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 1fr) auto 52px 112px; grid-template-areas: "name tags temp dev pow"; gap: 4px 10px; align-items: center; padding: 8px 2px; border-top: 1px solid var(--es-line); cursor: pointer; font-size: 14px; }
 .heater .h-name { grid-area: name; }

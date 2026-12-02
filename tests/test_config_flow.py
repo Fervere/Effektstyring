@@ -289,3 +289,20 @@ async def test_reconfigure_vacation(hass, entry):
         {"vacation_calendar": "calendar.familie", "vacation_keyword": "ferie"},
     )
     assert result["type"] == "menu"
+
+
+async def test_reconfigure_vacation_floor_asks_power(hass, entry):
+    hass.states.async_set("climate.bad_gulv", "heat")
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_vacation"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"vacation_extra": ["climate.bad_gulv"]}
+    )
+    assert result["step_id"] == "heater_power"
+    assert "climate.bad_gulv" in result["data_schema"].schema
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"climate.bad_gulv": "sensor.gulv_effekt"}
+    )
+    assert result["type"] == "menu"

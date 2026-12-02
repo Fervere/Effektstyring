@@ -69,8 +69,8 @@
         "title": "EV charger (optional)"
       },
       "heater_power": {
-        "title": "Power sensor per heater",
-        "description": "Found automatically: {found}.\n\nPick a power sensor for the heaters below if they have one. Without one the rated power is used. You can add them later.",
+        "title": "Power sensor per heater and floor heating",
+        "description": "Found automatically: {found}.\n\nPick a power sensor for the heaters and floor heating below if they have one. Without one the rated power is used for heaters, and the list is less accurate. For floor heating the sensor shows when it heats. You can add them later.",
         "data": {}
       },
       "extras": {
@@ -201,14 +201,14 @@
         "title": "Vacation",
         "description": "All heaters in the heater list are always part of the vacation. Type (heater or floor heating), action and vacation temperature are set on the Vacation tab. Here you choose what the vacation needs from Home Assistant, and any thermostats not in the heater list.",
         "data": {
-          "vacation_extra": "Thermostats outside the heater list",
+          "vacation_extra": "Floor heating that controls itself",
           "vacation_calendar": "Calendar",
           "vacation_keyword": "Keyword in the title",
           "vacation_persons": "Persons",
           "vacation_proximity": "Distance from Proximity"
         },
         "data_description": {
-          "vacation_extra": "Only thermostats not in the heater list are shown. If the bathrooms are added as heaters, they are already included: set type Floor heating on the Vacation tab.",
+          "vacation_extra": "Thermostats outside the heater list. Effektstyring leaves them alone day to day, but vacation lowers them before you leave and warms up before you return. They show under «Controls itself» on the Heaters card and in «On and off». If you added them as heaters, remove them from the heater list first.",
           "vacation_calendar": "Events with the keyword become trips automatically.",
           "vacation_keyword": "Default «ferie». Case does not matter.",
           "vacation_persons": "If someone is home for 10 minutes during the vacation, it ends and the heat is restored.",

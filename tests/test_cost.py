@@ -32,6 +32,11 @@ def test_saved_against_spot():
         "actual": 5.0,
         "spot": 12.0,
         "saved": 7.0,
+        "raw": None,
+        "saved_raw": None,
+        "support": None,
+        "raw_kwh": 0.0,
+        "raw_partial": False,
     }
     assert s["month"]["saved"] == 7.0
     # Billig spot gir tap
@@ -196,3 +201,25 @@ async def test_migrates_prices_to_ore(hass, calls):
     assert entry.options["supplier_markup"] == pytest.approx(5.9)
     s = entry.runtime_data.price_settings()
     assert s.grid_day == pytest.approx(0.32 / 1.25)
+
+
+def test_spot_without_support():
+    c = CostTracker()
+    # 10 kWh: spot med støtte 1,00, uten støtte 2,00, Norgespris 0,50
+    c.add(at(3), 10, 1.00, 0.50, 5000, over_cap=2.00)
+    today = c.summary(at(3))["today"]
+    assert today["raw"] == 20.0
+    assert today["support"] == 10.0
+    assert today["saved"] == 5.0
+    assert today["saved_raw"] == 15.0
+    assert not today["raw_partial"]
+    # Uten tallet for spot uten støtte: bare delvis
+    c.add(at(3), 10, 1.00, 0.50, 5000)
+    assert c.summary(at(3))["today"]["raw_partial"]
+    # Overlever lagring, også gamle data uten feltene
+    d = c.as_dict()
+    for bucket in d["days"].values():
+        bucket.pop("raw")
+    c2 = CostTracker()
+    c2.restore(d)
+    assert c2.summary(at(3))["today"]["raw"] is None

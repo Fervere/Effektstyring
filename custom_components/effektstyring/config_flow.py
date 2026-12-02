@@ -346,8 +346,9 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_heater_power(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Effektsensor per ovn (forslag fra samme enhet)."""
+        """Effektsensor per ovn og gulvvarme (forslag fra samme enhet)."""
         heaters = list(self._data[CONF_HEATERS])
+        heaters += [e for e in self._data.get(CONF_VAC_EXTRA) or [] if e not in heaters]
         current = self._data.get(CONF_HEATER_POWER) or {}
         found = self._power_suggestions(heaters, current)
         reconfigure = self.source == "reconfigure"
@@ -580,6 +581,9 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         if user_input is not None:
             self._re_update(schema, user_input)
+            if self._data.get(CONF_VAC_EXTRA):
+                # Effektsensor for gulvvarmen (vises i Ovner og Av og på)
+                return await self.async_step_heater_power()
             return await self.async_step_reconfigure()
         return self._re_form("re_vacation", schema)
 

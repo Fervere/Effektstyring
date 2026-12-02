@@ -24,7 +24,18 @@ REST = "rest"
 
 def _empty() -> dict[str, float]:
     # norges_s: Norgespris for de minuttene spotprisen var kjent (for «spart»)
-    return {"kwh": 0.0, "norges": 0.0, "spot": 0.0, "norges_s": 0.0, "actual": 0.0}
+    # raw: spot uten strømstøtte; spot_r/norges_r/raw_kwh: de minuttene den ble regnet
+    return {
+        "kwh": 0.0,
+        "norges": 0.0,
+        "spot": 0.0,
+        "norges_s": 0.0,
+        "actual": 0.0,
+        "raw": 0.0,
+        "spot_r": 0.0,
+        "norges_r": 0.0,
+        "raw_kwh": 0.0,
+    }
 
 
 def _previous(month: str) -> str:
@@ -98,6 +109,11 @@ class CostTracker:
             if spot_price is not None:
                 bucket["spot"] += kwh * spot_price
                 bucket["norges_s"] += norges
+                if over_cap is not None:
+                    bucket["raw"] += kwh * over_cap
+                    bucket["spot_r"] += kwh * spot_price
+                    bucket["norges_r"] += norges
+                    bucket["raw_kwh"] += kwh
         hour = now.replace(minute=0, second=0, microsecond=0).isoformat()
         h = self.hours.setdefault(
             hour,
@@ -109,6 +125,9 @@ class CostTracker:
         if spot_price is not None:
             h["spot"] += kwh * spot_price
             h["spot_kwh"] += kwh
+            if over_cap is not None:
+                h["raw"] = h.get("raw", 0.0) + kwh * over_cap
+                h["raw_kwh"] = h.get("raw_kwh", 0.0) + kwh
         self.hours = dict(sorted(self.hours.items())[-4:])
         log = self.hourly.setdefault(hour, {})
         log["house"] = log.get("house", 0.0) + kwh
@@ -132,6 +151,8 @@ class CostTracker:
         norges = kwh * h["norges"] / h["kwh"]
         paid = kwh * h.get("actual", h["norges"]) / h["kwh"]
         spot = kwh * h["spot"] / h["spot_kwh"] if h["spot_kwh"] > 0 else None
+        raw_kwh = h.get("raw_kwh", 0.0)
+        raw = kwh * h["raw"] / raw_kwh if raw_kwh > 0 else None
         local = dt_util.as_local(hour_start)
         day = local.date().isoformat()
         month = day[:7]
@@ -145,6 +166,11 @@ class CostTracker:
             if spot is not None:
                 bucket["spot"] += spot
                 bucket["norges_s"] += norges
+                if raw is not None:
+                    bucket["raw"] = bucket.get("raw", 0.0) + raw
+                    bucket["spot_r"] = bucket.get("spot_r", 0.0) + spot
+                    bucket["norges_r"] = bucket.get("norges_r", 0.0) + norges
+                    bucket["raw_kwh"] = max(0.0, bucket.get("raw_kwh", 0.0) + kwh)
         log = self.hourly.get(hour_start.isoformat())
         if log is not None:
             log["house"] = max(0.0, log.get("house", 0.0) + kwh)
@@ -188,6 +214,8 @@ class CostTracker:
         if bucket is None:
             return None
         has_spot = bucket["spot"] > 0
+        raw_kwh = bucket.get("raw_kwh", 0.0)
+        has_raw = raw_kwh > 0 and bucket.get("raw", 0.0) > 0
         return {
             "kwh": round(bucket["kwh"], 3),
             "norges": round(bucket["norges"], 2),
@@ -197,6 +225,14 @@ class CostTracker:
             "saved": round(bucket["spot"] - bucket["norges_s"], 2)
             if has_spot
             else None,
+            # Spot uten strømstøtte, bare for minuttene den er regnet (fra 3.24)
+            "raw": round(bucket["raw"], 2) if has_raw else None,
+            "saved_raw": round(bucket["raw"] - bucket["norges_r"], 2)
+            if has_raw
+            else None,
+            "support": round(bucket["raw"] - bucket["spot_r"], 2) if has_raw else None,
+            "raw_kwh": round(raw_kwh, 3),
+            "raw_partial": has_raw and raw_kwh < bucket["kwh"] * 0.98,
         }
 
     @staticmethod

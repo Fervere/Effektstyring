@@ -69,8 +69,8 @@
         "title": "Billader (valgfritt)"
       },
       "heater_power": {
-        "title": "Effektsensor per ovn",
-        "description": "Funnet automatisk: {found}.\n\nVelg effektsensor for ovnene under hvis de har en. Uten sensor brukes merkeeffekten, og listen blir mindre nøyaktig. Du kan legge dem til senere.",
+        "title": "Effektsensor per ovn og gulvvarme",
+        "description": "Funnet automatisk: {found}.\n\nVelg effektsensor for ovnene og gulvvarmen under hvis de har en. Uten sensor brukes merkeeffekten for ovnene, og listen blir mindre nøyaktig. For gulvvarmen viser sensoren når den varmer. Du kan legge dem til senere.",
         "data": {}
       },
       "extras": {
@@ -201,14 +201,14 @@
         "title": "Ferie",
         "description": "Alle ovnene i ovnslisten er alltid med i ferien. Type (ovn eller gulvvarme), hva som skjer og bortetemperatur stiller du på Ferie-fanen. Her velger du det ferien trenger fra Home Assistant, og eventuelt termostater som ikke er i ovnslisten.",
         "data": {
-          "vacation_extra": "Termostater utenfor ovnslisten",
+          "vacation_extra": "Gulvvarme som styrer seg selv",
           "vacation_calendar": "Kalender",
           "vacation_keyword": "Nøkkelord i tittelen",
           "vacation_persons": "Personer",
           "vacation_proximity": "Avstand fra Proximity"
         },
         "data_description": {
-          "vacation_extra": "Bare termostater som ikke er i ovnslisten vises her. Har du lagt badene inn som ovner, er de allerede med: sett type Gulvvarme på Ferie-fanen.",
+          "vacation_extra": "Termostater utenfor ovnslisten. Effektstyring rører dem ikke i hverdagen, men ferien senker dem før avreise og varmer opp før hjemkomst. De vises under «Styrer seg selv» på Ovner-kortet og i «Av og på». Har du lagt dem inn som ovner, ta dem ut av ovnslisten først.",
           "vacation_calendar": "Hendelser med nøkkelordet blir turer av seg selv.",
           "vacation_keyword": "Standard «ferie». Store og små bokstaver er det samme.",
           "vacation_persons": "Er noen hjemme i 10 minutter mens ferien står på, avsluttes den og varmen settes tilbake.",

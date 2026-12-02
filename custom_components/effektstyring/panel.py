@@ -285,6 +285,7 @@ def _prices_info(c: Any) -> dict[str, Any]:
         "agreement": as_info(p.agreement),
         "norgespris": as_info(p.norgespris),
         "spot": as_info(p.spot),
+        "spot_raw": as_info(p.over_cap),
         "night": p.night,
     }
 
@@ -428,6 +429,21 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "has_openings": bool(heater.openings),
             }
         )
+    floors = []
+    for entity_id, source in c.floors.items():
+        state = hass.states.get(entity_id)
+        attrs = state.attributes if state else {}
+        floors.append(
+            {
+                "entity_id": entity_id,
+                "name": state.name if state else entity_id,
+                "power_source": source,
+                "temperature": attrs.get("current_temperature"),
+                "setpoint": attrs.get("temperature"),
+                "action": attrs.get("hvac_action"),
+                "vacation": entity_id in c.vacation.applied,
+            }
+        )
     status = load.tariff_status()
     comfort_points = []
     for time_key, temp_key in zip(OPT_COMFORT_TIMES, OPT_COMFORT_TEMPS, strict=True):
@@ -441,6 +457,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "title": entry.title,
         "entities": entities,
         "heaters": heaters,
+        "floors": floors,
         "problems": {
             "deviations": [
                 {
