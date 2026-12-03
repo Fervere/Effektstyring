@@ -427,6 +427,11 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "lowered": heater.lowered,
                 "door_open": heater.open_since is not None,
                 "has_openings": bool(heater.openings),
+                "openings": heater.openings,
+                "door_mode": heater.door_mode,
+                "door_on_today": heater.door_on_today,
+                "opened_today": heater.opened_today,
+                "open_minutes": round(heater.open_seconds_today / 60),
             }
         )
     floors = []
@@ -889,6 +894,7 @@ def ws_vacation(
         vol.Optional("boost"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=10)),
         vol.Optional("sensor"): vol.Any(str, None),
         vol.Optional("normal"): vol.All(vol.Coerce(float), vol.Range(min=5, max=35)),
+        vol.Optional("door"): vol.In(("off", "log", "warn")),
     }
 )
 @websocket_api.require_admin
@@ -924,7 +930,7 @@ def ws_heater_control(
         return
     settings = dict(entry.options.get(OPT_HEATER_CONTROL) or {})
     item = dict(settings.get(entity_id) or {})
-    for key in ("mode", "lower", "boost"):
+    for key in ("mode", "lower", "boost", "door"):
         if key in msg:
             item[key] = msg[key]
     if sensor is not ...:
@@ -932,7 +938,13 @@ def ws_heater_control(
             item["sensor"] = sensor
         else:
             item.pop("sensor", None)
-    if item.get("mode", "switch") == "switch" and not item.get("sensor"):
+    if item.get("door") == "off":
+        item.pop("door")
+    if (
+        item.get("mode", "switch") == "switch"
+        and not item.get("sensor")
+        and not item.get("door")
+    ):
         settings.pop(entity_id, None)  # som før: ingenting lagret
     else:
         settings[entity_id] = item

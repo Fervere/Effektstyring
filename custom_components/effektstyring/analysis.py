@@ -266,6 +266,12 @@ def evening_overlap(inp: Inputs) -> list[dict[str, Any]]:
     return out
 
 
+def _duration(minutes: int) -> str:
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes // 60} t {minutes % 60} min"
+
+
 def heaters(inp: Inputs) -> list[dict[str, Any]]:
     """Ovner som står på hele tiden, og ovner som slås av og på mye."""
     hours = _hours(inp, 7)
@@ -313,16 +319,35 @@ def heaters(inp: Inputs) -> list[dict[str, Any]]:
                 )
             )
         elif (info.get("on_today") or 0) >= 15:
-            out.append(
-                tip(
-                    "heaters",
-                    "tip",
-                    f"{name} slås av og på mye",
-                    f"{name} er slått på {info['on_today']} ganger i dag. Velg «Til "
-                    "settpunktet» eller øk «Bytt ved avvik større enn» under ⚙ → Ovner.",
-                    key=f"heater_switch:{entity_id}",
+            on = info["on_today"]
+            door = info.get("door_on_today") or 0
+            if door * 2 > on:
+                minutes = info.get("open_minutes") or 0
+                out.append(
+                    tip(
+                        "heaters",
+                        "tip",
+                        f"{name} slås på mye når døren er åpen",
+                        f"{door} av {on} oppstarter i dag var med døren åpen eller "
+                        f"under en halvtime etter at den ble lukket. Døren er åpnet "
+                        f"{info.get('opened_today') or 0} ganger og har stått åpen "
+                        f"{_duration(minutes)} til sammen. Innstillingene for ovnen "
+                        "hjelper lite mot det.",
+                        key=f"heater_switch:{entity_id}",
+                    )
                 )
-            )
+            elif on - door >= 15:
+                extra = f" ({door} til med døren åpen)" if door else ""
+                out.append(
+                    tip(
+                        "heaters",
+                        "tip",
+                        f"{name} slås av og på mye",
+                        f"{name} er slått på {on - door} ganger i dag{extra}. Velg «Til "
+                        "settpunktet» eller øk «Bytt ved avvik større enn» under ⚙ → Ovner.",
+                        key=f"heater_switch:{entity_id}",
+                    )
+                )
     return out
 
 

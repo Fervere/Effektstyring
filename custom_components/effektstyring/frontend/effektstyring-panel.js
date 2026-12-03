@@ -1100,10 +1100,10 @@ class EffektstyringPanel extends HTMLElement {
           h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
           h.alarm ? `<span class="tag warn">avvik</span>` : h.warm_off ? `<span class="tag" title="Varmere enn settpunktet, men ovnen er av: varmen kommer fra noe annet (peis, sol, rommet ved siden av). Ingen alarm.">varmt, ovn av</span>` : "",
           h.hot ? `<span class="tag bad" title="Over brannfare-grensen: ovnen er slått av">brannfare</span>` : "",
-          h.door ? `<span class="tag warn" title="Står av til døren eller vinduet har vært lukket i 1 minutt">dør åpen</span>` : h.door_open ? `<span class="tag" title="Slås av etter 2 minutter">dør åpen</span>` : "",
+          h.door ? `<span class="tag warn" title="Står av til døren eller vinduet har vært lukket i 1 minutt">dør åpen</span>` : h.door_open ? `<span class="tag" title="${h.door_mode && h.door_mode !== "off" ? "Registreres, ovnen styres som vanlig" : "Slås av etter 2 minutter"}">dør åpen</span>` : "",
           h.power_source ? "" : `<span class="tag" title="Mangler effektsensor">uten W</span>`,
           this._str(h.entity_id) === "unavailable" ? `<span class="tag bad">borte</span>` : "",
-          h.on_today ? `<span class="tag ${h.on_today > 12 ? "warn" : ""}" title="Slått på ${h.on_today} ganger i dag, ${h.controlled_today || 0} av styringen">↻ ${h.on_today}</span>` : "",
+          h.on_today ? `<span class="tag ${h.on_today - (h.door_on_today || 0) > 12 ? "warn" : ""}" title="Slått på ${h.on_today} ganger i dag, ${h.controlled_today || 0} av styringen${h.has_openings ? `. ${h.door_on_today || 0} med døren åpen eller under en halvtime etter. Døren åpnet ${h.opened_today || 0} ganger, ${this._dur(h.open_minutes || 0)} til sammen` : ""}">↻ ${h.on_today}${h.door_on_today ? ` · 🚪 ${h.door_on_today}` : ""}</span>` : "",
           h.cool_rate ? `<span class="tag" title="Når ovnen er av, faller rommet ${fmt(h.cool_rate, 1)}° i timen (snitt av ${h.cool_n} målinger). Se rangeringen på Læring-fanen.">−${fmt(h.cool_rate, 1)}°/t</span>` : "",
         ].join("");
         const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
@@ -1142,6 +1142,10 @@ class EffektstyringPanel extends HTMLElement {
         ${this._str(e.entities.enabled) === "off" ? this._button(e.entities.all_on, "Alle på", "mdi:radiator") : ""}
       </div>
     </section>`;
+  }
+
+  _dur(minutes) {
+    return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} t ${minutes % 60} min`;
   }
 
   // Gulvvarme som styrer seg selv: bare visning (ferien styrer dem)
@@ -1386,10 +1390,14 @@ class EffektstyringPanel extends HTMLElement {
         const now = h.lowered ? `<span class="muted small">senket nå</span>` : "";
         const normal = h.normal ?? h.setpoint;
         const temp = `<input class="vac-temp" type="number" step="0.5" min="5" max="35" data-change="hctl" data-entity="${id}" data-field="normal" value="${normal ?? ""}"> °`;
-        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td><td data-label="Senk">${lower}</td><td data-label="Temperatursensor">${sensorSel}</td><td data-label="Løft">${boost}</td></tr>`;
+        const dm = h.door_mode || "off";
+        const door = h.has_openings
+          ? `<select data-change="hctl" data-entity="${id}" data-field="door">${[["off", "Slå av"], ["log", "Bare registrer"], ["warn", "Registrer og varsle"]].map(([v, l]) => `<option value="${v}" ${v === dm ? "selected" : ""}>${l}</option>`).join("")}</select>`
+          : `<span class="muted small">ingen dør</span>`;
+        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td><td data-label="Senk">${lower}</td><td data-label="Temperatursensor">${sensorSel}</td><td data-label="Løft">${boost}</td><td data-label="Ved åpen dør">${door}</td></tr>`;
       })
       .join("");
-    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.", `<div class="cs-table-wrap"><table class="cs-table vac-dev stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
+    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.", `<div class="cs-table-wrap"><table class="cs-table vac-dev stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
   }
 
   // ------------------------------------------------------------------ ferie
@@ -1533,6 +1541,8 @@ class EffektstyringPanel extends HTMLElement {
       ids.push(h.entity_id, e.entities[`${h.entity_id}_temperature`], e.entities[`${h.entity_id}_setpoint`], h.power_source);
     }
     for (const f of e.floors || []) ids.push(f.entity_id, f.power_source);
+    for (const h of e.heaters) ids.push(...(h.openings || []));
+    ids.push(e.entities.heater_power);
     return [...new Set(ids.filter(Boolean))];
   }
 
@@ -1577,6 +1587,37 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   // Perioder der en bryter/ovn sto på (alt annet enn av)
+  // Dør eller vindu åpent (binary_sensor «on»)
+  _bandSeries(bands, value, hours) {
+    const end = Date.now();
+    const start = end - hours * 3600 * 1000;
+    const out = [[start, 0]];
+    for (const [a, b] of bands) {
+      if (b <= start) continue;
+      const s = Math.max(a, start);
+      out.push([s, 0], [s, value], [Math.min(b, end), value], [Math.min(b, end), 0]);
+    }
+    out.push([end, out[out.length - 1][1]]);
+    return out;
+  }
+
+  _doorBands(id) {
+    const rows = (this._ghStates?.[id] || []).slice();
+    const live = this._str(id);
+    if (live !== null) rows.push([Date.now(), live]);
+    const bands = [];
+    let start = null;
+    for (const [t, s] of rows) {
+      if (s === "on" && start === null) start = t;
+      if (s !== "on" && start !== null) {
+        bands.push([start, t]);
+        start = null;
+      }
+    }
+    if (start !== null) bands.push([start, Date.now()]);
+    return bands;
+  }
+
   _onBands(id, hours) {
     const rows = (this._ghStates?.[id] || []).slice();
     const live = this._str(id);
@@ -1619,6 +1660,7 @@ class EffektstyringPanel extends HTMLElement {
       name: h.name,
       color: COLORS.house,
       bands: h.power_source ? this._powerBands(h.power_source, hours) : this._onBands(h.entity_id, hours),
+      door: (h.openings || []).flatMap((id) => this._doorBands(id)),
     }));
     if (e.sources.water_heater) {
       rows.push({
@@ -1664,6 +1706,12 @@ class EffektstyringPanel extends HTMLElement {
         const x2 = x(b);
         onMs += Math.min(b, end) - Math.max(a, start);
         svg += `<rect x="${x1.toFixed(1)}" y="${y + 3}" width="${Math.max(x2 - x1, 1.5).toFixed(1)}" height="${rowH - 6}" rx="2" fill="${r.color}"><title>${esc(r.name)}: ${clock(new Date(Math.max(a, start)))}–${clock(new Date(b))}</title></rect>`;
+      }
+      for (const [a, b] of r.door || []) {
+        if (b <= start) continue;
+        const x1 = x(a);
+        const x2 = x(b);
+        svg += `<rect x="${x1.toFixed(1)}" y="${y + rowH - 4}" width="${Math.max(x2 - x1, 1.5).toFixed(1)}" height="3" rx="1" class="oo-door"><title>${esc(r.name)}: dør åpen ${clock(new Date(Math.max(a, start)))}–${clock(new Date(b))}</title></rect>`;
       }
       r.share = onMs / (end - start);
     });
@@ -1812,10 +1860,18 @@ class EffektstyringPanel extends HTMLElement {
         })}</div>`;
       })
       .join("");
+    // Hver ovn: målt effekt, eller merkeeffekt når den står på (uten sensor). Pluss totalen.
     const heaterPower = e.heaters
-      .filter((heater) => heater.power_source)
-      .map((heater, i) => ({ name: heater.name, color: GRAPH_COLORS[i % GRAPH_COLORS.length], points: this._series(heater.power_source, h, G) }))
-      .filter((s) => s.points.length);
+      .map((heater, i) => {
+        const color = GRAPH_COLORS[i % GRAPH_COLORS.length];
+        if (heater.power_source) return { name: heater.name, color, points: this._series(heater.power_source, h, G) };
+        const rated = heater.manual_power || heater.learned_power;
+        if (!rated) return null;
+        return { name: `${heater.name} (anslått)`, color, dash: true, points: this._bandSeries(this._onBands(heater.entity_id, h), rated, h) };
+      })
+      .filter((s) => s && s.points.length);
+    const heaterTotal = this._series(e.entities.heater_power, h, G);
+    if (heaterTotal.length) heaterPower.unshift({ name: "Totalt", color: "#9e9e9e", points: heaterTotal, fill: true });
 
     return `<div class="settings-page graphs-page">
       <div class="graph-head"><div class="segmented">${ranges}</div></div>
@@ -1823,11 +1879,11 @@ class EffektstyringPanel extends HTMLElement {
       ${e.charging ? card("mdi:ev-station", "Ladestrøm", this._lineChart("g_amps", amps, h, { unit: "A", height: 160, markers, format: (val) => fmt(val, 0, "A") }), "streker nederst: justeringer (grønn opp, gul ned)") : ""}
       ${e.entities.hour_energy ? card("mdi:chart-bar", "Timeforbruk", this._hourBars(e, h)) : ""}
       ${e.tariff ? this._cardMonth(e) : ""}
-      ${card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), `når ovnene og berederen har stått på${(e.floors || []).some((f) => f.power_source) ? ", gulvvarmen under streken" : ""}`)}
+      ${card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), `når ovnene og berederen har stått på${(e.floors || []).some((f) => f.power_source) ? ", gulvvarmen under streken" : ""}${e.heaters.some((x) => x.has_openings) ? ". Tynn mørk strek nederst: døren åpen" : ""}`)}
       ${e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) })) : ""}
       ${water.length ? card("mdi:water-boiler", "Bereder", this._lineChart("g_water", water, h, { unit: "W", height: 150, bands: this._onBands(e.sources.water_heater, h) }), "skravert = på") : ""}
       ${heaterCharts ? card("mdi:radiator", "Ovner: temperatur og settpunkt", heaterCharts) : ""}
-      ${heaterPower.length ? card("mdi:flash-outline", "Ovner: effekt", this._lineChart("g_heater_power", heaterPower, h, { unit: "W", height: 180 })) : ""}
+      ${heaterPower.length ? card("mdi:flash-outline", "Ovner: effekt", this._lineChart("g_heater_power", heaterPower, h, { unit: "W", height: 220 }), "hver ovn og totalen, stiplet = anslått fra merkeeffekt") : ""}
     </div>`;
   }
 
@@ -1907,7 +1963,7 @@ class EffektstyringPanel extends HTMLElement {
     const rows = list
       .map((h, i) => {
         const fast = list.length >= 3 && h.cool_rate >= 2 * mid;
-        return `<div class="cool-row"><span class="cool-rank">${i + 1}</span><span class="cool-name">${esc(h.name)}</span><div class="cool-bar"><div class="${fast ? "fast" : ""}" style="width:${((h.cool_rate / max) * 100).toFixed(1)}%"></div></div><span class="cool-val">−${fmt(h.cool_rate, 1)}°/t</span><span class="muted small">↻ ${h.on_today || 0} i dag · ${h.cool_n} målinger</span></div>`;
+        return `<div class="cool-row"><span class="cool-rank">${i + 1}</span><span class="cool-name">${esc(h.name)}</span><div class="cool-bar"><div class="${fast ? "fast" : ""}" style="width:${((h.cool_rate / max) * 100).toFixed(1)}%"></div></div><span class="cool-val">−${fmt(h.cool_rate, 1)}°/t</span><span class="muted small">↻ ${h.on_today || 0} i dag${h.door_on_today ? ` (🚪 ${h.door_on_today})` : ""} · ${h.cool_n} målinger</span></div>`;
       })
       .join("");
     return `<section class="card wide"><header><ha-icon icon="mdi:thermometer-chevron-down"></ha-icon><h2>Hvor varmen forsvinner raskest</h2>${this._infoTip("Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen (høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller brannalarm, teller ikke. Tallet er et glidende snitt. Det avhenger av utetemperaturen, så sammenlign rommene med hverandre: et rom som faller dobbelt så fort som snittet, har ofte en dør, et vindu, en ventil eller dårlig tetting.")}</header>
@@ -3009,6 +3065,7 @@ function bucket(points, t0, t1, count) {
 const CSS = `
 .oo-track { fill: var(--es-line); opacity: .45; }
 .oo-grid { stroke: var(--es-line); stroke-width: 1; }
+.oo-door { fill: var(--es-text); opacity: .55; }
 .oo-sep { stroke: var(--es-muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
 .oo-name { font-size: 11px; }
 .oo-legend span i { width: 10px; height: 10px; border-radius: 2px; }

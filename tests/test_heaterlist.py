@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -298,6 +299,69 @@ async def test_open_door_pauses_heater(hass, calls, freezer):
         await step(hass, freezer, entry)
     assert not c.heaters["climate.gang"].paused
     assert "climate.gang" in on(hass)
+
+
+async def test_door_log_only_counts_starts(hass, calls, freezer):
+    from custom_components.effektstyring.analysis import Inputs, heaters
+
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    entry = await setup_list(
+        hass,
+        calls,
+        data={"openings": {"climate.gang": ["binary_sensor.dor"]}},
+        list_budget_w=3000,
+    )
+    c = entry.runtime_data
+    hass.config_entries.async_update_entry(
+        entry,
+        options={**entry.options, "heater_control": {"climate.gang": {"door": "log"}}},
+    )
+    await hass.async_block_till_done()
+    gang = c.heaters["climate.gang"]
+    assert gang.door_mode == "log"
+    await step(hass, freezer, entry)
+    hass.states.async_set("binary_sensor.dor", "on", {"device_class": "door"})
+    await hass.async_block_till_done()
+    for _ in range(5):
+        await step(hass, freezer, entry)
+    assert not gang.paused  # styres som vanlig
+    assert gang.opened_today == 1
+    assert gang.open_seconds_today >= 240
+    assert gang.door_related(dt_util.utcnow())
+    # Ovnen starter mens døren er åpen
+    hass.states.async_set(
+        "climate.gang", "off", hass.states.get("climate.gang").attributes
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "climate.gang", "heat", hass.states.get("climate.gang").attributes
+    )
+    await hass.async_block_till_done()
+    assert gang.door_on_today == 1
+    # Lukket: en halvtime etter regnes fortsatt med
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    await hass.async_block_till_done()
+    await step(hass, freezer, entry)
+    assert gang.last_closed is not None
+    assert gang.door_related(dt_util.utcnow())
+    freezer.tick(timedelta(minutes=31))
+    assert not gang.door_related(dt_util.utcnow())
+    # Tipset skiller dør fra vanlige oppstarter
+    inp = Inputs.__new__(Inputs)
+    inp.heaters = {
+        "climate.gang": {
+            "on_today": 30,
+            "door_on_today": 18,
+            "opened_today": 5,
+            "open_minutes": 130,
+        }
+    }
+    inp.names = {"climate.gang": "Gang"}
+    inp.hourly = {}
+    inp.now = dt_util.utcnow()
+    tips = heaters(inp)
+    assert tips[0]["title"] == "Gang slås på mye når døren er åpen"
+    assert "2 t 10 min" in tips[0]["text"]
 
 
 async def test_fire_alarm_stops_heaters_until_reset(hass, calls, freezer):

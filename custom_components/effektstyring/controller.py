@@ -115,6 +115,8 @@ COOL_MAX = 3 * 3600  # s lengste måling
 OPEN_PAUSE = 120  # s åpent før ovnen slås av
 CLOSED_RESUME = 60  # s lukket før den styres igjen
 OPEN_WARN = 1800  # s åpent før varsel
+DOOR_AFTER = 1800  # s etter lukket som fortsatt regnes som «dør» for oppstarter
+DOOR_MODES = ("off", "log", "warn")  # slå av / bare registrer / registrer og varsle
 # Lengste tidsrom vi regner energi over uten ny kontroll (tick går hvert minutt)
 _MAX_GAP = 300
 _STORE_VERSION = 1
@@ -168,6 +170,12 @@ class Heater:
     closed_since: datetime | None = None
     paused: bool = False  # av fordi dør eller vindu står åpent
     open_warned: bool = False
+    door_mode: str = "off"  # «off» slår av, «log» registrerer, «warn» varsler også
+    last_closed: datetime | None = None
+    open_tick: datetime | None = None
+    door_on_today: int = 0  # oppstarter med døren åpen eller like etter
+    opened_today: int = 0  # ganger døren er åpnet i dag
+    open_seconds_today: float = 0.0
     vacation_off: bool = False  # av mens dere er på ferie
     hot: bool = False  # av for brannfare (rommet over grensen)
     # Styring: «switch» (av og på) eller «setpoint» (senk settpunktet)
@@ -189,6 +197,17 @@ class Heater:
     cool_last: float | None = None
     off_since: datetime | None = None
     cool_episode: tuple[datetime, float] | None = None
+
+    def door_related(self, now: datetime) -> bool:
+        """Døren er åpen, eller lukket for under en halvtime siden."""
+        if not self.openings:
+            return False
+        if self.open_since is not None:
+            return True
+        return (
+            self.last_closed is not None
+            and (now - self.last_closed).total_seconds() < DOOR_AFTER
+        )
 
     @property
     def held_off(self) -> bool:
@@ -431,10 +450,13 @@ class RotationController:
             self.energy_today = (
                 sum(energy.values()) if isinstance(energy, dict) else float(energy)
             )
-            for entity_id, (on, extra) in data.get("switches_today", {}).items():
+            for entity_id, values in data.get("switches_today", {}).items():
                 if entity_id in self.heaters:
-                    self.heaters[entity_id].on_today = on
-                    self.heaters[entity_id].extra_today = extra
+                    h = self.heaters[entity_id]
+                    h.on_today, h.extra_today = values[0], values[1]
+                    if len(values) >= 5:
+                        h.door_on_today, h.opened_today = values[2], values[3]
+                        h.open_seconds_today = float(values[4])
         for entity_id, setpoint in data.get("setpoints", {}).items():
             if entity_id in self.heaters:
                 self.heaters[entity_id].setpoint = setpoint
@@ -456,7 +478,14 @@ class RotationController:
             "enabled": self.enabled,
             "day": self._day,
             "switches_today": {
-                h.entity_id: [h.on_today, h.extra_today] for h in self.heaters.values()
+                h.entity_id: [
+                    h.on_today,
+                    h.extra_today,
+                    h.door_on_today,
+                    h.opened_today,
+                    round(h.open_seconds_today),
+                ]
+                for h in self.heaters.values()
             },
             "energy_today": self.energy_today,
             "setpoints": {
@@ -528,6 +557,8 @@ class RotationController:
             and new.state not in (STATE_OFF, *_MISSING)
         ):
             heater.on_today += 1
+            if heater.door_related(dt_util.utcnow()):
+                heater.door_on_today += 1
 
     @callback
     def _handle_tick(self, now: datetime) -> None:
@@ -633,6 +664,8 @@ class RotationController:
             if stats is not None:
                 stats.heater_day(heater.entity_id, heater.on_today, heater.extra_today)
             heater.on_today = heater.extra_today = 0
+            heater.door_on_today = heater.opened_today = 0
+            heater.open_seconds_today = 0.0
 
     def note_switch(self, entity_id: str, on: bool, text: str, kind: str) -> None:
         """Styringen slo en ovn på eller av: tell og skriv i tidslinjen."""
@@ -832,6 +865,9 @@ class RotationController:
                     "rated": h.max_power,
                     "deviation": h.deviation,
                     "on_today": h.on_today,
+                    "door_on_today": h.door_on_today,
+                    "opened_today": h.opened_today,
+                    "open_minutes": round(h.open_seconds_today / 60),
                     "cool_rate": h.cool_rate,
                     "cool_n": h.cool_n,
                 }
@@ -1187,10 +1223,38 @@ class RotationController:
         ]
         is_open = bool(opened)
         name = self.load.name(heater.entity_id) if self.load else heater.entity_id
+        if heater.open_tick is not None:
+            heater.open_seconds_today += max(
+                0.0, (now - heater.open_tick).total_seconds()
+            )
+        heater.open_tick = now if is_open else None
+        if heater.door_mode != "off" and heater.paused:
+            heater.paused = False  # lagret fra før valget ble «bare registrer»
+            heater.closed_since = None
+            self.heater_list.request()
         if is_open:
             heater.closed_since = None
+            if heater.open_since is None:
+                heater.opened_today += 1
             heater.open_since = heater.open_since or now
             seconds = (now - heater.open_since).total_seconds()
+            if heater.door_mode != "off":
+                # Bare registrer (og ev. varsle): ovnen styres som vanlig
+                if (
+                    heater.door_mode == "warn"
+                    and not heater.open_warned
+                    and seconds >= OPEN_WARN
+                    and self.load is not None
+                ):
+                    heater.open_warned = True
+                    self.load._send(
+                        "🚪 Dør eller vindu åpent",
+                        f"{', '.join(self._where(e) for e in opened)} har stått åpent i "
+                        f"{seconds / 60:.0f} minutter ({name}).",
+                        kind="door",
+                        group=f"door_{heater.entity_id}",
+                    )
+                return
             if not heater.paused and seconds >= OPEN_PAUSE:
                 heater.paused = True
                 self._set_alarm(heater, False)
@@ -1216,7 +1280,19 @@ class RotationController:
                     group=f"door_{heater.entity_id}",
                 )
             return
+        if heater.open_since is not None:
+            heater.last_closed = now
         heater.open_since = None
+        if heater.door_mode != "off" and heater.open_warned:
+            heater.open_warned = False
+            if self.load is not None:
+                self.load._send(
+                    "✅ Lukket",
+                    f"Døren ved {name} er lukket.",
+                    kind="door",
+                    group=f"door_{heater.entity_id}",
+                    resolves=True,
+                )
         if heater.paused:
             heater.closed_since = heater.closed_since or now
             if (now - heater.closed_since).total_seconds() >= CLOSED_RESUME:
@@ -1483,6 +1559,14 @@ class RotationController:
             heater.lower = float(item.get("lower") or 2.0)
             heater.boost = float(item.get("boost") or 2.0)
             heater.temp_sensor = item.get("sensor") or None
+            heater.door_mode = (
+                item.get("door") if item.get("door") in DOOR_MODES else "off"
+            )
+            if heater.door_mode != "off" and heater.paused:
+                # Ikke lenger av for døren: styres som vanlig med en gang
+                heater.paused = False
+                heater.closed_since = None
+                self.heater_list.request()
             if before != (heater.control, heater.temp_sensor):
                 changed.append(heater)
         if changed and not initial and self.hass.is_running:
@@ -1579,7 +1663,12 @@ class RotationController:
     def _track_cooling(self, heater: Heater, now: datetime) -> None:
         """Hvor raskt rommet kjøles når ovnen er av (grader per time)."""
         temp = heater.temperature
-        disturbed = heater.held_off or self.fire or self.vacation.away_now(now)
+        disturbed = (
+            heater.held_off
+            or heater.door_related(now)
+            or self.fire
+            or self.vacation.away_now(now)
+        )
         if temp is None or not heater.available or disturbed:
             heater.off_since = heater.cool_episode = None
             return
