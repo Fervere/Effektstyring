@@ -356,6 +356,11 @@ def _learning_info(c: Any) -> dict[str, Any]:
             "reason": water.plan_reason,
             "full_temp": water.full_temp,
             "start_hours": float(water.option(OPT_WATER_HOURS)),
+            "check_interval": water.check_interval,
+            "next_check": water.next_check.isoformat() if water.next_check else None,
+            "checks": water.checks[-14:],
+            "checks_on": bool(water.power_source)
+            and not (water.temp_source and water.temperature is not None),
         }
         if water.configured
         else None,

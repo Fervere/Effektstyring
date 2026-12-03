@@ -1190,3 +1190,72 @@ def test_cost_total_counter():
     restored = CostTracker()
     restored.restore(t.as_dict())
     assert restored.total_cost == pytest.approx(2.0)
+
+
+async def _smart(hass, full_entry):
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "water_mode": "smart"}
+    )
+    await hass.async_block_till_done()
+    return full_entry.runtime_data.load.water
+
+
+async def test_water_block_extends_until_thermostat_cuts(
+    hass, full_entry, calls, freezer
+):
+    water = await _smart(hass, full_entry)
+    freezer.move_to("2026-12-03 01:00:00+01:00")
+    hass.states.async_set("input_boolean.bereder", "off")
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    await tick(hass, freezer)
+    freezer.move_to("2026-12-03 01:30:05+01:00")
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "on"
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    # Varmer hele blokken (til 06:00) og 40 min til
+    for _ in range(4 * 60 + 30):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "extending"
+    for _ in range(40):
+        await tick(hass, freezer, 60)
+    hass.states.async_set("sensor.bereder_w", "5", {"unit_of_measurement": "W"})
+    for _ in range(5):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+    # Lærer hele tiden den trengte: ca. 5 t 10 min
+    assert abs(water.needs["night"][-1] - (5 * 3600 + 600)) < 300
+
+
+async def test_water_check_rounds_learn_interval(hass, full_entry, calls, freezer):
+    water = await _smart(hass, full_entry)
+    freezer.move_to("2026-12-03 23:00:00+01:00")
+    hass.states.async_set("input_boolean.bereder", "off")
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    await tick(hass, freezer)
+    water.next_check = dt_util.utcnow()
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "checking"
+    # Trekker ikke strøm: var full, sjekker sjeldnere
+    for _ in range(6):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert water.check_interval == pytest.approx(3 * 1.4)
+    assert water.checks[-1]["needed"] is False
+    # Neste sjekk: trenger varme i 20 min, så oftere
+    freezer.tick(timedelta(minutes=6))
+    water.next_check = dt_util.utcnow()
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "on"
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    for _ in range(20):
+        await tick(hass, freezer, 60)
+    assert state(hass, f"sensor.{P}_bereder_status") == "checking"
+    hass.states.async_set("sensor.bereder_w", "5", {"unit_of_measurement": "W"})
+    for _ in range(5):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert water.checks[-1]["needed"] is True
+    assert water.check_interval == pytest.approx(round(4.2 * 0.7, 2))

@@ -62,6 +62,10 @@ const WATER = {
   staggered: "Venter på myk innkobling",
   planned: "Varmer etter plan",
   full: "Full",
+  extending: "Varmer ferdig etter blokken",
+  checking: "Sjekker om den trenger varme",
+  vacation: "Ferie (av)",
+  vacation_boost: "Fyller før hjemkomst",
 };
 const ORDER_NAMES = { low: "lav", medium: "medium", water: "bereder" };
 const MODES = [
@@ -1880,7 +1884,7 @@ class EffektstyringPanel extends HTMLElement {
       ${e.entities.hour_energy ? card("mdi:chart-bar", "Timeforbruk", this._hourBars(e, h)) : ""}
       ${e.tariff ? this._cardMonth(e) : ""}
       ${card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), `når ovnene og berederen har stått på${(e.floors || []).some((f) => f.power_source) ? ", gulvvarmen under streken" : ""}${e.heaters.some((x) => x.has_openings) ? ". Tynn mørk strek nederst: døren åpen" : ""}`)}
-      ${e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) })) : ""}
+      ${e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", level.length && level.every((s) => s.points.every(([, v]) => !v)) ? `<div class="nodata">Ingen utkobling i perioden: trinn 0 hele tiden</div>` : this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) }), "nødbremsen: 1 = «lav» av, 2 = også «medium», 3 = alt") : ""}
       ${water.length ? card("mdi:water-boiler", "Bereder", this._lineChart("g_water", water, h, { unit: "W", height: 150, bands: this._onBands(e.sources.water_heater, h) }), "skravert = på") : ""}
       ${heaterCharts ? card("mdi:radiator", "Ovner: temperatur og settpunkt", heaterCharts) : ""}
       ${heaterPower.length ? card("mdi:flash-outline", "Ovner: effekt", this._lineChart("g_heater_power", heaterPower, h, { unit: "W", height: 220 }), "hver ovn og totalen, stiplet = anslått fra merkeeffekt") : ""}
@@ -2249,7 +2253,8 @@ class EffektstyringPanel extends HTMLElement {
     return `<div class="grid">${parts.join("")}</div>`;
   }
 
-  _series(key) {
+  // Læring: en verdi per døgn (før het denne også _series og overstyrte grafene)
+  _learnSeries(key) {
     const days = this.entry?.learning?.days || {};
     return Object.keys(days)
       .sort()
@@ -2295,7 +2300,7 @@ class EffektstyringPanel extends HTMLElement {
     return `<section class="card wide">
       <header><ha-icon icon="mdi:school-outline"></ha-icon><h2>Hva integrasjonen har lært</h2><span class="muted">kurven viser siste 90 døgn</span></header>
       <div class="learn-table">${rows
-        .map(([name, value, key, chip]) => `<div class="lt-row"><span>${name}</span><b>${value}</b><span class="lt-spark">${key ? spark(this._series(key)) : ""}</span><span>${chip}</span></div>`)
+        .map(([name, value, key, chip]) => `<div class="lt-row"><span>${name}</span><b>${value}</b><span class="lt-spark">${key ? spark(this._learnSeries(key)) : ""}</span><span>${chip}</span></div>`)
         .join("")}</div>
     </section>`;
   }
@@ -2303,6 +2308,19 @@ class EffektstyringPanel extends HTMLElement {
   _forgetBtn(area) {
     const armed = this._forgetArmed === area;
     return `<button class="text-btn ${armed ? "danger" : ""}" data-action="forget" data-area="${area}" title="Starter læringen på nytt">${armed ? "Trykk igjen for å glemme" : "Glem det lærte"}</button>`;
+  }
+
+  _learnChecks(w) {
+    if (!w.checks_on) return "";
+    const list = (w.checks || []).slice(-14);
+    const dots = list
+      .map((c) => {
+        const d = new Date(c.time);
+        return `<span class="chk ${c.needed ? "need" : "full"}" title="${esc(`${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(d)}: ${c.needed ? `trengte varme, ${c.minutes} min` : "var full"}`)}"></span>`;
+      })
+      .join("");
+    const next = w.next_check ? clock(new Date(w.next_check)) : "–";
+    return `<div class="chk-row"><b>Sjekkrunder</b>${this._infoTip("Utenfor blokkene slås berederen på i inntil 5 minutter i en time med lavt forbruk. Trekker den strøm, får den varme til termostaten bryter. Trekker den ikke, var den full. Avstanden læres: kortere når den trengte varme, lengre når den var full (1–12 timer).")}<span class="muted small">hver ${fmt(w.check_interval, 1)} t · neste tidligst ${next}</span>${dots ? `<span class="chk-dots">${dots}</span>` : ""}</div>${dots ? `<div class="legend"><span><i class="sw-short"></i>Trengte varme</span><span><i class="sw-full"></i>Var full</span></div>` : ""}`;
   }
 
   _learnWater(e) {
@@ -2333,6 +2351,7 @@ class EffektstyringPanel extends HTMLElement {
       <p class="muted small">Varmetid til tanken er full (termostaten bryter). Neste blokk = snitt av de siste 7, pluss margin.</p>
       ${bars}
       ${why ? `<ul class="why">${why}</ul>` : ""}
+      ${this._learnChecks(w)}
     </section>`;
   }
 
@@ -2343,7 +2362,7 @@ class EffektstyringPanel extends HTMLElement {
       <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Ovner: merkeeffekt</h2><span class="spacer"></span>${this._forgetBtn("heaters")}</header>
       <p class="muted small">Høyeste effekt hver ovn har trukket. Brukes i effektgrensen for listen. Faller den plutselig, kan ovnen ha feil eller stå på et lavere trinn.</p>
       <div class="learn-table">${list
-        .map((h) => `<div class="lt-row"><span>${esc(h.name)}</span><b>${h.manual ? `${kw(h.manual)} <small class="muted">satt</small>` : kw(h.learned)}</b><span class="lt-spark">${spark(this._series(`heater:${h.entity_id}`))}</span><span></span></div>`)
+        .map((h) => `<div class="lt-row"><span>${esc(h.name)}</span><b>${h.manual ? `${kw(h.manual)} <small class="muted">satt</small>` : kw(h.learned)}</b><span class="lt-spark">${spark(this._learnSeries(`heater:${h.entity_id}`))}</span><span></span></div>`)
         .join("")}</div>
     </section>`;
   }
@@ -3255,6 +3274,11 @@ const CSS = `
 .cost-col b.pos { color: var(--es-ok); }
 .cost-col b.neg { color: var(--es-bad); }
 .cost-col small { color: var(--es-muted); font-size: 12px; }
+.chk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
+.chk-dots { display: flex; gap: 3px; margin-left: auto; }
+.chk { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.chk.full { background: var(--es-ok, #4caf50); }
+.chk.need { background: var(--es-warn, #ff9800); }
 .cc-rows { display: grid; gap: 2px; margin: 8px 0 4px; font-size: 13px; }
 .cc-rows > div { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--es-line); padding-top: 2px; }
 .cost-col .cc-rows span { font-size: 13px; }

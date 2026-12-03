@@ -90,6 +90,8 @@ REASONS = [
     "full",
     "vacation",
     "vacation_boost",
+    "extending",
+    "checking",
 ]
 MODES = ["auto", "schedule", "smart", "spot"]
 DAY_WINDOW_START = 10  # dagblokken legges mellom kl. 10 og «ferdig til»
@@ -100,6 +102,15 @@ FULL_AFTER = 180  # s uten strømtrekk etter varming: termostaten har brutt
 HOT_AFTER = 300  # s på uten å varme: allerede varm
 KEEP_NEEDS = 7
 FINISH_MAX = 3600  # s: venter høyst så lenge på at termostaten blir ferdig
+# Sjekkrunder utenfor blokkene (Smart/spot med effektsensor): slå på et par
+# minutter og se om den trekker strøm. Avstanden læres: kortere når den trengte
+# varme, lengre når den var full.
+CHECK_START_H = 3.0
+CHECK_MIN_H, CHECK_MAX_H = 1.0, 12.0
+CHECK_SOONER, CHECK_LATER = 0.7, 1.4
+CHECK_BEFORE_BLOCK = 5400  # s: ingen sjekk rett før en blokk
+CHECK_RETRY = 1800  # s: prøv igjen så lenge etter når det ikke var plass
+KEEP_CHECKS = 30
 
 
 DEFAULT_RATED_W = 2000.0  # uten effektsensor: antatt merkeeffekt
@@ -136,6 +147,10 @@ class WaterHeater:
         self.last_full: datetime | None = None
         self.history: list[dict[str, Any]] = []  # siste målinger av varmetid
         self.plan_reason: dict[str, dict[str, Any]] = {}
+        self.check_interval = CHECK_START_H  # timer mellom sjekkrunder (lært)
+        self.next_check: datetime | None = None
+        self.check: dict[str, Any] | None = None  # sjekkrunde som pågår
+        self.checks: list[dict[str, Any]] = []  # siste sjekkrunder
 
     @property
     def configured(self) -> bool:
@@ -161,6 +176,9 @@ class WaterHeater:
             "session": self.session,
             "last_full": self.last_full.isoformat() if self.last_full else None,
             "history": self.history,
+            "check_interval": self.check_interval,
+            "next_check": self.next_check.isoformat() if self.next_check else None,
+            "checks": self.checks,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -178,6 +196,10 @@ class WaterHeater:
         full = dt_util.parse_datetime(str(data.get("last_full") or ""))
         self.last_full = dt_util.as_utc(full) if full else None
         self.history = list(data.get("history") or [])
+        self.check_interval = float(data.get("check_interval") or CHECK_START_H)
+        nxt = dt_util.parse_datetime(str(data.get("next_check") or ""))
+        self.next_check = dt_util.as_utc(nxt) if nxt else None
+        self.checks = list(data.get("checks") or [])
 
     @property
     def is_on(self) -> bool:
@@ -548,6 +570,8 @@ class WaterHeater:
         block = "spot" if s["block"].startswith("spot") else s["block"]
         if full:
             self.last_full = now
+            # Nettopp full: neste sjekkrunde tidligst om en vanlig avstand
+            self.next_check = now + timedelta(hours=self.check_interval)
             if self.temperature is not None:
                 t = self.temperature
                 self.full_temp = (
@@ -665,7 +689,29 @@ class WaterHeater:
                 self.reason = "no_room"
             return
         if s is not None and not s["done"] and block is None:
+            # Blokken er slutt, men den varmer fortsatt: la den gå til
+            # termostaten bryter, så læres hvor lang tid som trengtes
+            if self.power_source and on and s["heat"] >= 60:
+                s["extended"] = s.get("extended", 0.0) + dt
+                s["on_s"] += dt
+                if self.running:
+                    s["heat"] += dt
+                    s["idle"] = 0.0
+                else:
+                    s["idle"] += dt
+                if s["idle"] >= FULL_AFTER:
+                    self._finish(now, full=True)
+                    self.reason = "full"
+                    if not held:
+                        await self._soft_off(now)
+                    return
+                self.reason = "extending"
+                return
             self._finish(now, full=False)
+        if block is not None:
+            self.check = None  # blokken tar over
+        elif await self._check_step(now, dt, on, held, room, rated):
+            return
         if self._temp_need():
             if on:
                 self.reason = "needed"
@@ -686,6 +732,107 @@ class WaterHeater:
         )
         if on and not held:
             await self._soft_off(now)
+
+    # ------------------------------------------------------------------ sjekkrunder
+
+    def _check_ok(self, now: datetime, room: float, rated: float) -> bool:
+        """Kan vi sjekke nå: plass, ikke av-periode, ikke rett før en blokk, lavt forbruk."""
+        if room < rated + MARGIN_W or self.in_off_window(now):
+            return False
+        for start, _end in self.plan.values():
+            begin = dt_util.parse_datetime(start)
+            if begin and 0 <= (begin - now).total_seconds() < CHECK_BEFORE_BLOCK:
+                return False
+        prof = profile(self.load.rotation.cost.hourly, now)
+        if len(prof) >= 12:
+            hour = dt_util.as_local(now).hour
+            ordered = sorted(prof.values())
+            median = ordered[len(ordered) // 2]
+            if prof.get(hour, 0.0) > median:
+                return False  # en av de travleste timene: vent
+        return True
+
+    async def _check_step(
+        self, now: datetime, dt: float, on: bool, held: bool, room: float, rated: float
+    ) -> bool:
+        """Sjekkrunde: slå på og se om berederen trekker strøm. Gir True når den styrer."""
+        if not self.power_source or (self.temp_source and self.temperature is not None):
+            return False  # uten effektsensor ser vi ingenting; med temperatur trengs det ikke
+        c = self.check
+        if c is None:
+            if self.next_check is None:
+                self.next_check = now + timedelta(hours=self.check_interval)
+            if now < self.next_check:
+                return False
+            if not self._check_ok(now, room, rated):
+                return False
+            self.check = c = {
+                "start": now.isoformat(),
+                "heat": 0.0,
+                "idle": 0.0,
+                "on_s": 0.0,
+            }
+            self.reason = "checking"
+            if not on and not held:
+                await self._turn_on(now)
+            return True
+        if on:
+            c["on_s"] += dt
+            if self.running:
+                c["heat"] += dt
+                c["idle"] = 0.0
+            else:
+                c["idle"] += dt
+        elif not held:
+            if room >= rated + MARGIN_W:
+                await self._turn_on(now)
+            else:
+                # Ikke plass likevel: prøv igjen senere
+                self.check = None
+                self.next_check = now + timedelta(seconds=CHECK_RETRY)
+                return False
+        if c["heat"] < 60 and c["on_s"] >= HOT_AFTER:
+            await self._end_check(now, False, held)
+            return True
+        if c["heat"] >= 60 and c["idle"] >= FULL_AFTER:
+            await self._end_check(now, True, held)
+            return True
+        self.reason = "checking"
+        return True
+
+    async def _end_check(self, now: datetime, needed: bool, held: bool) -> None:
+        c, self.check = self.check, None
+        before = self.check_interval
+        self.check_interval = round(
+            min(
+                CHECK_MAX_H,
+                max(
+                    CHECK_MIN_H,
+                    self.check_interval * (CHECK_SOONER if needed else CHECK_LATER),
+                ),
+            ),
+            2,
+        )
+        self.next_check = now + timedelta(hours=self.check_interval)
+        minutes = round((c or {}).get("heat", 0.0) / 60)
+        self.checks = [
+            *self.checks,
+            {"time": now.isoformat(), "needed": needed, "minutes": minutes},
+        ][-KEEP_CHECKS:]
+        if needed:
+            self.last_full = now
+        self.load.rotation.learn.note(
+            "water",
+            "Bereder sjekkrunde",
+            before,
+            self.check_interval,
+            "t",
+            f"trengte varme ({minutes} min)" if needed else "var full",
+        )
+        self.reason = "full"
+        if not held:
+            await self._soft_off(now)
+        self.load._save()
 
     # ------------------------------------------------------------------ bil foran
 

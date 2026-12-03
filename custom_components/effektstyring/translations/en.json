@@ -701,7 +701,9 @@
           "planned": "Heating by plan",
           "full": "Full",
           "vacation": "Vacation (off)",
-          "vacation_boost": "Filling before return"
+          "vacation_boost": "Filling before return",
+          "extending": "Finishing after the block",
+          "checking": "Checking if it needs heat"
         }
       },
       "water_hours": {

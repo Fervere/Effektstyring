@@ -701,7 +701,9 @@
           "planned": "Varmer etter plan",
           "full": "Full",
           "vacation": "Ferie (av)",
-          "vacation_boost": "Fyller før hjemkomst"
+          "vacation_boost": "Fyller før hjemkomst",
+          "extending": "Varmer ferdig etter blokken",
+          "checking": "Sjekker om den trenger varme"
         }
       },
       "water_hours": {
