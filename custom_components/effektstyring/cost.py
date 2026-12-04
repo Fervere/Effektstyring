@@ -261,6 +261,11 @@ class CostTracker:
                 for d, v in sorted(self.days.items())
                 if d[:7] == month
             },
+            "last_days": {
+                d: self._round(v)
+                for d, v in sorted(self.days.items())
+                if d[:7] == previous
+            },
             "uses": {
                 "today": self._uses(self.use_days.get(day)),
                 "month": self._uses(self.use_months.get(month)),

@@ -525,6 +525,10 @@ class EffektstyringPanel extends HTMLElement {
         this._savedMode = data.value;
         this._schedule(true);
         break;
+      case "cost-month":
+        this._costMonth = data.value;
+        this._schedule(true);
+        break;
       case "temp-edit":
         this._tempEdit = !this._tempEdit;
         if (!this._tempEdit) this._tempPending = {};
@@ -703,7 +707,7 @@ class EffektstyringPanel extends HTMLElement {
       const index = Math.floor((x - chart.left) / chart.step);
       const bar = chart.bars[index];
       if (!bar) return this._hideTip();
-      tip.innerHTML = `<b>${esc(bar.label)}</b><div>${fmt(bar.value, bar.unit === "kr" ? 0 : 2, bar.unit || "kWh")}${bar.top ? " · topp 3" : ""}${bar.note ? ` · ${esc(bar.note)}` : ""}</div>`;
+      tip.innerHTML = bar.html ? `<b>${esc(bar.label)}</b>${bar.html}` : `<b>${esc(bar.label)}</b><div>${fmt(bar.value, bar.unit === "kr" ? 0 : 2, bar.unit || "kWh")}${bar.top ? " · topp 3" : ""}${bar.note ? ` · ${esc(bar.note)}` : ""}</div>`;
       this._placeTip(box, tip, ((chart.left + (index + 0.5) * chart.step) / chart.w) * rect.width);
       return;
     }
@@ -2552,7 +2556,7 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _costPage(e) {
-    const parts = [this._cardEstimate(e), this._cardPriceNow(e), this._cardTips(e, ["cost", "charging"], "Tips om kostnad"), this._cardUses(e), e.cost?.has_spot ? this._cardNorges(e) : this._cardNoSpot()].filter(Boolean);
+    const parts = [this._cardEstimate(e), this._cardUses(e), e.cost?.has_spot ? this._cardNorges(e) : this._cardNoSpot(), this._cardPriceNow(e), this._cardTips(e, ["cost", "charging"], "Tips om kostnad")].filter(Boolean);
     return `<div class="grid">${parts.join("")}</div>`;
   }
 
@@ -2799,48 +2803,90 @@ class EffektstyringPanel extends HTMLElement {
     return `<section class="card wide">
       <header><ha-icon icon="mdi:cash-multiple"></ha-icon><h2>Norgespris, spot og strømstøtte</h2><span class="muted">hele prisen per kWh, alt inkludert</span>${this._infoTip("Norgespris er det du betaler (opp til taket). Spot med strømstøtte er hva samme forbruk hadde kostet med spotpris, der staten dekker en andel av spotprisen over terskelen (⚙ → Staten). Spot uten støtte er ren spotpris. Strømstøtten er forskjellen mellom de to. Alt med nettleie, avgifter og mva, regnet hvert minutt.")}</header>
       <p class="muted small">${esc(spotLine)}${capLeft !== null ? ` · ${fmt(Math.max(0, capLeft), 0, "kWh")} igjen av taket denne måneden` : ""}</p>
-      <div class="cost-cols">${col("I dag", c.today)}${col("Denne måneden", c.month)}${col("Forrige måned", c.last_month)}</div>
+      <div class="cost-cols">${col(`I dag <small class="muted">så langt, kl. ${clock(new Date())}</small>`, c.today)}${col("Denne måneden", c.month)}${col("Forrige måned", c.last_month)}</div>
       ${this._savedChart(c)}
     </section>`;
   }
 
+  // Hva hver dag kostet: Norgespris (blå) mot samme forbruk med spot (grått omriss)
   _savedChart(c) {
     const now = new Date();
-    const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    const values = {};
+    const last = this._costMonth === "last";
+    const ref = new Date(now.getFullYear(), now.getMonth() - (last ? 1 : 0), 1);
+    const days = new Date(ref.getFullYear(), ref.getMonth() + 1, 0).getDate();
+    const monthName = ref.toLocaleDateString("nb-NO", { month: "long" });
     const raw = this._savedMode === "raw";
     const field = raw ? "saved_raw" : "saved";
-    for (const [d, v] of Object.entries(c.days || {})) if (v[field] !== null && v[field] !== undefined) values[Number(d.slice(8, 10))] = { ...v, saved: v[field] };
-    const modeBtns = `<div class="seg-btns saved-seg"><button class="${raw ? "" : "active"}" data-action="saved-mode" data-value="spot">Mot spot med støtte</button><button class="${raw ? "active" : ""}" data-action="saved-mode" data-value="raw">Mot spot uten støtte</button></div>`;
-    if (!Object.keys(values).length) return `${modeBtns}<div class="nodata">${raw ? "Spot uten støtte telles fra versjon 3.24. Søylene kommer i morgen." : "Søylene per døgn kommer når det er målt en stund"}</div>`;
+    const source = (last ? c.last_days : c.days) || {};
+    const values = {};
+    for (const [d, v] of Object.entries(source)) if (v && v[field] !== null && v[field] !== undefined && v.norges !== null) values[Number(d.slice(8, 10))] = { ...v, saved: v[field], ref: v.norges + v[field] };
+    const seg = (action, items, cur) => `<div class="seg-btns">${items.map(([v, label]) => `<button class="${v === cur ? "active" : ""}" data-action="${action}" data-value="${v}">${label}</button>`).join("")}</div>`;
+    const controls = `<div class="dc-controls"><span class="muted small">Sammenlign med</span>${seg("saved-mode", [["spot", "spot med strømstøtte"], ["raw", "spot uten støtte"]], raw ? "raw" : "spot")}<span class="spacer"></span>${seg("cost-month", [["this", "Denne måneden"], ["last", "Forrige"]], last ? "last" : "this")}</div>`;
+    const head = (extra = "") => `<div class="dc-head"><b>Hva hver dag kostet</b><span class="muted small">${monthName}${extra}</span>${this._infoTip("Blå søyle: det du betalte med Norgespris den dagen, alt inkludert. Grått omriss: hva det samme forbruket hadde kostet med spotpris. Grønn del: sparte kroner. Rød del: dager Norgespris var dyrere. Den stiplede linjen er spart så langt i måneden (skala til høyre). Trykk på en dag for detaljer.")}</div>`;
+    if (!Object.keys(values).length)
+      return `${head()}${controls}<div class="nodata">${raw ? "Spot uten støtte telles fra versjon 3.24, så søylene kommer fra og med i dag." : "Søylene kommer når et døgn er målt."}</div>`;
     const w = this._chartWidth();
-    const height = 160;
-    const left = 40;
-    const right = 10;
-    const top = 10;
+    const height = 200;
+    const left = 48;
+    const right = 52;
+    const top = 12;
     const bottom = 24;
-    const saved = Object.values(values).map((v) => v.saved);
-    const yMax = niceMax(Math.max(1, ...saved.map(Math.abs)) * 1.1);
-    const lo = Math.min(0, ...saved) < 0 ? -niceMax(Math.abs(Math.min(...saved)) * 1.1) : 0;
+    const yMax = niceMax(Math.max(1, ...Object.values(values).map((v) => Math.max(v.norges, v.ref))) * 1.05);
+    let run = 0;
+    const cum = {};
+    for (let d = 1; d <= days; d++) if (values[d]) cum[d] = run += values[d].saved;
+    const cumVals = Object.values(cum);
+    const cMax = niceMax(Math.max(1, ...cumVals.map(Math.abs)) * 1.1);
+    const cMin = Math.min(0, ...cumVals) < 0 ? -cMax : 0;
     const step = (w - left - right) / days;
-    const y = (v) => top + ((yMax - v) / (yMax - lo)) * (height - top - bottom);
+    const y = (v) => top + ((yMax - v) / yMax) * (height - top - bottom);
+    const yc = (v) => top + ((cMax - v) / (cMax - cMin)) * (height - top - bottom);
+    let svg = "";
+    for (const f of [0, 0.5, 1]) {
+      const v = yMax * f;
+      svg += `<line x1="${left}" x2="${w - right}" y1="${y(v)}" y2="${y(v)}" class="${f === 0 ? "tierline" : "gridline"}"/><text x="${left - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${axisLabel(v)} kr</text>`;
+    }
+    svg += `<text x="${w - right + 6}" y="${yc(cMax) + 4}" class="axis">${axisLabel(cMax)}</text><text x="${w - right + 6}" y="${yc(0) + 4}" class="axis">0</text>`;
     const bars = [];
-    let svg = `<line x1="${left}" x2="${w - right}" y1="${y(0)}" y2="${y(0)}" class="tierline"/><text x="${left - 6}" y="${y(0) + 4}" class="axis" text-anchor="end">0</text><text x="${left - 6}" y="${y(yMax) + 4}" class="axis" text-anchor="end">${yMax} kr</text>`;
-    if (lo < 0 && y(lo) - y(0) > 14) svg += `<text x="${left - 6}" y="${y(lo) + 4}" class="axis" text-anchor="end">${lo}</text>`;
+    const pts = [];
     for (let d = 1; d <= days; d++) {
       const v = values[d];
-      const xPos = left + (d - 1) * step;
-      bars.push({ label: `${d}. ${now.toLocaleDateString("nb-NO", { month: "long" })}`, value: v ? v.saved : null, unit: "kr", note: v ? fmt(v.kwh, 1, "kWh") : "" });
-      if (v) {
-        const y0 = y(Math.max(0, v.saved));
-        const y1 = y(Math.min(0, v.saved));
-        svg += `<rect x="${(xPos + step * 0.15).toFixed(1)}" y="${y0.toFixed(1)}" width="${(step * 0.7).toFixed(1)}" height="${Math.max(1, y1 - y0).toFixed(1)}" rx="2" class="${v.saved >= 0 ? "bar-pos" : "bar-neg"}"/>`;
+      const x0 = left + (d - 1) * step;
+      const bw = step * 0.64;
+      const bx = x0 + (step - bw) / 2;
+      const label = `${d}. ${monthName}`;
+      if (!v) {
+        bars.push({ label, value: null, unit: "kr", html: `<div class="muted">ingen data</div>` });
+      } else {
+        const lo = Math.min(v.norges, v.ref);
+        const hi = Math.max(v.norges, v.ref);
+        svg += `<rect x="${bx.toFixed(1)}" y="${y(v.norges).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, y(0) - y(v.norges)).toFixed(1)}" rx="2" class="dc-paid"/>`;
+        if (hi - lo > 0) svg += `<rect x="${bx.toFixed(1)}" y="${y(hi).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, y(lo) - y(hi)).toFixed(1)}" rx="2" class="${v.saved >= 0 ? "dc-saved" : "dc-lost"}"/>`;
+        svg += `<rect x="${bx.toFixed(1)}" y="${y(v.ref).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, y(0) - y(v.ref)).toFixed(1)}" rx="2" class="dc-ref"/>`;
+        pts.push([x0 + step / 2, yc(cum[d])]);
+        const row = (l, val, cls = "") => `<div class="dc-tip"><span>${l}</span><b class="${cls}">${val}</b></div>`;
+        bars.push({
+          label,
+          html: [
+            row("Forbruk", fmt(v.kwh, 1, "kWh")),
+            row("Norgespris", fmt(v.norges, 0, "kr")),
+            row(raw ? "Spot uten støtte" : "Spot med støtte", fmt(v.ref, 0, "kr")),
+            row(v.saved >= 0 ? "Spart" : "Dyrere", fmt(Math.abs(v.saved), 0, "kr"), v.saved >= 0 ? "pos" : "neg"),
+            row("Spart så langt", fmt(cum[d], 0, "kr")),
+          ].join(""),
+        });
       }
-      if (d === 1 || d % 5 === 0) svg += `<text x="${xPos + step / 2}" y="${height - 6}" class="axis" text-anchor="middle">${d}</text>`;
+      if (d === 1 || d % 5 === 0) svg += `<text x="${x0 + step / 2}" y="${height - 6}" class="axis" text-anchor="middle">${d}</text>`;
+    }
+    if (pts.length > 1) svg += `<polyline points="${pts.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(" ")}" class="dc-cum"/>`;
+    if (pts.length) {
+      const [lx, ly] = pts[pts.length - 1];
+      svg += `<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="3" class="dc-cum-dot"/>`;
     }
     this._charts.saved = { kind: "bar", bars, step, left, right, w };
-    return `${modeBtns}<div class="chart" data-chart="saved"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Spart per døgn">${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
-      <div class="legend"><span><i class="sw-pos"></i>Spart med Norgespris</span><span><i class="sw-neg"></i>Dyrere enn spot${raw ? " uten støtte" : ""}</span></div></div>`;
+    const total = run;
+    return `${head(` · spart så langt <b class="${total >= 0 ? "pos" : "neg"}">${total >= 0 ? "" : "−"}${fmt(Math.abs(total), 0, "kr")}</b>`)}${controls}<div class="chart" data-chart="saved"><svg viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="img" aria-label="Hva hver dag kostet">${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
+      <div class="legend"><span><i class="dc-sw-paid"></i>Betalt med Norgespris</span><span><i class="dc-sw-ref"></i>Med ${raw ? "spot uten støtte" : "spot med støtte"}</span><span><i class="sw-pos"></i>Spart</span><span><i class="sw-neg"></i>Dyrere</span><span><i class="dc-sw-cum"></i>Spart så langt (høyre)</span></div></div>`;
   }
 
   _cardHourUse(e) {
@@ -3388,7 +3434,18 @@ const CSS = `
 .cc-rows > div { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--es-line); padding-top: 2px; }
 .cost-col .cc-rows span { font-size: 13px; }
 .cost-col .cc-rows b { font-size: 13px; font-weight: 600; }
-.seg-btns.saved-seg { margin: 4px 0 6px; }
+.dc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 18px 0 6px; padding-top: 12px; border-top: 1px solid var(--es-line); font-size: 15px; }
+.dc-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+.dc-paid { fill: var(--es-house); }
+.dc-ref { fill: none; stroke: var(--es-muted); stroke-width: 1.2; stroke-dasharray: 3 2; }
+.dc-saved { fill: color-mix(in srgb, var(--es-ok) 55%, transparent); }
+.dc-lost { fill: color-mix(in srgb, var(--es-bad) 70%, transparent); }
+.dc-cum { fill: none; stroke: var(--primary-text-color, #444); stroke-width: 1.5; stroke-dasharray: 4 3; opacity: .7; }
+.dc-cum-dot { fill: var(--primary-text-color, #444); }
+.dc-tip { display: flex; justify-content: space-between; gap: 14px; font-size: 12px; }
+.legend i.dc-sw-paid { background: var(--es-house); }
+.legend i.dc-sw-ref { background: none; border: 1px dashed var(--es-muted); }
+.legend i.dc-sw-cum { background: none; border-top: 2px dashed var(--primary-text-color, #444); height: 0; }
 .bar-pos { fill: var(--es-ok); }
 .bar-neg { fill: var(--es-bad); }
 .legend .sw-pos { background: var(--es-ok); }
