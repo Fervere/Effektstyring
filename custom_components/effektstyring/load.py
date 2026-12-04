@@ -14,6 +14,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
 import math
+import time
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -123,6 +124,8 @@ if TYPE_CHECKING:
     from .controller import RotationController
 
 _LOGGER = logging.getLogger(__name__)
+
+SAVE_EVERY = 300  # s mellom vanlige lagringer (skåner SD-kort)
 
 
 _MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
@@ -268,6 +271,7 @@ class LoadController:
         self.health = SensorHealth(self)
         self.car_w = 0.0
         self._last_shed: datetime | None = None
+        self._saved_at: float | None = None
         self._last_raise: datetime | None = None
         self._last_lower: datetime | None = None
         self._commands: deque[datetime] = deque(maxlen=500)
@@ -478,8 +482,17 @@ class LoadController:
             else None,
         }
 
-    def _save(self) -> None:
-        self._store.async_delay_save(self._as_dict, 10)
+    def _save(self, urgent: bool = False) -> None:
+        """Lagre: høyst hvert 5. minutt, med en gang når det er viktig."""
+        now = time.monotonic()
+        if urgent or self._saved_at is None or now - self._saved_at >= SAVE_EVERY:
+            self._saved_at = now
+            self._store.async_delay_save(self._as_dict, 10)
+
+    async def async_save_now(self) -> None:
+        """Lagre med en gang (omstart)."""
+        self._saved_at = time.monotonic()
+        await self._store.async_save(self._as_dict())
 
     def _track_day_max(self, now: datetime, amps: float, house: float) -> None:
         """Husk høyeste strøm og effekt siden midnatt."""
@@ -1117,7 +1130,7 @@ class LoadController:
             self._over_since = self._under_since = self._room_since = None
             self._last_shed = dt_util.utcnow()
         self._notify()
-        self._save()
+        self._save(urgent=True)
         self.request()
 
     # ------------------------------------------------------------------ bil
@@ -1474,7 +1487,7 @@ class LoadController:
                 self.charger_paused_until = self._last_fail + timedelta(
                     seconds=RATE_LIMIT_PAUSE
                 )
-                self._save()
+                self._save(urgent=True)
                 self.timeline.add(
                     "charge_stop", "Easee ba om pause (for mange kall): venter 5 min"
                 )
@@ -1538,7 +1551,7 @@ class LoadController:
         )
         if session is None:
             return
-        self._save()
+        self._save(urgent=True)
         text = (
             f"{session['from']} → {session['to']} % med {session['kwh']} kWh: "
             f"{session['battery']} kWh batteri"

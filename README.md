@@ -626,6 +626,9 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `number.effektstyring_<ovn>_merkeeffekt` | Merkeeffekt per ovn i W. 0 = lær fra effektsensoren |
 | `sensor.effektstyring_kapasitetstrinn` / `_kapasitetsledd_kostnad` | Trinn og kr per måned |
 | `sensor.effektstyring_timen_taler` | kWh timen tåler før nytt trinn, med begrunnelse |
+| `sensor.effektstyring_ligger_an_til_trinn` | Trinnet måneden ligger an til (prognosen når det er 7 døgn med data, ellers snittet så langt) |
+| `sensor.effektstyring_stromregning_prognose` | Hele månedens regning i kr: strøm, kapasitetsledd og faste beløp |
+| `binary_sensor.effektstyring_god_tid_for_strom` | På når nettleien har nattpris, timen har minst 1,5 kWh igjen og ingenting er koblet ut. Fin til oppvaskmaskin og andre ting som kan startes senere |
 | `sensor.effektstyring_ladeplan` | kWh som trengs til avreise, timer og planlagt strøm |
 | `sensor.effektstyring_ferdig_ladet` | Beregnet ferdig ladet (rundet til 5 min), med `ready_by_departure` |
 | `sensor.effektstyring_lading_kwh_igjen` / `_lading_kostnad` | kWh fra nettet til målet, og hva det koster med prisen nå |

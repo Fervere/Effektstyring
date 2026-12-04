@@ -408,7 +408,8 @@
               "notify_tts_alarm": "Speakers on alarm",
               "notify_kinds": "What to notify",
               "notify_persistent": "Persistent notifications in Home Assistant",
-              "notify_sticky": "Sticky alarms on mobile"
+              "notify_sticky": "Sticky alarms on mobile",
+              "stale_check": "Alert on sensors silent for 6 hours"
             },
             "data_description": {
               "notify_all": "Phones and other notify services that get everything, including info. All notifications are always shown on the Effektstyring page.",
@@ -420,7 +421,8 @@
               "notify_tts_alarm": "Sends tts=true to the script only for alarms.",
               "notify_kinds": "Applies to phones, notify services, scripts and persistent notifications. Everything is still shown in the log on the page.",
               "notify_persistent": "Notification in Home Assistant (the bell) from this priority. Stays until the problem is solved, e.g. until the meter is back.",
-              "notify_sticky": "Alarms stay on Android until the problem is solved, then they are removed automatically."
+              "notify_sticky": "Alarms stay on Android until the problem is solved, then they are removed automatically.",
+              "stale_check": "Temperature and power sensors that have not reported for 6 hours count as missing in the sensor alarm. Doors and smoke detectors are only checked for «unavailable»."
             },
             "description": "All notifications show on the page. Choose who gets what on the phone."
           },
@@ -773,6 +775,12 @@
       },
       "cost_total": {
         "name": "Electricity cost total"
+      },
+      "likely_tier": {
+        "name": "Likely capacity tier"
+      },
+      "bill_forecast": {
+        "name": "Electricity bill forecast"
       }
     },
     "binary_sensor": {
@@ -796,6 +804,9 @@
       },
       "setback_active": {
         "name": "Night setback"
+      },
+      "good_time": {
+        "name": "Good time for power"
       }
     },
     "switch": {

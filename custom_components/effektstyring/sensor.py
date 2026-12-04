@@ -329,6 +329,25 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def _likely_tier(load: Any) -> tuple[str | None, dict[str, Any]]:
+    """Trinnet måneden ligger an til: prognosen når den er klar, ellers snittet."""
+    fc = (load.rotation.forecast() or {}).get("tier")
+    if fc:
+        return fc["label"], {
+            "method": "prognose",
+            "probabilities": {p["label"]: p["share"] for p in fc["probabilities"]},
+            "average_p50": fc["average_p50"],
+            "average_p90": fc["average_p90"],
+        }
+    status = load.tariff_status()
+    if status is None:
+        return None, {}
+    return status.likely_label, {
+        "method": "snitt så langt",
+        "average": status.likely_average,
+    }
+
+
 @dataclass(frozen=True, kw_only=True)
 class LoadSensorDescription(SensorEntityDescription):
     """Sensor for laststyringen."""
@@ -400,6 +419,23 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 translation_key="capacity_tier",
                 value=lambda load: (s := load.tariff_status()) and s.label,
                 attributes=lambda load: _tariff_attrs(load),
+            ),
+            LoadSensorDescription(
+                key="likely_tier",
+                object_id="ligger_an_til_trinn",
+                translation_key="likely_tier",
+                value=lambda load: _likely_tier(load)[0],
+                attributes=lambda load: _likely_tier(load)[1],
+            ),
+            LoadSensorDescription(
+                key="bill_forecast",
+                object_id="stromregning_prognose",
+                translation_key="bill_forecast",
+                device_class=SensorDeviceClass.MONETARY,
+                native_unit_of_measurement="NOK",
+                suggested_display_precision=0,
+                value=lambda load: load.rotation.bill_forecast()[0],
+                attributes=lambda load: load.rotation.bill_forecast()[1],
             ),
             LoadSensorDescription(
                 key="capacity_cost",

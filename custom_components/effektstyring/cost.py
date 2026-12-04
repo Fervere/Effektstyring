@@ -17,7 +17,8 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-KEEP_MONTHS = 13
+KEEP_MONTHS = 60  # 5 år med månedstall
+KEEP_DAY_MONTHS = 13  # døgntall: samme dager i fjor
 HOURLY_KEEP = 31 * 24
 REST = "rest"
 
@@ -206,7 +207,10 @@ class CostTracker:
         self.months = {k: self.months[k] for k in keep}
         self.use_months = {k: v for k, v in self.use_months.items() if k in keep}
         recent = (month, _previous(month))
-        self.days = {d: v for d, v in self.days.items() if d[:7] in recent}
+        day_months = {month}
+        for _ in range(KEEP_DAY_MONTHS - 1):
+            day_months.add(_previous(min(day_months)))
+        self.days = {d: v for d, v in self.days.items() if d[:7] in day_months}
         self.use_days = {d: v for d, v in self.use_days.items() if d[:7] in recent}
 
     @staticmethod

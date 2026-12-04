@@ -991,7 +991,7 @@ def ws_mark_read(
         load = entry.runtime_data.load
         load.notifier.mark_read()
         load._notify()
-        load._save()
+        load._save(urgent=True)
     connection.send_result(msg["id"], {})
 
 
@@ -1061,7 +1061,7 @@ def ws_forget(
             "glemt: bufferne starter fra innstillingene",
         )
     c._save()
-    c.load._save()
+    c.load._save(urgent=True)
     connection.send_result(msg["id"], {})
 
 

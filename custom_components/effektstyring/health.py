@@ -9,11 +9,14 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.util import dt as dt_util
 
+from .const import OPT_STALE_CHECK
+
 if TYPE_CHECKING:
     from .load import LoadController
 
 GRACE_METER = 30  # s for strøm- og effektmåleren
 GRACE_OTHER = 300  # s for alt annet (oppstart, korte brudd)
+STALE_AFTER = 6 * 3600  # s uten en eneste melding fra sensoren
 
 
 @dataclass
@@ -24,6 +27,7 @@ class Source:
     role: str
     consequence: str
     meter: bool = False
+    stale: bool = False  # skal melde jevnlig (temperatur, effekt)
 
 
 @dataclass
@@ -53,9 +57,15 @@ class SensorHealth:
         both = load.current_source and rot.house_source
         items: list[Source] = []
 
-        def add(entity_id: str | None, role: str, consequence: str, meter=False):
+        def add(
+            entity_id: str | None,
+            role: str,
+            consequence: str,
+            meter: bool = False,
+            stale: bool = False,
+        ) -> None:
             if entity_id:
-                items.append(Source(entity_id, role, consequence, meter))
+                items.append(Source(entity_id, role, consequence, meter, stale))
 
         add(
             load.current_source,
@@ -72,6 +82,7 @@ class SensorHealth:
             if both
             else "Ingen måling: billadingen stoppes.",
             meter=True,
+            stale=True,
         )
         add(load.voltage_source, "Spenning", "Regner med 230 V.")
         add(
@@ -98,6 +109,7 @@ class SensorHealth:
             water.power_source,
             "Berederens effekt",
             "Ser ikke termostaten: venter opptil 1 time før av, og bruker lært effekt.",
+            stale=True,
         )
         add(
             water.temp_source,
@@ -119,6 +131,29 @@ class SensorHealth:
                 heater.power_source,
                 "Ovnens effekt",
                 "Listen regner med merkeeffekten for ovnen.",
+                stale=True,
+            )
+            add(
+                heater.temp_sensor,
+                "Temperatursensor",
+                "Ovnen styres etter termostatens egen temperatur.",
+                stale=True,
+            )
+            for opening in heater.openings:
+                add(
+                    opening,
+                    "Dør eller vindu",
+                    "Åpen dør ved denne ovnen merkes ikke.",
+                )
+        for smoke in rot.smoke_sensors:
+            add(smoke, "Røykvarsler", "Brannalarm fra denne røykvarsleren virker ikke.")
+        for entity_id, source in rot.floors.items():
+            add(entity_id, "Gulvvarme", "Ferien og vekslingen kan ikke styre den.")
+            add(
+                source,
+                "Gulvvarmens effekt",
+                "Ser ikke når gulvvarmen varmer: vekslingen stopper.",
+                stale=True,
             )
         return items
 
@@ -126,28 +161,52 @@ class SensorHealth:
         state = self.load.hass.states.get(entity_id)
         return state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
+    def _stale(self, entity_id: str, now: datetime) -> datetime | None:
+        """Når sensoren sist meldte noe, hvis det er over STALE_AFTER siden."""
+        state = self.load.hass.states.get(entity_id)
+        if state is None:
+            return None
+        last = getattr(state, "last_reported", None) or state.last_updated
+        if (now - last).total_seconds() >= STALE_AFTER:
+            return last
+        return None
+
     def check(self, now: datetime | None = None) -> tuple[list[Missing], list[str]]:
         """Oppdater. Returnerer (nye alarmer, kilder som er tilbake)."""
         now = now or dt_util.utcnow()
         new: list[Missing] = []
         seen: set[str] = set()
+        stale_on = bool(self.load.option(OPT_STALE_CHECK))
         for source in self.sources():
             if source.entity_id in seen:
                 continue
             seen.add(source.entity_id)
+            quiet = None
             if not self._missing(source.entity_id):
-                self._since.pop(source.entity_id, None)
-                continue
+                quiet = (
+                    self._stale(source.entity_id, now)
+                    if stale_on and source.stale
+                    else None
+                )
+                if quiet is None:
+                    self._since.pop(source.entity_id, None)
+                    continue
+                # Har ikke meldt noe på lenge: regnes som borte fra sist den svarte
+                self._since[source.entity_id] = quiet
             since = self._since.setdefault(source.entity_id, now)
             grace = GRACE_METER if source.meter else GRACE_OTHER
             # Etter oppstart får alt litt tid til å laste
-            start = max(since, self._started)
+            start = max(since, self._started) if quiet is None else since
             if (
                 now - start
             ).total_seconds() >= grace and source.entity_id not in self.active:
-                missing = Missing(
-                    source.entity_id, source.role, source.consequence, since
+                role = (
+                    source.role
+                    if quiet is None
+                    else f"{source.role}, har ikke svart siden "
+                    f"{dt_util.as_local(quiet).strftime('%d.%m %H:%M')}"
                 )
+                missing = Missing(source.entity_id, role, source.consequence, since)
                 self.active[source.entity_id] = missing
                 new.append(missing)
         back = [e for e in self.active if e not in self._since or e not in seen]

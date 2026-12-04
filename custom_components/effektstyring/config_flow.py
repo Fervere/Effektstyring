@@ -121,6 +121,7 @@ from .const import (
     OPT_SPOT_INCL_VAT,
     OPT_SPOT_TOTAL,
     OPT_STABLE_AUTO,
+    OPT_STALE_CHECK,
     OPT_STEP_AUTO,
     OPT_SUPPLIER_MONTHLY,
     OPT_SUPPLIER_NAME,
@@ -756,6 +757,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
             )
         ),
         vol.Required(OPT_NOTIFY_STICKY): selector.BooleanSelector(),
+        vol.Required(OPT_STALE_CHECK): selector.BooleanSelector(),
     },
 }
 

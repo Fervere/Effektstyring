@@ -28,7 +28,7 @@ async def async_setup_entry(
         *(HeaterAlarm(hass, controller, heater) for heater in controller.heaters),
     ]
     if controller.house_source:
-        entities.append(PeakRisk(controller))
+        entities += [PeakRisk(controller), GoodTime(controller)]
     if controller.load.active:
         entities += [
             MeasurementFault(controller),
@@ -211,6 +211,26 @@ class HeaterAlarm(RotationEntity, BinarySensorEntity):
             "type": h.kind,
             "since": h.since.isoformat() if h.since else None,
         }
+
+
+class GoodTime(RotationEntity, BinarySensorEntity):
+    """God tid for å bruke strøm: billig nettleie og plass i timen."""
+
+    _attr_translation_key = "good_time"
+
+    def __init__(self, controller: RotationController) -> None:
+        """Opprett."""
+        super().__init__(controller, "binary_sensor", "good_time", "god_tid_for_strom")
+
+    @property
+    def is_on(self) -> bool:
+        """Billig nettleie, plass i timen og ingen utkobling."""
+        return self.controller.good_time()[0]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Hvorfor."""
+        return self.controller.good_time()[1]
 
 
 class PeakRisk(RotationEntity, BinarySensorEntity):

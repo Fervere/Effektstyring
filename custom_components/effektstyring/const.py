@@ -68,6 +68,7 @@ OPT_NOTIFY_ALARM = "notify_alarm"
 OPT_NOTIFY_KINDS = "notify_kinds"
 OPT_NOTIFY_PERSISTENT = "notify_persistent"
 OPT_NOTIFY_STICKY = "notify_sticky"
+OPT_STALE_CHECK = "stale_check"  # varsle sensorer som ikke har svart på 6 timer
 NOTIFY_KINDS = [
     "tier",
     "shed",
@@ -109,6 +110,7 @@ DEFAULTS.update(
         OPT_NOTIFY_WARNING: [],
         OPT_NOTIFY_ALARM: [],
         OPT_NOTIFY_KINDS: list(NOTIFY_KINDS),
+        OPT_STALE_CHECK: False,
         OPT_NOTIFY_PERSISTENT: "off",
         OPT_NOTIFY_STICKY: False,
         OPT_SCRIPT_ENABLED: True,

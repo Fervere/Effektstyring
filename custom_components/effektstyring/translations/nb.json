@@ -408,7 +408,8 @@
               "notify_tts_alarm": "Høyttaler ved alarm",
               "notify_kinds": "Hva som varsles",
               "notify_persistent": "Faste varsler i Home Assistant",
-              "notify_sticky": "Faste alarmer på mobil"
+              "notify_sticky": "Faste alarmer på mobil",
+              "stale_check": "Varsle sensorer som ikke har svart på 6 timer"
             },
             "data_description": {
               "notify_all": "Mobiler og andre notify-tjenester som skal få alt, også info (lading ferdig, ukesoppsummering). Alle varsler vises uansett på Effektstyring-siden.",
@@ -420,7 +421,8 @@
               "notify_tts_alarm": "Sender tts=true (varsle_tts) til skriptet bare ved alarm.",
               "notify_kinds": "Gjelder mobiler, notify-tjenester, skript og faste varsler. Alt vises fortsatt i loggen på siden.",
               "notify_persistent": "Varsel i Home Assistant (klokka) fra denne prioriteten. Blir liggende til problemet er løst, f.eks. til målingen er tilbake.",
-              "notify_sticky": "Alarmer blir liggende på Android til problemet er løst, og fjernes da automatisk."
+              "notify_sticky": "Alarmer blir liggende på Android til problemet er løst, og fjernes da automatisk.",
+              "stale_check": "Temperatur- og effektsensorer som ikke har meldt noe på 6 timer, regnes som borte i sensoralarmen. Dører og røykvarslere sjekkes bare for «utilgjengelig»."
             },
             "description": "Alle varsler vises på siden. Her velger du hvem som får hva på mobilen, hvilke typer som sendes, og om alarmer skal bli liggende til problemet er løst."
           },
@@ -773,6 +775,12 @@
       },
       "cost_total": {
         "name": "Strømkostnad totalt"
+      },
+      "likely_tier": {
+        "name": "Ligger an til trinn"
+      },
+      "bill_forecast": {
+        "name": "Strømregning prognose"
       }
     },
     "binary_sensor": {
@@ -796,6 +804,9 @@
       },
       "setback_active": {
         "name": "Nattsenk"
+      },
+      "good_time": {
+        "name": "God tid for strøm"
       }
     },
     "switch": {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from calendar import monthrange
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -117,6 +118,7 @@ COOL_MAX = 3 * 3600  # s lengste måling
 OPEN_PAUSE = 120  # s åpent før ovnen slås av
 CLOSED_RESUME = 60  # s lukket før den styres igjen
 OPEN_WARN = 1800  # s åpent før varsel
+GOOD_TIME_ROOM = 1.5  # kWh igjen i timen for «god tid for strøm»
 DOOR_AFTER = 1800  # s etter lukket som fortsatt regnes som «dør» for oppstarter
 DOOR_MODES = ("off", "log", "warn")  # slå av / bare registrer / registrer og varsle
 # Lengste tidsrom vi regner energi over uten ny kontroll (tick går hvert minutt)
@@ -411,6 +413,8 @@ class RotationController:
     async def _handle_stop(self, _event: Event) -> None:
         """Lagre ved omstart av Home Assistant."""
         await self._store.async_save(self._as_dict())
+        if self.load is not None:
+            await self.load.async_save_now()
 
     async def async_stop(self) -> None:
         """Fullfør pågående kommandoer, stopp lyttere og lagre."""
@@ -599,9 +603,7 @@ class RotationController:
                 skip |= set(self.floors)
             self.entry.async_create_background_task(
                 self.hass,
-                self.floor_alt.async_step(
-                    now, bool(self.option(OPT_FLOOR_ALTERNATE)), skip
-                ),
+                self._floor_step(now, bool(self.option(OPT_FLOOR_ALTERNATE)), skip),
                 f"{DOMAIN} gulvvarme",
             )
         if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
@@ -1116,6 +1118,14 @@ class RotationController:
             "spread": round(max(avg.values()) - min(avg.values()), 3),
         }
 
+    async def _floor_step(self, now: datetime, enabled: bool, skip: set[str]) -> None:
+        before = {e for e in self.floor_alt.floors if self.floor_alt.normal(e)}
+        await self.floor_alt.async_step(now, enabled, skip)
+        after = {e for e in self.floor_alt.floors if self.floor_alt.normal(e)}
+        if before != after:
+            # Senket settpunkt må ikke gå tapt ved omstart
+            self._save()
+
     def _floor_learned(self, entity_id: str, minutes: float) -> None:
         name = self.load.name(entity_id) if self.load else entity_id
         self.learn.track(
@@ -1127,6 +1137,57 @@ class RotationController:
             "snitt av de siste varmeperiodene",
             threshold=0.1,
         )
+
+    def good_time(self, now: datetime | None = None) -> tuple[bool, dict[str, Any]]:
+        """God tid for å bruke strøm nå: billig nettleie og plass i timen."""
+        now = now or dt_util.utcnow()
+        p = self.prices(now)
+        settings = self.price_settings()
+        cheap_grid = p.night and settings.grid_night < settings.grid_day
+        load = self.load
+        status = load.tariff_status(now) if load is not None else None
+        used = self.hour_projected or 0.0
+        room = None if status is None else round(status.hour_allows - used, 2)
+        level = load.level if load is not None else 0
+        reasons = []
+        if not cheap_grid:
+            reasons.append("dagpris i nettleien")
+        if room is not None and room < GOOD_TIME_ROOM:
+            reasons.append(f"timen har bare {room:.1f} kWh igjen")
+        if level > 0:
+            reasons.append("laststyringen kobler ut nå")
+        return not reasons, {
+            "cheap_grid": cheap_grid,
+            "room_kwh": room,
+            "price": round(p.agreement.total, 4) if p.agreement else None,
+            "why_not": ", ".join(reasons) or None,
+        }
+
+    def bill_forecast(self, now: datetime | None = None) -> tuple[float | None, dict]:
+        """Hele månedens strømregning (strøm, kapasitetsledd, faste beløp)."""
+        now = now or dt_util.utcnow()
+        bill = (self.forecast(now) or {}).get("bill")
+        if bill:
+            return bill["expected"], {**bill, "method": "prognose"}
+        # Før prognosen er klar: forbruket så langt skalert til hele måneden
+        local = dt_util.as_local(now)
+        days = monthrange(local.year, local.month)[1]
+        elapsed = (local.day - 1) + local.hour / 24 + local.minute / 1440
+        m = self.cost.months.get(local.date().isoformat()[:7]) or {}
+        so_far = m.get("actual", m.get("norges"))
+        if not so_far or elapsed < 1:
+            return None, {"method": "venter"}
+        energy = so_far / elapsed * days
+        status = self.load.tariff_status(now) if self.load is not None else None
+        capacity = (status.cost or 0.0) if status is not None else 0.0
+        fees = self.monthly_fees()
+        fixed = fees["grid"] + fees["supplier"]
+        return round(energy + capacity + fixed), {
+            "method": "skalert",
+            "energy": round(energy),
+            "capacity": round(capacity),
+            "fixed": round(fixed),
+        }
 
     def learned_values(self) -> dict[str, Any]:
         """Alle lærte verdier nå, til døgnbildet."""

@@ -124,6 +124,12 @@
       },
       "price_spot": {
         "default": "mdi:chart-line"
+      },
+      "likely_tier": {
+        "default": "mdi:stairs-up"
+      },
+      "bill_forecast": {
+        "default": "mdi:cash-clock"
       }
     },
     "number": {
@@ -157,6 +163,12 @@
         "default": "mdi:stairs-down",
         "state": {
           "off": "mdi:check"
+        }
+      },
+      "good_time": {
+        "default": "mdi:clock-alert-outline",
+        "state": {
+          "on": "mdi:clock-check-outline"
         }
       }
     },

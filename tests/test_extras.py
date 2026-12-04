@@ -1259,3 +1259,36 @@ async def test_water_check_rounds_learn_interval(hass, full_entry, calls, freeze
     assert state(hass, "input_boolean.bereder") == "off"
     assert water.checks[-1]["needed"] is True
     assert water.check_interval == pytest.approx(round(4.2 * 0.7, 2))
+
+
+async def test_new_sensors_and_stale_check(hass, full_entry, freezer):
+    c = full_entry.runtime_data
+    load = c.load
+    # God tid for strøm og prognosesensorene finnes
+    assert hass.states.get("binary_sensor.effektstyring_god_tid_for_strom") is not None
+    assert hass.states.get(f"sensor.{P}_ligger_an_til_trinn") is not None
+    assert hass.states.get(f"sensor.{P}_stromregning_prognose") is not None
+    good, info = c.good_time()
+    assert "room_kwh" in info
+    # Sensorer som tier: bare med bryteren på
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "stale_check": True}
+    )
+    await hass.async_block_till_done()
+    c = full_entry.runtime_data
+    load = c.load
+    heater = next(iter(c.heaters.values()))
+    heater.temp_sensor = "sensor.stille_temp"
+    hass.states.async_set("sensor.stille_temp", "20.1")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(hours=5))
+    load.health._started = dt_util.utcnow() - timedelta(hours=8)
+    new, _ = load.health.check()
+    assert "sensor.stille_temp" not in [m.entity_id for m in new]
+    freezer.tick(timedelta(hours=2))
+    new, _ = load.health.check()
+    found = [m for m in new if m.entity_id == "sensor.stille_temp"]
+    assert found and "har ikke svart siden" in found[0].role
+    hass.states.async_set("sensor.stille_temp", "20.2")
+    _, back = load.health.check()
+    assert "sensor.stille_temp" in back

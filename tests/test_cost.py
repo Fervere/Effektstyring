@@ -223,3 +223,15 @@ def test_spot_without_support():
     c2 = CostTracker()
     c2.restore(d)
     assert c2.summary(at(3))["today"]["raw"] is None
+
+
+def test_days_kept_thirteen_months_and_months_five_years():
+    c = CostTracker()
+    for months_back in reversed(range(0, 30)):
+        when = dt_util.as_utc(
+            datetime(2027, 12, 15, 12, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+        ) - timedelta(days=30 * months_back)
+        c.add(when, 1.0, 1.0, 0.5, 5000)
+    days = sorted({d[:7] for d in c.days})
+    assert len(days) == 13
+    assert len(c.months) == 30
