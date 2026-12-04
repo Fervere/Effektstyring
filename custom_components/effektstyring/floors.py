@@ -10,6 +10,7 @@ hvis gulvet er mer enn COLD under settpunktet.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -65,6 +66,8 @@ class FloorAlternator:
         self.overlap_today = 0.0  # s med to eller flere samtidig
         self.waited_today = 0.0  # s med ventende gulv
         self.days: dict[str, dict[str, float]] = {}  # dato: {"overlap", "waited"} min
+        # Kalles når varmetiden for en gulvvarme er lært på nytt (entitet, minutter)
+        self.on_learn: Callable[[str, float], None] | None = None
 
     @property
     def possible(self) -> bool:
@@ -137,6 +140,8 @@ class FloorAlternator:
                     minutes = (now - f.since).total_seconds() / 60
                     if 5 <= minutes <= 240:
                         f.runs = [*f.runs, round(minutes, 1)][-KEEP_RUNS:]
+                        if self.on_learn is not None:
+                            self.on_learn(f.entity_id, f.expected_run)
                     f.priority = False  # fikk gå ferdig
                 f.heating = heating
                 f.since = now
@@ -227,6 +232,7 @@ class FloorAlternator:
                     else None,
                     "expected_run": round(f.expected_run),
                     "runs": len(f.runs),
+                    "run_list": f.runs,
                     "priority": f.priority,
                 }
                 for f in self.floors.values()

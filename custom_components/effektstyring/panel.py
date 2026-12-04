@@ -60,6 +60,8 @@ from .const import (
     VAC_ACTIONS,
     VAC_TYPES,
 )
+from .forecast import MIN_DAYS as FORECAST_MIN_DAYS
+from .forecast import day_peaks
 from .notify import notify_services
 from .prices import as_info
 from .tariff import parse_numbers
@@ -306,6 +308,251 @@ def _prices_info(c: Any) -> dict[str, Any]:
     }
 
 
+def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[dict]:
+    """Alt som læres, med fase: første læring, lærer underveis, satt av deg, mangler."""
+    load = c.load
+    last: dict[str, dict[str, Any]] = {}
+    for event in events:  # nyest først
+        last.setdefault(event["name"], event)
+    items: list[dict[str, Any]] = []
+
+    def add(
+        key: str,
+        area: str,
+        name: str,
+        value: float | None,
+        unit: str,
+        n: int,
+        need: int,
+        *,
+        event: str | None = None,
+        start: float | None = None,
+        phase: str | None = None,
+        note: str = "",
+        spark: str | None = None,
+    ) -> None:
+        if phase is None:
+            phase = "ongoing" if n >= need else "first"
+        items.append(
+            {
+                "key": key,
+                "area": area,
+                "name": name,
+                "value": value,
+                "unit": unit,
+                "n": n,
+                "need": need,
+                "start": start,
+                "phase": phase,
+                "note": note,
+                "spark": spark,
+                "changed": last.get(event or name),
+            }
+        )
+
+    water = load.water
+    if water.configured:
+        mode = water.option(OPT_WATER_MODE)
+        names = {"night": "natt", "day": "dagpåfylling", "spot": "behov per døgn"}
+        blocks = (
+            ["spot"] if mode == "spot" else ["night", "day"] if mode == "smart" else []
+        )
+        for block in blocks:
+            n = len(water.needs.get(block) or [])
+            add(
+                f"water_{block}",
+                "water",
+                f"Bereder: {names[block]}",
+                round(water.need(block).total_seconds() / 60),
+                "min",
+                n,
+                3,
+                event=f"Bereder {names[block]}",
+                start=float(water.option(OPT_WATER_HOURS)) * 60
+                if block == "night"
+                else None,
+                spark=f"water_{block}",
+            )
+        add(
+            "water_power",
+            "water",
+            "Bereder: effekt",
+            round(water.learned_power) if water.learned_power else None,
+            "W",
+            1 if water.learned_power else 0,
+            1,
+            phase=None if water.power_source else "missing",
+            note="" if water.power_source else "mangler effektsensor",
+            spark="water_power",
+        )
+        if water.power_source and not (
+            water.temp_source and water.temperature is not None
+        ):
+            add(
+                "water_check",
+                "water",
+                "Bereder: sjekkrunder",
+                water.check_interval,
+                "t",
+                len(water.checks),
+                3,
+                event="Bereder sjekkrunde",
+                start=3.0,
+                note="hvor ofte den trenger varme utenfor blokkene",
+                spark="water_check",
+            )
+        if water.full_temp is not None:
+            add(
+                "water_full_temp",
+                "water",
+                "Bereder: temperatur ved full tank",
+                water.full_temp,
+                "°C",
+                1,
+                1,
+                spark="water_full_temp",
+            )
+    for h in c.heaters.values():
+        name = load.name(h.entity_id)
+        if h.manual_power:
+            add(
+                f"heater:{h.entity_id}",
+                "heaters",
+                f"{name}: effekt",
+                h.manual_power,
+                "W",
+                1,
+                1,
+                phase="manual",
+                note="satt av deg",
+            )
+        elif h.power_source:
+            add(
+                f"heater:{h.entity_id}",
+                "heaters",
+                f"{name}: effekt",
+                round(h.learned_power) if h.learned_power else None,
+                "W",
+                1 if h.learned_power else 0,
+                1,
+                event=name,
+                note="" if h.learned_power else "venter på at ovnen trekker strøm",
+                spark=f"heater:{h.entity_id}",
+            )
+        add(
+            f"cool:{h.entity_id}",
+            "cooling",
+            f"{name}: nedkjøling",
+            h.cool_rate,
+            "°/t",
+            h.cool_n,
+            3,
+            event=f"{name}: nedkjøling",
+            spark=f"cool:{h.entity_id}",
+        )
+    for f in c.floor_alt.floors.values():
+        name = load.name(f.entity_id)
+        add(
+            f"floor:{f.entity_id}",
+            "floors",
+            f"{name}: varmetid",
+            round(f.expected_run),
+            "min",
+            len(f.runs),
+            3,
+            event=f"{name}: varmetid",
+            start=50.0,
+            note="hvor lenge gulvvarmen varmer per gang",
+            spark=f"floor:{f.entity_id}",
+        )
+    vac = c.vacation
+    if vac.configured:
+        for entity_id in vac.entities():
+            dev = vac.device(entity_id)
+            if dev["action"] == "keep":
+                continue
+            item = vac.learned.get(entity_id, {})
+            name = vac.name(entity_id)
+            add(
+                f"vac_heat:{entity_id}",
+                "vacation",
+                f"{name}: oppvarming etter ferie",
+                item.get("heat") or vac._rate(entity_id),
+                "°/t",
+                int(item.get("heat_n", 0)),
+                1,
+                event=f"{name}: oppvarming",
+                note="fra innstillingene til den har varmet opp etter en ferie"
+                if not item.get("heat")
+                else "",
+                spark=f"vac_heat:{entity_id}",
+            )
+    if load.charger:
+        auto = {
+            "stable": bool(load.option(OPT_STABLE_AUTO)),
+            "buffer": bool(load.option(OPT_BUFFER_AUTO)),
+            "step": bool(load.option(OPT_STEP_AUTO)),
+        }
+        labels = {
+            "stable": ("Stabiliseringsbuffer", "kWh"),
+            "buffer": ("Buffer timesgrense", "kWh"),
+            "step": ("Minste endring", "A"),
+        }
+        for kind, (label, unit) in labels.items():
+            add(
+                f"tune_{kind}",
+                "charging",
+                f"Lading: {label.lower()}",
+                getattr(load.tuner, kind),
+                unit,
+                0 if getattr(load.tuner, kind) is None else 1,
+                1,
+                event=label,
+                phase=None if auto[kind] else "manual",
+                note="" if auto[kind] else "fast verdi",
+                spark=f"tune_{kind}",
+            )
+        used = [s for s in load.battery.sessions if s.get("used")]
+        add(
+            "battery",
+            "charging",
+            "Lading: batteristørrelse",
+            load.battery_kwh,
+            "kWh",
+            len(used),
+            1,
+            event="Batteristørrelse",
+            phase=None if load.option(OPT_BATTERY_AUTO) else "manual",
+            note="lærer av ladinger med minst 20 % økning"
+            if load.option(OPT_BATTERY_AUTO)
+            else "satt av deg",
+            spark="battery",
+        )
+    days = profile_days(c.cost.hourly)
+    add(
+        "profile",
+        "house",
+        "Husprofil (forbruk per klokketime)",
+        days,
+        "døgn",
+        days,
+        7,
+        note="brukes av berederen og prognosene",
+    )
+    history = len(day_peaks(c.cost.hourly, dt_util.as_local(now).date()))
+    add(
+        "forecast",
+        "house",
+        "Prognoser: trinn og forbruk",
+        history,
+        "døgn",
+        history,
+        FORECAST_MIN_DAYS,
+        note="vises når det er nok hele døgn",
+    )
+    return items
+
+
 def _learning_info(c: Any) -> dict[str, Any]:
     """Alt som læres, til Læring-fanen."""
     load = c.load
@@ -335,6 +582,12 @@ def _learning_info(c: Any) -> dict[str, Any]:
             )
     events.sort(key=lambda e: e["time"], reverse=True)
     return {
+        "items": _learn_items(c, events, now),
+        "floor_alt": {
+            **c.floor_alt.info(),
+            "names": {e: load.name(e) for e in c.floor_alt.floors},
+            "enabled": bool(c.option(OPT_FLOOR_ALTERNATE)),
+        },
         "events": events[:200],
         "days": c.learn.days,
         "meter_days": {
@@ -746,7 +999,9 @@ def ws_mark_read(
     {
         vol.Required("type"): f"{DOMAIN}/forget",
         vol.Required("entry_id"): str,
-        vol.Required("area"): vol.In(["water", "heaters", "charging", "battery"]),
+        vol.Required("area"): vol.In(
+            ["water", "heaters", "charging", "battery", "floors"]
+        ),
     }
 )
 @websocket_api.require_admin
@@ -779,6 +1034,15 @@ def ws_forget(
         }
         c.learn.note(
             "heaters", "Ovner", None, None, "", "glemt: merkeeffekten læres på nytt"
+        )
+    elif area == "floors":
+        for f in c.floor_alt.floors.values():
+            f.runs = []
+        c.learn.noted = {
+            k: v for k, v in c.learn.noted.items() if not k.startswith("floor:")
+        }
+        c.learn.note(
+            "floors", "Gulvvarme", None, None, "", "glemt: varmetiden læres på nytt"
         )
     elif area == "battery":
         c.load.battery.forget()

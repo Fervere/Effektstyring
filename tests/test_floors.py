@@ -129,3 +129,16 @@ async def test_learns_run_and_does_not_wait_for_long_runner(hass):
     alt2.restore(data)
     assert alt2.floors[A].runs == [120, 120, 120]
     assert alt2.floors[B].peak == 850
+
+
+async def test_learn_note_on_new_run(hass):
+    alt, _ = await setup(hass)
+    seen = []
+    alt.on_learn = lambda e, m: seen.append((e, m))
+    now = dt_util.utcnow()
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    hass.states.async_set(PA, "0")
+    await alt.async_step(now + timedelta(minutes=40), True)
+    assert alt.floors[A].runs == [40.0]
+    assert seen == [(A, 50.0)]  # første læring: startverdien til tre perioder

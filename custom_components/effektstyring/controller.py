@@ -333,6 +333,7 @@ class RotationController:
             if entity_id not in self.heaters
         }
         self.floor_alt = FloorAlternator(hass, self.floors)
+        self.floor_alt.on_learn = self._floor_learned
         self.enabled = True
         self.energy_today = 0.0  # kWh for alle ovner
         self.command_failures: list[str] = []
@@ -1115,6 +1116,18 @@ class RotationController:
             "spread": round(max(avg.values()) - min(avg.values()), 3),
         }
 
+    def _floor_learned(self, entity_id: str, minutes: float) -> None:
+        name = self.load.name(entity_id) if self.load else entity_id
+        self.learn.track(
+            "floors",
+            f"floor:{entity_id}",
+            f"{name}: varmetid",
+            minutes,
+            "min",
+            "snitt av de siste varmeperiodene",
+            threshold=0.1,
+        )
+
     def learned_values(self) -> dict[str, Any]:
         """Alle lærte verdier nå, til døgnbildet."""
         values: dict[str, Any] = {
@@ -1141,6 +1154,17 @@ class RotationController:
                     values[f"tune_{kind}"] = value
             if load.battery.learned is not None:
                 values["battery"] = load.battery.learned
+            if water.configured and water.checks:
+                values["water_check"] = water.check_interval
+        for h in self.heaters.values():
+            if h.cool_rate is not None:
+                values[f"cool:{h.entity_id}"] = h.cool_rate
+        for f in self.floor_alt.floors.values():
+            if f.runs:
+                values[f"floor:{f.entity_id}"] = round(f.expected_run)
+        for entity_id, item in self.vacation.learned.items():
+            if item.get("heat"):
+                values[f"vac_heat:{entity_id}"] = item["heat"]
         deviation = self.learn.meter_deviation()
         if deviation is not None:
             values["meter_dev"] = deviation

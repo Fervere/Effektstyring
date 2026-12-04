@@ -2281,6 +2281,7 @@ class EffektstyringPanel extends HTMLElement {
       this._learnOverview(e),
       this._cardTips(e, ["heaters", "water", "data"], "Tips om ovner og bereder"),
       this._learnWater(e),
+      this._learnFloors(e),
       this._learnHeaters(e),
       this._coolingCard(e),
       e.learning.charging ? this._tuningCard(e, true) : "",
@@ -2301,46 +2302,92 @@ class EffektstyringPanel extends HTMLElement {
       .filter((v) => v !== undefined && v !== null);
   }
 
+  _learnVal(v, unit) {
+    if (v === null || v === undefined) return "–";
+    if (unit === "min") return v >= 60 ? `${Math.floor(v / 60)} t ${String(Math.round(v % 60)).padStart(2, "0")} min` : `${Math.round(v)} min`;
+    if (unit === "W") return kw(v);
+    if (unit === "døgn") return `${fmt(v, 0)} døgn`;
+    if (unit === "t") return `${fmt(v, 1)} t`;
+    if (unit === "°/t") return `${fmt(v, 2)} °/t`;
+    return fmt(v, unit === "A" ? 0 : unit === "°C" ? 1 : 2, unit);
+  }
+
   _learnOverview(e) {
     const L = e.learning;
-    const min = (m) => (m === null || m === undefined ? "–" : m >= 60 ? `${Math.floor(m / 60)} t ${String(Math.round(m % 60)).padStart(2, "0")} min` : `${Math.round(m)} min`);
-    const status = (n, stableAt = 3) => (n >= stableAt ? `<span class="chip ok">stabil · ${n}</span>` : n ? `<span class="chip">lærer · ${n}</span>` : `<span class="chip">ikke startet</span>`);
-    const rows = [];
-    const w = L.water;
-    if (w) {
-      if (["smart", "spot"].includes(w.mode)) {
-        if (w.mode === "spot") rows.push(["Bereder: behov per døgn", min(w.needs.spot), "water_spot", status(w.counts.spot)]);
-        else {
-          rows.push(["Bereder: varmetid natt", `${min(w.needs.night)}${w.counts.night ? "" : ` <small class="muted">(start ${fmt(w.start_hours, 1)} t)</small>`}`, "water_night", status(w.counts.night)]);
-          rows.push(["Bereder: dagpåfylling", w.counts.day ? min(w.needs.day) : "sjekkes", "water_day", status(w.counts.day)]);
-        }
+    const items = L.items || [];
+    if (!items.length) return "";
+    const AREAS = [
+      ["water", "Bereder", "mdi:water-boiler"],
+      ["heaters", "Ovner: effekt", "mdi:radiator"],
+      ["cooling", "Ovner: nedkjøling", "mdi:thermometer-minus"],
+      ["floors", "Gulvvarme", "mdi:heating-coil"],
+      ["vacation", "Ferie: oppvarming", "mdi:beach"],
+      ["charging", "Lading", "mdi:ev-station"],
+      ["house", "Huset", "mdi:home-clock-outline"],
+    ];
+    const first = items.filter((i) => i.phase === "first");
+    const ongoing = items.filter((i) => i.phase === "ongoing");
+    const banner = first.length
+      ? `<div class="learn-banner first"><ha-icon icon="mdi:school-outline"></ha-icon><div><b>Første læring pågår: ${first.length} av ${first.length + ongoing.length} er ikke ferdige</b><span>Til da brukes startverdier. ${esc(first.slice(0, 4).map((i) => i.name).join(", "))}${first.length > 4 ? " …" : ""}</span></div></div>`
+      : `<div class="learn-banner ok"><ha-icon icon="mdi:check-circle-outline"></ha-icon><div><b>Alt er lært</b><span>Verdiene justeres underveis når noe endrer seg.</span></div></div>`;
+    const chip = (i) => {
+      if (i.phase === "first") return `<span class="chip info" title="Første læring: ${i.n} av ${i.need} målinger">Første læring · ${i.n}/${i.need}</span>`;
+      if (i.phase === "ongoing") return `<span class="chip ok" title="Har nok data og justerer seg underveis">Lærer underveis</span>`;
+      if (i.phase === "manual") return `<span class="chip">${esc(i.note || "satt av deg")}</span>`;
+      return `<span class="chip warn">${esc(i.note || "mangler")}</span>`;
+    };
+    const sub = (i) => {
+      const parts = [];
+      if (i.phase === "first" && i.n === 0 && i.start !== null && i.start !== undefined) parts.push(`bruker ${this._learnVal(i.start, i.unit)} til det er lært`);
+      else if (i.phase === "first" && i.value !== null && i.value !== undefined && i.n > 0) parts.push("foreløpig");
+      if (i.changed) {
+        const d = new Date(i.changed.time);
+        const ch = i.changed.from === null || i.changed.from === undefined ? (i.changed.to === null || i.changed.to === undefined ? "" : `→ ${this._learnVal(i.changed.to, i.changed.unit)}`) : `${this._learnVal(i.changed.from, i.changed.unit)} → ${this._learnVal(i.changed.to, i.changed.unit)}`;
+        parts.push(`sist endret ${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(d)}${ch ? `: ${ch}` : ""}`);
       }
-      rows.push(["Bereder: effekt", w.power ? kw(w.power) : "–", "water_power", w.power ? `<span class="chip ok">lært</span>` : `<span class="chip">mangler effektsensor</span>`]);
-      if (w.full_temp) rows.push(["Bereder: temperatur ved full tank", fmt(w.full_temp, 1, "°C"), "water_full_temp", `<span class="chip ok">lært</span>`]);
-    }
-    for (const h of L.heaters) {
-      if (!h.power_source && !h.manual) continue;
-      rows.push([`Ovn: ${esc(h.name)}`, h.manual ? `${kw(h.manual)} <small class="muted">satt</small>` : kw(h.learned), `heater:${h.entity_id}`, h.manual ? `<span class="chip">satt av deg</span>` : h.learned ? `<span class="chip ok">lært</span>` : `<span class="chip">venter på effekt</span>`]);
-    }
-    const c = L.charging;
-    if (c) {
-      const t = e.tuning || {};
-      rows.push(["Lading: stabiliseringsbuffer", fmt(t.stable_now, 2, "kWh"), "tune_stable", c.auto.stable ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
-      rows.push(["Lading: buffer timesgrense", fmt(t.buffer_now, 2, "kWh"), "tune_buffer", c.auto.buffer ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
-      rows.push(["Lading: minste endring", fmt(t.step_now, 0, "A"), "tune_step", c.auto.step ? `<span class="chip ok">automatisk</span>` : `<span class="chip">fast</span>`]);
-      const b = c.battery;
-      if (b) rows.push(["Lading: batteristørrelse", fmt(b.used, 0, "kWh"), "battery", b.auto && b.learned ? `<span class="chip ok">lært · ${b.sessions.filter((s) => s.used).length}</span>` : b.auto ? `<span class="chip">lærer</span>` : `<span class="chip">satt av deg</span>`]);
-    }
-    if (e.meter) {
-      const d = L.meter_deviation;
-      rows.push(["Effektsensor mot måler", d === null ? "–" : `${d > 0 ? "+" : ""}${fmt(d, 1, "%")}`, "meter_dev", d === null ? `<span class="chip">samler</span>` : Math.abs(d) < 3 ? `<span class="chip ok">ok</span>` : `<span class="chip warn">avvik</span>`]);
-    }
-    rows.push(["Husprofil", `${L.profile.days} døgn`, null, L.profile.days >= 7 ? `<span class="chip ok">klar</span>` : `<span class="chip">lærer</span>`]);
+      if (i.note && i.phase !== "manual" && i.phase !== "missing") parts.push(i.note);
+      return parts.length ? `<small class="muted">${esc(parts.join(" · "))}</small>` : "";
+    };
+    const progress = (i) => (i.phase === "first" ? `<div class="lt-prog"><div style="width:${Math.min(100, (i.n / Math.max(i.need, 1)) * 100).toFixed(0)}%"></div></div>` : "");
+    const groups = AREAS.map(([area, title, icon]) => {
+      const list = items.filter((i) => i.area === area);
+      if (!list.length) return "";
+      return `<div class="lt-group"><div class="lt-head"><ha-icon icon="${icon}"></ha-icon>${title}</div>${list
+        .map((i) => {
+          const shown = i.phase === "first" && i.n === 0 && i.start !== null && i.start !== undefined ? i.start : i.value;
+          return `<div class="lt-row"><span class="lt-name">${esc(i.name)}${sub(i)}</span><b>${this._learnVal(shown, i.unit)}</b><span class="lt-spark">${i.spark ? spark(this._learnSeries(i.spark)) : ""}</span><span>${chip(i)}${progress(i)}</span></div>`;
+        })
+        .join("")}</div>`;
+    }).join("");
     return `<section class="card wide">
-      <header><ha-icon icon="mdi:school-outline"></ha-icon><h2>Hva integrasjonen har lært</h2><span class="muted">kurven viser siste 90 døgn</span></header>
-      <div class="learn-table">${rows
-        .map(([name, value, key, chip]) => `<div class="lt-row"><span>${name}</span><b>${value}</b><span class="lt-spark">${key ? spark(this._learnSeries(key)) : ""}</span><span>${chip}</span></div>`)
-        .join("")}</div>
+      <header><ha-icon icon="mdi:school-outline"></ha-icon><h2>Hva integrasjonen har lært</h2><span class="muted">kurven viser siste 90 døgn</span>${this._infoTip("Første læring: verdien er ikke målt nok ganger ennå, og en startverdi eller foreløpig verdi brukes. Lærer underveis: har nok data og justerer seg hele tiden, med snitt av de siste målingene. «Sist endret» viser siste endring fra Endringer nederst.")}</header>
+      ${banner}
+      <div class="learn-table">${groups}</div>
+    </section>`;
+  }
+
+  _learnFloors(e) {
+    const a = e.learning.floor_alt;
+    if (!a || !Object.keys(a.floors || {}).length) return "";
+    const rows = Object.entries(a.floors)
+      .map(([id, f]) => {
+        const runs = (f.run_list || []).slice(-10);
+        const max = Math.max(60, ...runs);
+        const bars = runs.length ? `<div class="lbars small">${runs.map((m) => `<div class="lbar" title="${Math.round(m)} min"><div class="full" style="height:${Math.max(4, (m / max) * 100)}%"></div></div>`).join("")}</div>` : `<span class="muted small">ingen hele perioder ennå</span>`;
+        return `<div class="fl-row"><span><b>${esc(a.names?.[id] || id)}</b><small class="muted">${runs.length >= 3 ? `varmer ca. ${this._learnVal(f.expected_run, "min")} per gang` : `første læring ${runs.length}/3 · bruker 50 min`}</small></span>${bars}</div>`;
+      })
+      .join("");
+    const days = Object.entries(a.days || {}).slice(-14);
+    const today = ["i dag", { overlap: a.overlap_today || 0, waited: a.waited_today || 0 }];
+    const all = [...days.map(([d, v]) => [`${Number(d.slice(8, 10))}.`, v]), today];
+    const top = Math.max(30, ...all.map(([, v]) => v.overlap || 0));
+    const overlap = `<div class="lbars">${all.map(([label, v]) => `<div class="lbar" title="${label}: samtidig ${v.overlap || 0} min, ventet ${v.waited || 0} min"><div class="short" style="height:${Math.max(2, ((v.overlap || 0) / top) * 100)}%"></div><small>${label === "i dag" ? "nå" : label}</small></div>`).join("")}</div>`;
+    return `<section class="card">
+      <header><ha-icon icon="mdi:heating-coil"></ha-icon><h2>Gulvvarme</h2><span class="muted">${a.enabled && a.possible ? "tar hver sin tur" : "veksling av"}</span><span class="spacer"></span>${this._forgetBtn("floors")}</header>
+      <p class="muted small">Varmetid per gang (de siste 10). Venter den ene bare når den andre ventes ferdig innen 45 min.</p>
+      ${rows}
+      <div class="fl-sub"><b>Minutter samtidig per døgn</b><span class="muted small">i dag ${this._dur(a.overlap_today || 0)} · ventet ${this._dur(a.waited_today || 0)}</span></div>
+      ${overlap}
     </section>`;
   }
 
@@ -2451,7 +2498,7 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _learnLog(e) {
-    const icon = { water: "mdi:water-boiler", heaters: "mdi:radiator", charging: "mdi:ev-station", meter: "mdi:meter-electric-outline" };
+    const icon = { water: "mdi:water-boiler", heaters: "mdi:radiator", charging: "mdi:ev-station", meter: "mdi:meter-electric-outline", floors: "mdi:heating-coil", vacation: "mdi:beach" };
     const items = (e.learning.events || []).slice(0, 60);
     const val = (v, unit) => (v === null || v === undefined ? "" : unit === "min" ? (v >= 60 ? `${Math.floor(v / 60)} t ${String(Math.round(v % 60)).padStart(2, "0")} min` : `${Math.round(v)} min`) : unit === "W" ? kw(v) : fmt(v, unit === "A" ? 0 : 2, unit));
     const rows = items
@@ -3207,9 +3254,28 @@ const CSS = `
 .wplan { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 .wblock { padding: 3px 10px; border-radius: 999px; background: var(--es-line); font-size: 13px; font-variant-numeric: tabular-nums; }
 .wblock.now { background: color-mix(in srgb, var(--es-ok) 25%, transparent); }
-.learn-table { display: grid; gap: 0; max-width: 980px; }
+.learn-table { display: grid; gap: 0; }
 .lt-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(90px, auto) 96px minmax(90px, auto); gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--es-line); }
 .lt-row:last-child { border-bottom: 0; }
+.lt-group + .lt-group { margin-top: 14px; }
+.lt-head { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--es-muted); padding: 4px 0; border-bottom: 1px solid var(--es-line); }
+.lt-head ha-icon { --mdc-icon-size: 16px; }
+.lt-name { display: flex; flex-direction: column; gap: 2px; white-space: normal !important; }
+.lt-name small { font-size: 12px; }
+.lt-prog { height: 3px; border-radius: 2px; background: var(--es-line); margin-top: 4px; overflow: hidden; }
+.lt-prog > div { height: 100%; background: var(--primary-color); }
+.chip.info { background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--primary-color); }
+.learn-banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; margin-bottom: 10px; }
+.learn-banner div { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.learn-banner span { font-size: 13px; color: var(--es-muted); }
+.learn-banner.first { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+.learn-banner.first ha-icon { color: var(--primary-color); }
+.learn-banner.ok { background: color-mix(in srgb, var(--es-ok) 12%, transparent); }
+.learn-banner.ok ha-icon { color: var(--es-ok); }
+.fl-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 1fr); gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--es-line); }
+.fl-row > span { display: flex; flex-direction: column; gap: 2px; }
+.fl-sub { display: flex; justify-content: space-between; gap: 8px; margin: 12px 0 4px; font-size: 13px; flex-wrap: wrap; }
+.lbars.small { height: 36px; }
 .lt-row > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lt-row b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
 .lt-row > span:last-child { text-align: right; }
@@ -3250,7 +3316,7 @@ const CSS = `
 .adv.lv-good ha-icon { color: var(--es-ok); }
 .adv p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
 .adv-value { margin-left: 8px; font-size: 12px; font-weight: 500; color: var(--es-ok); }
-@media (max-width: 600px) { .lt-row { grid-template-columns: minmax(0, 1fr) auto; } .lt-row .lt-spark, .lt-row > span:last-child { display: none; } }
+@media (max-width: 600px) { .lt-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; } .lt-row .lt-spark { display: none; } .lt-row > span:last-child { grid-column: 1 / -1; text-align: left; } .lt-row .lt-prog { max-width: 160px; } }
 .big-price { font-size: 28px; font-weight: 500; margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
 .pp { display: grid; gap: 0; }
 .pp-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--es-line); font-size: 14px; }
