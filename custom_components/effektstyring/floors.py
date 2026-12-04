@@ -1,0 +1,277 @@
+"""Gulvvarme som veksler: to gulv skal helst ikke varme samtidig.
+
+Termostatene styrer seg selv. Starter én mens en annen varmer, senkes
+settpunktet på den som startet sist med LOWER grader, så den venter. Når den
+andre bryter, settes settpunktet tilbake. Den som har ventet går først neste
+gang. Den venter bare hvis den andre ventes ferdig innen MAX_REMAINING (lært
+fra hvor lenge hver gulvvarme pleier å gå), aldri mer enn MAX_WAIT, og ikke
+hvis gulvet er mer enn COLD under settpunktet.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import logging
+from statistics import median
+from typing import Any
+
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+_LOGGER = logging.getLogger(__name__)
+
+ON_W = 100.0
+LOWER = 2.0  # grader
+COLD = 1.0  # grader under settpunktet: får gå uansett
+MAX_WAIT = timedelta(minutes=60)
+MAX_REMAINING = timedelta(minutes=45)
+DEFAULT_RUN = 50.0  # min før noe er lært
+KEEP_RUNS = 10
+KEEP_DAYS = 14
+
+
+@dataclass
+class Floor:
+    """Én gulvvarme."""
+
+    entity_id: str
+    source: str | None
+    heating: bool = False
+    since: datetime | None = None
+    runs: list[float] = field(default_factory=list)  # minutter per varmeperiode
+    restore: float | None = None  # settpunktet før vi senket
+    lowered_to: float | None = None
+    waiting_since: datetime | None = None
+    priority: bool = False  # har ventet: går først neste gang
+    peak: float = 0.0  # høyeste målte effekt (W)
+
+    @property
+    def expected_run(self) -> float:
+        """Vanlig varmeperiode i minutter (median av de siste)."""
+        return median(self.runs) if len(self.runs) >= 3 else DEFAULT_RUN
+
+
+class FloorAlternator:
+    """Vekslingen og statistikken."""
+
+    def __init__(self, hass: HomeAssistant, floors: dict[str, str | None]) -> None:
+        """Gulvvarmene med effektsensor."""
+        self.hass = hass
+        self.floors = {e: Floor(e, s) for e, s in floors.items() if s}
+        self._last: datetime | None = None
+        self._day: str | None = None
+        self.overlap_today = 0.0  # s med to eller flere samtidig
+        self.waited_today = 0.0  # s med ventende gulv
+        self.days: dict[str, dict[str, float]] = {}  # dato: {"overlap", "waited"} min
+
+    @property
+    def possible(self) -> bool:
+        """Minst to gulv med effektsensor."""
+        return len(self.floors) >= 2
+
+    def normal(self, entity_id: str) -> float | None:
+        """Settpunktet før vi senket (None når det ikke er senket)."""
+        f = self.floors.get(entity_id)
+        return f.restore if f is not None and f.lowered_to is not None else None
+
+    def _power(self, source: str | None) -> float | None:
+        state = self.hass.states.get(source) if source else None
+        try:
+            return float(state.state) if state is not None else None
+        except ValueError:
+            return None
+
+    def _attr(self, entity_id: str, attr: str) -> float | None:
+        state = self.hass.states.get(entity_id)
+        try:
+            return float(state.attributes.get(attr)) if state is not None else None
+        except TypeError, ValueError:
+            return None
+
+    async def _set(self, entity_id: str, value: float) -> None:
+        try:
+            await self.hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {ATTR_ENTITY_ID: entity_id, "temperature": value},
+                blocking=True,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Kunne ikke sette %s til %s: %s", entity_id, value, err)
+
+    def _roll_day(self, now: datetime) -> None:
+        today = dt_util.as_local(now).date().isoformat()
+        if self._day is None:
+            self._day = today
+        if today != self._day:
+            self.days[self._day] = {
+                "overlap": round(self.overlap_today / 60),
+                "waited": round(self.waited_today / 60),
+            }
+            self.days = dict(sorted(self.days.items())[-KEEP_DAYS:])
+            self.overlap_today = self.waited_today = 0.0
+            self._day = today
+
+    async def async_step(
+        self, now: datetime, enabled: bool, skip: set[str] | frozenset = frozenset()
+    ) -> None:
+        """Ett minutt. skip: gulv som ferien styrer nå."""
+        if not self.floors:
+            return
+        self._roll_day(now)
+        dt = (
+            min(max((now - self._last).total_seconds(), 0.0), 300.0)
+            if self._last
+            else 0.0
+        )
+        self._last = now
+        for f in self.floors.values():
+            power = self._power(f.source)
+            if power is not None and power > f.peak:
+                f.peak = power
+            heating = power is not None and power >= ON_W
+            if heating != f.heating:
+                if f.heating and f.since is not None and f.lowered_to is None:
+                    minutes = (now - f.since).total_seconds() / 60
+                    if 5 <= minutes <= 240:
+                        f.runs = [*f.runs, round(minutes, 1)][-KEEP_RUNS:]
+                    f.priority = False  # fikk gå ferdig
+                f.heating = heating
+                f.since = now
+        if sum(1 for f in self.floors.values() if f.heating) >= 2:
+            self.overlap_today += dt
+        for f in self.floors.values():
+            if f.lowered_to is not None:
+                self.waited_today += dt
+        # Ferien styrer: glem vår senking uten å sette tilbake
+        for entity_id in skip:
+            f = self.floors.get(entity_id)
+            if f is not None and f.lowered_to is not None:
+                f.restore = f.lowered_to = f.waiting_since = None
+        if not enabled or not self.possible:
+            await self.async_restore_all()
+            return
+        await self._release(now)
+        await self._hold(now, skip)
+
+    async def _release(self, now: datetime) -> None:
+        for f in self.floors.values():
+            if f.lowered_to is None:
+                continue
+            setpoint = self._attr(f.entity_id, "temperature")
+            if setpoint is not None and abs(setpoint - f.lowered_to) > 0.05:
+                # Noen har endret settpunktet: deres valg gjelder
+                f.restore = f.lowered_to = f.waiting_since = None
+                continue
+            others = any(o.heating for o in self.floors.values() if o is not f)
+            temp = self._attr(f.entity_id, "current_temperature")
+            cold = (
+                temp is not None and f.restore is not None and temp < f.restore - COLD
+            )
+            waited = f.waiting_since is not None and now - f.waiting_since >= MAX_WAIT
+            if not others or waited or cold:
+                await self._set(f.entity_id, f.restore)
+                f.restore = f.lowered_to = f.waiting_since = None
+                f.priority = True
+
+    async def _hold(self, now: datetime, skip: set[str] | frozenset) -> None:
+        heating = [
+            f
+            for f in self.floors.values()
+            if f.heating and f.lowered_to is None and f.entity_id not in skip
+        ]
+        if len(heating) < 2:
+            return
+        candidates = [f for f in heating if not f.priority] or heating
+        victim = max(candidates, key=lambda f: f.since or now)
+        others = [o for o in heating if o is not victim]
+        remaining = max(
+            timedelta(minutes=o.expected_run) - (now - (o.since or now)) for o in others
+        )
+        if remaining > MAX_REMAINING:
+            return
+        setpoint = self._attr(victim.entity_id, "temperature")
+        if setpoint is None:
+            return
+        temp = self._attr(victim.entity_id, "current_temperature")
+        if temp is not None and temp < setpoint - COLD:
+            return  # kaldt gulv: får gå
+        victim.restore = setpoint
+        victim.lowered_to = setpoint - LOWER
+        victim.waiting_since = now
+        await self._set(victim.entity_id, victim.lowered_to)
+
+    async def async_restore_all(self) -> None:
+        """Sett tilbake alt vi har senket."""
+        for f in self.floors.values():
+            if f.lowered_to is not None and f.restore is not None:
+                setpoint = self._attr(f.entity_id, "temperature")
+                if setpoint is None or abs(setpoint - f.lowered_to) <= 0.05:
+                    await self._set(f.entity_id, f.restore)
+            f.restore = f.lowered_to = f.waiting_since = None
+
+    def info(self) -> dict[str, Any]:
+        """Til siden."""
+        return {
+            "possible": self.possible,
+            "overlap_today": round(self.overlap_today / 60),
+            "waited_today": round(self.waited_today / 60),
+            "days": self.days,
+            "floors": {
+                f.entity_id: {
+                    "waiting": f.lowered_to is not None,
+                    "waiting_since": f.waiting_since.isoformat()
+                    if f.waiting_since
+                    else None,
+                    "expected_run": round(f.expected_run),
+                    "runs": len(f.runs),
+                    "priority": f.priority,
+                }
+                for f in self.floors.values()
+            },
+        }
+
+    def as_dict(self) -> dict[str, Any]:
+        """Til lagring."""
+        return {
+            "day": self._day,
+            "overlap_today": self.overlap_today,
+            "waited_today": self.waited_today,
+            "days": self.days,
+            "floors": {
+                f.entity_id: {
+                    "runs": f.runs,
+                    "restore": f.restore,
+                    "lowered_to": f.lowered_to,
+                    "waiting_since": f.waiting_since.isoformat()
+                    if f.waiting_since
+                    else None,
+                    "priority": f.priority,
+                    "peak": f.peak,
+                }
+                for f in self.floors.values()
+            },
+        }
+
+    def restore(self, data: dict[str, Any] | None) -> None:
+        """Fra lagring."""
+        data = data or {}
+        self._day = data.get("day")
+        self.overlap_today = float(data.get("overlap_today") or 0.0)
+        self.waited_today = float(data.get("waited_today") or 0.0)
+        self.days = dict(data.get("days") or {})
+        for entity_id, item in (data.get("floors") or {}).items():
+            f = self.floors.get(entity_id)
+            if f is None:
+                continue
+            f.runs = [float(x) for x in item.get("runs") or []][-KEEP_RUNS:]
+            f.restore = item.get("restore")
+            f.lowered_to = item.get("lowered_to")
+            since = dt_util.parse_datetime(str(item.get("waiting_since") or ""))
+            f.waiting_since = dt_util.as_utc(since) if since else None
+            f.priority = bool(item.get("priority"))
+            f.peak = float(item.get("peak") or 0.0)
+            if f.lowered_to is None or f.restore is None:
+                f.restore = f.lowered_to = f.waiting_since = None

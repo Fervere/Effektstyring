@@ -1134,6 +1134,7 @@ class EffektstyringPanel extends HTMLElement {
       : "";
     return `<section class="card wide heaters">
       <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Ovner</h2><span class="muted">de kaldeste slås på først</span></header>
+      ${this._heatGauge(e)}
       <div class="groups"><div class="group active list">
         <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}</span></div>
         ${rows}
@@ -1146,6 +1147,42 @@ class EffektstyringPanel extends HTMLElement {
         ${this._str(e.entities.enabled) === "off" ? this._button(e.entities.all_on, "Alle på", "mdi:radiator") : ""}
       </div>
     </section>`;
+  }
+
+  // Varme nå mot mest mulig: ovner, gulvvarme og bereder i én stolpe, med snittet
+  _heatGauge(e) {
+    const g = e.heat;
+    if (!g) return "";
+    const parts = [
+      ["heaters", "Ovner", COLORS.house],
+      ["floors", "Gulvvarme", COLORS.b],
+      ["water", "Bereder", COLORS.water],
+    ].filter(([k]) => (g.max[k] || 0) > 0 || (g.now[k] || 0) > 0);
+    const max = parts.reduce((s, [k]) => s + Math.max(g.max[k] || 0, g.now[k] || 0), 0);
+    if (max <= 0) return "";
+    const total = parts.reduce((s, [k]) => s + (g.now[k] || 0), 0);
+    const pct = (v) => `${Math.min(100, (v / max) * 100).toFixed(1)}%`;
+    const segs = parts
+      .map(([k, name, color]) => ((g.now[k] || 0) > 0 ? `<div class="hg-seg" style="width:${pct(g.now[k])};background:${color}" title="${name} ${kw(g.now[k])} av ${kw(g.max[k] || 0)}"></div>` : ""))
+      .join("");
+    const marks = [
+      g.avg_today !== null && g.avg_today !== undefined ? `<div class="hg-mark" style="left:${pct(g.avg_today)}" title="Snitt i dag ${kw(g.avg_today)}"></div>` : "",
+      g.avg_7d !== null && g.avg_7d !== undefined ? `<div class="hg-mark week" style="left:${pct(g.avg_7d)}" title="Snitt siste ${g.days} døgn ${kw(g.avg_7d)}"></div>` : "",
+    ].join("");
+    const legend = parts.map(([k, name, color]) => `<span><i style="background:${color}"></i>${name} ${kw(g.now[k] || 0)}</span>`).join("");
+    return `<div class="heat-gauge">
+      <div class="hg-top"><b>Varme nå ${kw(total)}</b><span class="muted">av ${kw(max)} mulig (${Math.round((total / max) * 100)} %)</span><span class="spacer"></span><span class="muted small">${g.avg_today !== null && g.avg_today !== undefined ? `snitt i dag ${kw(g.avg_today)}` : ""}${g.avg_7d !== null && g.avg_7d !== undefined ? ` · ${g.days} døgn ${kw(g.avg_7d)}` : ""}</span>${this._infoTip("Stolpen går fra 0 til alt som kan varme samtidig: ovnenes merkeeffekt, den høyeste effekten målt på gulvvarmen og berederen. Fargene viser hva som varmer nå. Den hele streken er snittet i dag, den stiplede snittet for de siste døgnene (opptil 7). Ovner uten effektsensor regnes med merkeeffekten når de står på.")}</div>
+      <div class="hg-bar">${segs}${marks}</div>
+      <div class="legend hg-legend">${legend}<span><i class="hg-sw"></i>Snitt i dag</span><span><i class="hg-sw week"></i>Snitt ${g.days || 7} døgn</span></div>
+    </div>`;
+  }
+
+  _floorAltStats(e) {
+    const a = e.floor_alt;
+    if (!a?.possible) return "";
+    const days = Object.entries(a.days || {}).slice(-6);
+    const spark = days.map(([d, v]) => `${Number(d.slice(8, 10))}.: ${v.overlap} min`).join(" · ");
+    return `<span class="spacer"></span><span class="muted small" title="${esc(spark ? `Samtidig per døgn: ${spark}` : "Statistikken kommer etter første døgn")}">samtidig i dag ${this._dur(a.overlap_today || 0)} · ventet ${this._dur(a.waited_today || 0)}</span>`;
   }
 
   _dur(minutes) {
@@ -1168,7 +1205,9 @@ class EffektstyringPanel extends HTMLElement {
         const action = a.hvac_action ?? f.action;
         const heating = off ? false : power !== null ? power >= 100 : action ? action === "heating" : true;
         const dev = temp !== null && temp !== undefined && set !== null && set !== undefined ? temp - set : null;
+        const alt = e.floor_alt?.floors?.[f.entity_id];
         const tags = [
+          alt?.waiting ? `<span class="tag warn" title="Venter på tur: settpunktet er senket 2 grader til den andre gulvvarmen er ferdig${alt.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}">venter</span>` : "",
           f.vacation ? `<span class="tag warn" title="Ferien har senket eller slått av termostaten">ferie</span>` : "",
           state === "off" ? `<span class="tag">av</span>` : "",
           state === "unavailable" ? `<span class="tag bad">borte</span>` : "",
@@ -1187,7 +1226,7 @@ class EffektstyringPanel extends HTMLElement {
       })
       .join("");
     return `<div class="group list self">
-        <div class="g-head"><b>Styrer seg selv</b><span class="muted">gulvvarme, bare ferien rører dem</span>${this._infoTip("Termostatene regulerer selv og telles ikke i listen. Prikken lyser når de varmer (fra effektsensoren, eller termostatens egen melding uten sensor). Ferien senker dem før avreise og varmer opp før hjemkomst. Legges til under Konfigurer på nytt → Ferie.")}</div>
+        <div class="g-head"><b>Styrer seg selv</b><span class="muted">${e.floor_alt?.possible && e.floor_alt.enabled ? "gulvvarme, tar hver sin tur" : "gulvvarme, bare ferien rører dem"}</span>${this._floorAltStats(e)}${this._infoTip("Termostatene regulerer selv og telles ikke i listen. Prikken lyser når de varmer (fra effektsensoren, eller termostatens egen melding uten sensor). Ferien senker dem før avreise og varmer opp før hjemkomst. Legges til under Konfigurer på nytt → Ferie.")}</div>
         ${rows}
       </div>`;
   }
@@ -3084,7 +3123,7 @@ function bucket(points, t0, t1, count) {
 const CSS = `
 .oo-track { fill: var(--es-line); opacity: .45; }
 .oo-grid { stroke: var(--es-line); stroke-width: 1; }
-.oo-door { fill: var(--es-text); opacity: .55; }
+.oo-door { fill: var(--primary-text-color, #444); opacity: .55; }
 .oo-sep { stroke: var(--es-muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
 .oo-name { font-size: 11px; }
 .oo-legend span i { width: 10px; height: 10px; border-radius: 2px; }
@@ -3340,8 +3379,17 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .group { border: 1px solid var(--es-line); border-radius: 10px; padding: 8px 10px; }
 .groups:has(> .group.self) { grid-template-columns: 1fr; }
 .group.self { border-style: dashed; }
+.heat-gauge { margin: 4px 0 12px; }
+.hg-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; font-size: 14px; margin-bottom: 6px; }
+.hg-bar { position: relative; height: 16px; border-radius: 8px; background: var(--es-track, rgba(127,127,127,.18)); overflow: hidden; display: flex; }
+.hg-seg { height: 100%; }
+.hg-mark { position: absolute; top: -2px; bottom: -2px; width: 0; border-left: 2px solid var(--primary-text-color, #444); }
+.hg-mark.week { border-left-style: dashed; opacity: .7; }
+.hg-legend { margin-top: 6px; }
+.hg-legend i.hg-sw { width: 2px; height: 12px; border-radius: 0; background: var(--primary-text-color, #444); }
+.hg-legend i.hg-sw.week { background: none; border-left: 2px dashed var(--primary-text-color, #444); opacity: .7; }
 .group.active { border-color: color-mix(in srgb, var(--primary-color) 50%, var(--es-line)); }
-.g-head { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; font-size: 14px; }
+.g-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 2px 8px; font-size: 14px; }
 .g-head .muted { font-size: 13px; }
 .g-head b { white-space: nowrap; }
 .g-badge { width: 22px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center; color: #fff; font-size: 12px; font-weight: 600; }

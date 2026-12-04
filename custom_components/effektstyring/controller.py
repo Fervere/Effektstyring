@@ -64,6 +64,7 @@ from .const import (
     OPT_FIRE_TEMP,
     OPT_FIXED_FEE,
     OPT_FIXED_PRICE,
+    OPT_FLOOR_ALTERNATE,
     OPT_GRID_DAY,
     OPT_GRID_NIGHT,
     OPT_GRID_VAT,
@@ -88,6 +89,7 @@ from .const import (
 )
 from .cost import CostTracker
 from .energy import EnergyCounter
+from .floors import FloorAlternator
 from .forecast import (
     day_peaks,
     day_totals,
@@ -330,6 +332,7 @@ class RotationController:
             for entity_id in entry.data.get(CONF_VAC_EXTRA) or []
             if entity_id not in self.heaters
         }
+        self.floor_alt = FloorAlternator(hass, self.floors)
         self.enabled = True
         self.energy_today = 0.0  # kWh for alle ovner
         self.command_failures: list[str] = []
@@ -355,6 +358,10 @@ class RotationController:
 
         self._day = dt_util.now().date().isoformat()
         self._last_sample: datetime | None = None
+        # Varme totalt (ovner, gulvvarme, bereder): kWh i dag og per døgn
+        self.heat_kwh_today = 0.0
+        self.heat_days: dict[str, float] = {}
+        self._last_heat: float | None = None
         self._last_power: float | None = None
         self._store: Store[dict[str, Any]] = Store(
             hass, _STORE_VERSION, f"{DOMAIN}.{entry.entry_id}"
@@ -412,6 +419,10 @@ class RotationController:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        try:
+            await self.floor_alt.async_restore_all()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Kunne ikke sette gulvvarmen tilbake ved stopp")
         await self._store.async_save(self._as_dict())
 
     async def async_remove_storage(self) -> None:
@@ -424,6 +435,11 @@ class RotationController:
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
+        self.floor_alt.restore(data.get("floor_alt"))
+        heat = data.get("heat") or {}
+        self.heat_days = dict(heat.get("days") or {})
+        if heat.get("day") == self._day:
+            self.heat_kwh_today = float(heat.get("today") or 0.0)
         self._hot = dict(data.get("hot") or {})
         for entity_id, info in (data.get("control") or {}).items():
             h = self.heaters.get(entity_id)
@@ -514,6 +530,12 @@ class RotationController:
                 if h.cool_rate is not None
             },
             "vacation": self.vacation.as_dict(),
+            "floor_alt": self.floor_alt.as_dict(),
+            "heat": {
+                "day": self._day,
+                "today": self.heat_kwh_today,
+                "days": self.heat_days,
+            },
             "fire": self.fire,
             "fire_since": self.fire_since.isoformat() if self.fire_since else None,
             "max_power": {
@@ -570,6 +592,17 @@ class RotationController:
         self.entry.async_create_background_task(
             self.hass, self._check_hot(now), f"{DOMAIN} brannfare"
         )
+        if self.floor_alt.floors:
+            skip = set(self.vacation.applied)
+            if self.vacation.configured and self.vacation.away_now(now):
+                skip |= set(self.floors)
+            self.entry.async_create_background_task(
+                self.hass,
+                self.floor_alt.async_step(
+                    now, bool(self.option(OPT_FLOOR_ALTERNATE)), skip
+                ),
+                f"{DOMAIN} gulvvarme",
+            )
         if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
             self._workdays_at = now
             self.entry.async_create_background_task(
@@ -623,6 +656,36 @@ class RotationController:
         values = [self._power_of(e) for e in self.power_sources]
         known = [v for v in values if v is not None]
         return sum(known) if known else None
+
+    def heat_now(self) -> dict[str, float]:
+        """Effekt nå (W): ovner (målt, ellers merkeeffekt når på), gulvvarme, bereder."""
+        heaters = 0.0
+        for heater in self.heaters.values():
+            power = self._power_of(heater.power_source) if heater.power_source else None
+            if power is None:
+                state = self.hass.states.get(heater.entity_id)
+                on = state is not None and state.state not in (STATE_OFF, *_MISSING)
+                power = (heater.max_power or 0.0) if on else 0.0
+            heaters += max(power, 0.0)
+        floors = 0.0
+        for source in self.floors.values():
+            power = self._power_of(source) if source else None
+            floors += max(power or 0.0, 0.0)
+        out = {"heaters": heaters, "floors": floors}
+        water = self.load.water if self.load is not None else None
+        if water is not None and water.configured:
+            out["water"] = max(water.power or 0.0, 0.0)
+        return out
+
+    def heat_max(self) -> dict[str, float]:
+        """Mest mulig (W) per gruppe."""
+        heaters = sum(h.max_power or 0.0 for h in self.heaters.values())
+        floors = sum(f.peak for f in self.floor_alt.floors.values())
+        out = {"heaters": heaters, "floors": floors}
+        water = self.load.water if self.load is not None else None
+        if water is not None and water.configured:
+            out["water"] = water.learned_power or 0.0
+        return out
 
     def missing_power_sources(self) -> list[str]:
         """Effektsensorer uten gyldig verdi."""
@@ -687,6 +750,12 @@ class RotationController:
         today = dt_util.now().date().isoformat()
         if today != self._day:
             self._close_day()
+            self.heat_days = dict(
+                sorted(
+                    {**self.heat_days, self._day: round(self.heat_kwh_today, 2)}.items()
+                )[-14:]
+            )
+            self.heat_kwh_today = 0.0
             self._day = today
             self.energy_today = 0.0
             self._last_sample = dt_util.as_utc(dt_util.start_of_local_day())
@@ -694,8 +763,13 @@ class RotationController:
             seconds = (now - self._last_sample).total_seconds()
             if 0 < seconds <= _MAX_GAP:
                 self.energy_today += self._last_power * seconds / 3_600_000
+        if self._last_sample is not None and self._last_heat is not None:
+            seconds = (now - self._last_sample).total_seconds()
+            if 0 < seconds <= _MAX_GAP:
+                self.heat_kwh_today += self._last_heat * seconds / 3_600_000
         self._last_sample = now
         self._last_power = self.heater_power
+        self._last_heat = sum(self.heat_now().values())
         if self.house_source:
             self.hour.update(now, self.house_power)
             self._add_cost(now)

@@ -37,6 +37,7 @@ from .const import (
     OPT_BUFFER_AUTO,
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
+    OPT_FLOOR_ALTERNATE,
     OPT_GRID_DAY,
     OPT_GRID_NAME,
     OPT_GRID_NIGHT,
@@ -278,6 +279,21 @@ def _validate_option(key: str, value: Any) -> Any:
     return result
 
 
+def _heat_info(c: Any) -> dict[str, Any]:
+    """Varme nå mot mest mulig, og snittet."""
+    now = c.heat_now()
+    local = dt_util.now()
+    hours = (local - dt_util.start_of_local_day()).total_seconds() / 3600
+    days = list(c.heat_days.values())[-7:]
+    return {
+        "now": {k: round(v) for k, v in now.items()},
+        "max": {k: round(v) for k, v in c.heat_max().items()},
+        "avg_today": round(c.heat_kwh_today / hours * 1000) if hours > 0.25 else None,
+        "avg_7d": round(sum(days) / len(days) / 24 * 1000) if days else None,
+        "days": len(days),
+    }
+
+
 def _prices_info(c: Any) -> dict[str, Any]:
     """Prisene nå, alt inkludert, med oppdeling."""
     p = c.prices()
@@ -468,6 +484,11 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "entities": entities,
         "heaters": heaters,
         "floors": floors,
+        "floor_alt": {
+            **c.floor_alt.info(),
+            "enabled": bool(c.option(OPT_FLOOR_ALTERNATE)),
+        },
+        "heat": _heat_info(c),
         "problems": {
             "deviations": [
                 {

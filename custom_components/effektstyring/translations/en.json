@@ -244,7 +244,8 @@
               "cold_limit": "Too-cold limit",
               "warm_limit": "Too-warm limit",
               "alarm_delay": "Delay before alarm",
-              "fire_temp": "Fire risk above"
+              "fire_temp": "Fire risk above",
+              "floor_alternate": "Floor heating takes turns"
             },
             "data_description": {
               "list_limit": "Power: sum of rated power. Count: the N coldest. Both: whichever is reached first.",
@@ -257,7 +258,8 @@
               "cold_limit": "Degrees below setpoint. 0 disables.",
               "warm_limit": "Degrees above setpoint. 0 disables.",
               "alarm_delay": "The deviation must last this long.",
-              "fire_temp": "If a thermostat measures this for over a minute, the heater in that room turns off and you get an alarm. It is controlled again when the room has been 5 degrees below the limit for 10 minutes. 0 turns it off."
+              "fire_temp": "If a thermostat measures this for over a minute, the heater in that room turns off and you get an alarm. It is controlled again when the room has been 5 degrees below the limit for 10 minutes. 0 turns it off.",
+              "floor_alternate": "If one floor heater starts while another is heating, the one that started last is lowered by 2 degrees until the other is done (at most an hour, and not if the floor is more than 1 degree below its setpoint). The one that waited goes first next time. Needs a power sensor on at least two floor heaters."
             },
             "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."
           },

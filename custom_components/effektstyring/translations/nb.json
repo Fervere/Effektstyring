@@ -244,7 +244,8 @@
               "cold_limit": "Grense for kaldt avvik",
               "warm_limit": "Grense for varmt avvik",
               "alarm_delay": "Forsinkelse før varsel",
-              "fire_temp": "Brannfare over"
+              "fire_temp": "Brannfare over",
+              "floor_alternate": "Gulvvarmen tar hver sin tur"
             },
             "data_description": {
               "list_limit": "Effekt: summen av merkeeffekten. Antall: de N kaldeste. Begge: den som nås først.",
@@ -257,7 +258,8 @@
               "cold_limit": "Grader under settpunkt. 0 slår av varselet.",
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
               "alarm_delay": "Avviket må vare så lenge.",
-              "fire_temp": "Måler en termostat så mye i over et minutt, slås ovnen i det rommet av og du får en alarm. Den styres igjen når rommet har vært 5 grader under grensen i 10 minutter. 0 slår av."
+              "fire_temp": "Måler en termostat så mye i over et minutt, slås ovnen i det rommet av og du får en alarm. Den styres igjen når rommet har vært 5 grader under grensen i 10 minutter. 0 slår av.",
+              "floor_alternate": "Starter én gulvvarme mens en annen varmer, senkes settpunktet på den som startet sist med 2 grader til den andre er ferdig (høyst en time, og ikke hvis gulvet er mer enn 1 grad under settpunktet). Den som ventet går først neste gang. Krever effektsensor på minst to gulvvarmer."
             },
             "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."
           },

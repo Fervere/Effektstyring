@@ -1,0 +1,131 @@
+"""Gulvvarme som tar hver sin tur."""
+
+from datetime import timedelta
+
+from homeassistant.core import ServiceCall
+from homeassistant.util import dt as dt_util
+
+from custom_components.effektstyring.floors import FloorAlternator
+
+A, B = "climate.bad_a", "climate.bad_b"
+PA, PB = "sensor.a_w", "sensor.b_w"
+
+
+def floor(hass, entity_id, setpoint, temp=22.0):
+    hass.states.async_set(
+        entity_id, "heat", {"temperature": setpoint, "current_temperature": temp}
+    )
+
+
+async def setup(hass):
+    log = []
+
+    async def set_temp(call: ServiceCall) -> None:
+        log.append((call.data["entity_id"], call.data["temperature"]))
+        old = hass.states.get(call.data["entity_id"])
+        hass.states.async_set(
+            old.entity_id,
+            old.state,
+            {**old.attributes, "temperature": call.data["temperature"]},
+        )
+
+    hass.services.async_register("climate", "set_temperature", set_temp)
+    floor(hass, A, 24.0, temp=24.0)
+    floor(hass, B, 23.0, temp=23.0)
+    hass.states.async_set(PA, "0")
+    hass.states.async_set(PB, "0")
+    return FloorAlternator(hass, {A: PA, B: PB}), log
+
+
+async def test_second_floor_waits_and_goes_first_next(hass):
+    alt, log = await setup(hass)
+    now = dt_util.utcnow()
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    now += timedelta(minutes=10)
+    hass.states.async_set(PB, "850")
+    await alt.async_step(now, True)
+    # B startet sist og A ventes ferdig om ca. 40 min: B venter
+    assert log == [(B, 21.0)]
+    assert alt.normal(B) == 23.0
+    hass.states.async_set(PB, "0")
+    for _ in range(5):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
+    assert alt.overlap_today > 0
+    # A bryter: B får settpunktet tilbake og prioritet
+    hass.states.async_set(PA, "0")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert log[-1] == (B, 23.0)
+    assert alt.floors[B].priority
+    # B går, så starter A: nå er det A som venter
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    hass.states.async_set(PA, "750")
+    now += timedelta(minutes=10)
+    await alt.async_step(now, True)
+    assert log[-1] == (A, 22.0)
+
+
+async def test_cold_floor_and_long_wait_released(hass):
+    alt, log = await setup(hass)
+    now = dt_util.utcnow()
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=10)
+    await alt.async_step(now, True)
+    assert alt.normal(B) == 23.0
+    hass.states.async_set(PB, "0")
+    # Gulvet blir kaldt: får gå
+    floor(hass, B, 21.0, temp=21.8)
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert log[-1] == (B, 23.0)
+    assert alt.normal(B) is None
+
+
+async def test_manual_change_and_disable(hass):
+    alt, log = await setup(hass)
+    now = dt_util.utcnow()
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=10)
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "0")
+    # Noen setter B selv: vi lar den være
+    floor(hass, B, 25.0, temp=25.0)
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert alt.normal(B) is None
+    assert log == [(B, 21.0)]
+    # Av i innstillingene: alt settes tilbake
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert alt.normal(B) == 25.0
+    await alt.async_step(now + timedelta(minutes=1), False)
+    assert log[-1] == (B, 25.0)
+    assert alt.normal(B) is None
+
+
+async def test_learns_run_and_does_not_wait_for_long_runner(hass):
+    alt, log = await setup(hass)
+    now = dt_util.utcnow()
+    # A pleier å gå i 2 timer
+    alt.floors[A].runs = [120, 120, 120]
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=10)
+    await alt.async_step(now, True)
+    assert log == []  # A er ikke ferdig på lenge: begge får gå
+    # Lagring
+    data = alt.as_dict()
+    alt2 = FloorAlternator(hass, {A: PA, B: PB})
+    alt2.restore(data)
+    assert alt2.floors[A].runs == [120, 120, 120]
+    assert alt2.floors[B].peak == 850
