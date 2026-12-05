@@ -180,6 +180,8 @@ class Heater:
     door_on_today: int = 0  # oppstarter med døren åpen eller like etter
     opened_today: int = 0  # ganger døren er åpnet i dag
     open_seconds_today: float = 0.0
+    on_seconds_today: float = 0.0  # tid på i dag (varmer)
+    was_on: bool = False  # varmet ved forrige måling
     vacation_off: bool = False  # av mens dere er på ferie
     hot: bool = False  # av for brannfare (rommet over grensen)
     # Styring: «switch» (av og på) eller «setpoint» (senk settpunktet)
@@ -491,6 +493,8 @@ class RotationController:
                     if len(values) >= 5:
                         h.door_on_today, h.opened_today = values[2], values[3]
                         h.open_seconds_today = float(values[4])
+                    if len(values) >= 6:
+                        h.on_seconds_today = float(values[5])
         for entity_id, setpoint in data.get("setpoints", {}).items():
             if entity_id in self.heaters:
                 self.heaters[entity_id].setpoint = setpoint
@@ -518,6 +522,7 @@ class RotationController:
                     h.door_on_today,
                     h.opened_today,
                     round(h.open_seconds_today),
+                    round(h.on_seconds_today),
                 ]
                 for h in self.heaters.values()
             },
@@ -670,6 +675,24 @@ class RotationController:
         known = [v for v in values if v is not None]
         return sum(known) if known else None
 
+    def _heating_now(self, heater: Heater) -> bool:
+        """Varmer ovnen nå: effekt over 50 W, ellers på og ikke senket."""
+        if heater.power_source:
+            power = self._power_of(heater.power_source)
+            if power is not None:
+                return power >= 50
+        return self.heater_list.is_on(heater.entity_id)
+
+    @property
+    def starts_today(self) -> int:
+        """Oppstarter i dag for alle ovnene."""
+        return sum(h.on_today for h in self.heaters.values())
+
+    @property
+    def on_hours_today(self) -> float:
+        """Timer på i dag, summert for alle ovnene."""
+        return sum(h.on_seconds_today for h in self.heaters.values()) / 3600
+
     def heat_now(self) -> dict[str, float]:
         """Effekt nå (W): ovner (målt, ellers merkeeffekt når på), gulvvarme, bereder."""
         heaters = 0.0
@@ -742,6 +765,7 @@ class RotationController:
             heater.on_today = heater.extra_today = 0
             heater.door_on_today = heater.opened_today = 0
             heater.open_seconds_today = 0.0
+            heater.on_seconds_today = 0.0
 
     def note_switch(self, entity_id: str, on: bool, text: str, kind: str) -> None:
         """Styringen slo en ovn på eller av: tell og skriv i tidslinjen."""
@@ -780,6 +804,11 @@ class RotationController:
             seconds = (now - self._last_sample).total_seconds()
             if 0 < seconds <= _MAX_GAP:
                 self.heat_kwh_today += self._last_heat * seconds / 3_600_000
+                for heater in self.heaters.values():
+                    if heater.was_on:
+                        heater.on_seconds_today += seconds
+        for heater in self.heaters.values():
+            heater.was_on = self._heating_now(heater)
         self._last_sample = now
         self._last_power = self.heater_power
         self._last_heat = sum(self.heat_now().values())

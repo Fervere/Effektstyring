@@ -532,3 +532,25 @@ async def test_door_warn_mode_notifies_without_turning_off(hass, calls, freezer)
     await hass.async_block_till_done()
     await step(hass, freezer, entry)
     assert sent[-1] == ("✅ Lukket", True)
+
+
+async def test_start_and_on_time_counters(hass, calls, freezer):
+    entry = await setup_list(hass, calls, list_budget_w=3000)
+    c = entry.runtime_data
+    for _ in range(10):
+        await step(hass, freezer, entry)
+    starts = hass.states.get("sensor.effektstyring_gang_oppstarter")
+    on_time = hass.states.get("sensor.effektstyring_gang_tid_pa")
+    assert starts is not None and on_time is not None
+    assert starts.attributes["state_class"] == "total_increasing"
+    gang = c.heaters["climate.gang"]
+    if gang.was_on:
+        assert gang.on_seconds_today > 0
+    assert hass.states.get("sensor.effektstyring_ovner_oppstarter") is not None
+    total = hass.states.get("sensor.effektstyring_ovner_tid_pa")
+    assert total.attributes["unit_of_measurement"] == "h"
+    # Lagres og leses inn
+    data = c._as_dict()
+    gang.on_seconds_today = 0
+    c._restore(data)
+    assert gang.on_seconds_today == data["switches_today"]["climate.gang"][5]

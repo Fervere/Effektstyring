@@ -639,6 +639,8 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `sensor.effektstyring_status` / `_ovner_pa` | Styringen går / er avslått, og antall ovner på |
 | `sensor.effektstyring_snittemperatur` / `_snittavvik` | Snitt for alle ovnene |
 | `sensor.effektstyring_<ovn>_temperatur` / `_settpunkt` / `_avvik` | Per ovn |
+| `sensor.effektstyring_<ovn>_oppstarter` / `_tid_pa` / `_oppstarter_dor` | Oppstarter og timer på i dag per ovn (nullstilles ved midnatt). Ligger i HAs langtidsstatistikk: velg «endring» per dag i statistikkgrafen for å se hvert døgn, gjerne sammen med utetemperaturen. `_oppstarter_dor` finnes for ovner med dør |
+| `sensor.effektstyring_ovner_oppstarter` / `_ovner_tid_pa` | Det samme for alle ovnene samlet |
 | `binary_sensor.effektstyring_<ovn>_avviksvarsel` | For kaldt over grensen lenge nok, eller for varmt mens ovnen står på (termostat eller rele som ikke slår av). For varmt med ovnen av (peis, sol) gir ingen alarm |
 | `sensor.effektstyring_ovner_effekt` / `_ovner_energi` | Alle ovnene (krever effektsensorer) |
 | `sensor.effektstyring_strompris` | Din strømpris nå, alt inkludert (kr/kWh), med oppdeling som attributter |
