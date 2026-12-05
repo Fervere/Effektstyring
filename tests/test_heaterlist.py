@@ -465,3 +465,70 @@ async def test_hot_room_turns_off_only_that_heater(hass, calls, freezer):
     for _ in range(12):
         await step(hass, freezer, entry)
     assert not c.heaters["climate.gang"].hot
+
+
+async def test_door_survives_restart_and_unavailable_sensor(hass, calls, freezer):
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    entry = await setup_list(
+        hass,
+        calls,
+        data={"openings": {"climate.gang": ["binary_sensor.dor"]}},
+        list_budget_w=3000,
+    )
+    c = entry.runtime_data
+    await step(hass, freezer, entry)
+    hass.states.async_set("binary_sensor.dor", "on", {"device_class": "door"})
+    await hass.async_block_till_done()
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    gang = c.heaters["climate.gang"]
+    assert gang.paused
+    assert gang.opened_today == 1
+    # Omstart: lagret og lest inn igjen
+    data = c._as_dict()
+    gang.paused = False
+    gang.open_since = None
+    c._restore(data)
+    assert gang.paused
+    assert gang.open_since is not None
+    await step(hass, freezer, entry)
+    assert gang.opened_today == 1  # samme åpning, ikke en ny
+    assert "climate.gang" not in on(hass)
+    # Dørsensoren blir utilgjengelig: regnes som lukket, ovnen styres igjen
+    hass.states.async_set("binary_sensor.dor", "unavailable")
+    await hass.async_block_till_done()
+    for _ in range(6):
+        await step(hass, freezer, entry)
+    assert not gang.paused
+    assert "climate.gang" in on(hass)
+
+
+async def test_door_warn_mode_notifies_without_turning_off(hass, calls, freezer):
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    entry = await setup_list(
+        hass,
+        calls,
+        data={"openings": {"climate.gang": ["binary_sensor.dor"]}},
+        list_budget_w=3000,
+    )
+    c = entry.runtime_data
+    hass.config_entries.async_update_entry(
+        entry,
+        options={**entry.options, "heater_control": {"climate.gang": {"door": "warn"}}},
+    )
+    await hass.async_block_till_done()
+    sent = []
+    c.load._send = lambda title, msg, **kw: sent.append((title, kw.get("resolves")))
+    await step(hass, freezer, entry)
+    hass.states.async_set("binary_sensor.dor", "on", {"device_class": "door"})
+    await hass.async_block_till_done()
+    for _ in range(32):
+        await step(hass, freezer, entry)
+    gang = c.heaters["climate.gang"]
+    assert not gang.paused
+    assert "climate.gang" in on(hass)
+    assert sent and sent[0][0].startswith("🚪")
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    await hass.async_block_till_done()
+    await step(hass, freezer, entry)
+    assert sent[-1] == ("✅ Lukket", True)

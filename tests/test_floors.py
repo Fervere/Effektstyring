@@ -202,3 +202,87 @@ async def test_no_hold_when_start_is_after_run(hass):
         now += timedelta(minutes=1)
         await alt.async_step(now, True)
     assert log == []
+
+
+async def _overlap(hass, alt, now):
+    """A varmer, B starter 10 min etter og senkes."""
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    now += timedelta(minutes=10)
+    hass.states.async_set(PB, "850")
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "0")
+    return now
+
+
+async def test_restart_remembers_lowered_setpoint(hass):
+    alt, log = await setup(hass)
+    now = await _overlap(hass, alt, dt_util.utcnow())
+    assert alt.normal(B) == 23.0
+    # Omstart: lagret og lest inn i en ny
+    alt2 = FloorAlternator(hass, {A: PA, B: PB})
+    alt2.restore(alt.as_dict())
+    assert alt2.normal(B) == 23.0
+    # Sensorene er borte en stund etter omstart: ingen endring, ingen falsk læring
+    hass.states.async_set(PA, "unavailable")
+    now += timedelta(minutes=1)
+    await alt2.async_step(now, True)
+    assert alt2.normal(B) == 23.0
+    assert alt2.floors[A].runs == []
+    # A melder at den er ferdig: B får 23 tilbake
+    hass.states.async_set(PA, "0")
+    for _ in range(3):
+        now += timedelta(minutes=1)
+        await alt2.async_step(now, True)
+    assert log[-1] == (B, 23.0)
+    assert alt2.normal(B) is None
+    # Lenge nede: ventet for lenge, settes tilbake ved første sjekk
+    alt3, log3 = alt, log
+    now = await _overlap(hass, alt3, now + timedelta(hours=2))
+    alt4 = FloorAlternator(hass, {A: PA, B: PB})
+    alt4.restore(alt3.as_dict())
+    await alt4.async_step(now + timedelta(hours=2), True)
+    assert log3[-1] == (B, 23.0)
+
+
+async def test_slow_thermostat_is_not_a_manual_change(hass):
+    alt, log = await setup(hass)
+    sent = []
+
+    async def slow(call: ServiceCall) -> None:
+        sent.append(call.data["temperature"])  # tilstanden kommer senere
+
+    hass.services.async_register("climate", "set_temperature", slow)
+    now = await _overlap(hass, alt, dt_util.utcnow())
+    assert sent == [21.0]
+    # Effektsensoren endrer seg sekunder etter: settpunktet er fortsatt 23
+    now += timedelta(seconds=5)
+    await alt.async_step(now, True)
+    assert alt.normal(B) == 23.0
+    # Termostaten melder aldri: etter 3 min slipper vi taket uten å sette noe
+    now += timedelta(minutes=4)
+    await alt.async_step(now, True)
+    assert alt.normal(B) is None
+
+
+async def test_failed_command_keeps_state_and_unavailable_thermostat(hass):
+    alt, log = await setup(hass)
+    now = await _overlap(hass, alt, dt_util.utcnow())
+    calls = []
+
+    async def broken(call: ServiceCall) -> None:
+        calls.append(call.data["temperature"])
+        raise RuntimeError("zigbee borte")
+
+    hass.services.async_register("climate", "set_temperature", broken)
+    hass.states.async_set(PA, "0")
+    for _ in range(3):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
+    assert calls  # prøvde
+    assert alt.normal(B) == 23.0  # husker fortsatt
+    # Termostaten utilgjengelig: venter
+    hass.states.async_set(B, "unavailable", {})
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert alt.normal(B) == 23.0

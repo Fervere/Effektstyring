@@ -472,6 +472,12 @@ class RotationController:
         for entity_id in data.get("paused") or []:
             if entity_id in self.heaters and self.heaters[entity_id].openings:
                 self.heaters[entity_id].paused = True
+        for entity_id, since in (data.get("open_since") or {}).items():
+            heater = self.heaters.get(entity_id)
+            parsed = dt_util.parse_datetime(str(since))
+            if heater is not None and heater.openings and parsed is not None:
+                # Døren var åpen før omstart: ikke en ny åpning
+                heater.open_since = dt_util.as_utc(parsed)
         if data.get("day") == self._day:
             energy = data.get("energy_today", 0.0)
             # Eldre versjoner lagret per gruppe
@@ -530,6 +536,11 @@ class RotationController:
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
             "paused": [h.entity_id for h in self.heaters.values() if h.paused],
+            "open_since": {
+                h.entity_id: h.open_since.isoformat()
+                for h in self.heaters.values()
+                if h.open_since is not None
+            },
             "control": {
                 h.entity_id: {"normal": h.normal, "lowered": h.lowered}
                 for h in self.heaters.values()

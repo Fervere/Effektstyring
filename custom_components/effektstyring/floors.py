@@ -41,6 +41,7 @@ BUFFER = timedelta(minutes=5)
 BUFFER_MIN, BUFFER_MAX = timedelta(minutes=1), timedelta(minutes=10)
 LEAD = timedelta(minutes=10)
 LEAD_MIN, LEAD_MAX = timedelta(minutes=2), timedelta(minutes=15)
+CONFIRM_WITHIN = timedelta(minutes=3)  # termostaten melder nytt settpunkt innen
 RELEASE_AFTER = timedelta(minutes=1)  # den andre er ferdig: bare la effekten falle
 KEEP_RUNS = 10
 KEEP_DAYS = 14
@@ -146,7 +147,12 @@ class FloorAlternator:
         except TypeError, ValueError:
             return None
 
-    async def _set(self, entity_id: str, value: float) -> None:
+    def _available(self, entity_id: str) -> bool:
+        state = self.hass.states.get(entity_id)
+        return state is not None and state.state not in ("unavailable", "unknown")
+
+    async def _set(self, entity_id: str, value: float) -> bool:
+        """Sett settpunktet. False når det ikke gikk (prøves igjen neste gang)."""
         try:
             await self.hass.services.async_call(
                 "climate",
@@ -156,6 +162,8 @@ class FloorAlternator:
             )
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Kunne ikke sette %s til %s: %s", entity_id, value, err)
+            return False
+        return True
 
     def _roll_day(self, now: datetime) -> None:
         today = dt_util.as_local(now).date().isoformat()
@@ -191,9 +199,11 @@ class FloorAlternator:
         self._last = now
         for f in self.floors.values():
             power = self._power(f.source)
-            if power is not None and power > f.peak:
+            if power is None:
+                continue  # sensoren er borte et øyeblikk (omstart): ingen endring
+            if power > f.peak:
                 f.peak = power
-            heating = power is not None and power >= ON_W
+            heating = power >= ON_W
             if heating != f.heating:
                 if (
                     not f.heating
@@ -236,10 +246,21 @@ class FloorAlternator:
         for f in self.floors.values():
             if f.lowered_to is None:
                 continue
+            if not self._available(f.entity_id):
+                continue  # termostaten er borte: vent, husk settpunktet
             setpoint = self._attr(f.entity_id, "temperature")
             if setpoint is not None and abs(setpoint - f.lowered_to) > 0.05:
-                # Noen har endret settpunktet: deres valg gjelder
-                f.restore = f.lowered_to = f.waiting_since = None
+                fresh = (
+                    f.waiting_since is not None
+                    and now - f.waiting_since < CONFIRM_WITHIN
+                    and f.restore is not None
+                    and abs(setpoint - f.restore) <= 0.05
+                )
+                if fresh:
+                    continue  # termostaten har ikke meldt det nye settpunktet ennå
+                # Noen har endret settpunktet (eller det kom aldri fram): deres
+                # verdi gjelder, vi slipper taket
+                f.restore = f.lowered_to = f.waiting_since = f.others_done = None
                 continue
             others = any(o.heating for o in self.floors.values() if o is not f)
             if others:
@@ -253,8 +274,7 @@ class FloorAlternator:
                 temp is not None and f.restore is not None and temp < f.restore - COLD
             )
             waited = f.waiting_since is not None and now - f.waiting_since >= MAX_WAIT
-            if done or waited or cold:
-                await self._set(f.entity_id, f.restore)
+            if (done or waited or cold) and await self._set(f.entity_id, f.restore):
                 f.restore = f.lowered_to = f.waiting_since = f.others_done = None
                 f.priority = True
 
@@ -265,13 +285,14 @@ class FloorAlternator:
         temp = self._attr(f.entity_id, "current_temperature")
         if temp is not None and temp < setpoint - COLD:
             return False  # kaldt gulv: får gå
+        if not await self._set(f.entity_id, setpoint - LOWER):
+            return False
         f.restore = setpoint
         f.lowered_to = setpoint - LOWER
         f.waiting_since = now
         f.others_done = None
         if not f.heating:
             f.held_off = True
-        await self._set(f.entity_id, f.lowered_to)
         return True
 
     async def _plan(self, now: datetime, skip: set[str] | frozenset) -> None:
@@ -320,8 +341,10 @@ class FloorAlternator:
         for f in self.floors.values():
             if f.lowered_to is not None and f.restore is not None:
                 setpoint = self._attr(f.entity_id, "temperature")
-                if setpoint is None or abs(setpoint - f.lowered_to) <= 0.05:
-                    await self._set(f.entity_id, f.restore)
+                if (
+                    setpoint is None or abs(setpoint - f.lowered_to) <= 0.05
+                ) and not await self._set(f.entity_id, f.restore):
+                    continue  # gikk ikke: husk det, prøv igjen senere
             f.restore = f.lowered_to = f.waiting_since = None
 
     def info(self) -> dict[str, Any]:
