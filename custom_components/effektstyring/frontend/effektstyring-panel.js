@@ -2378,7 +2378,7 @@ class EffektstyringPanel extends HTMLElement {
         const runs = (f.run_list || []).slice(-10);
         const max = Math.max(60, ...runs);
         const bars = runs.length ? `<div class="lbars small">${runs.map((m) => `<div class="lbar" title="${Math.round(m)} min"><div class="full" style="height:${Math.max(4, (m / max) * 100)}%"></div></div>`).join("")}</div>` : `<span class="muted small">ingen hele perioder ennå</span>`;
-        return `<div class="fl-row"><span><b>${esc(a.names?.[id] || id)}</b><small class="muted">${runs.length >= 3 ? `varmer ca. ${this._learnVal(f.expected_run, "min")} per gang` : `første læring ${runs.length}/3 · bruker 50 min`}</small></span>${bars}</div>`;
+        return `<div class="fl-row"><span><b>${esc(a.names?.[id] || id)}</b><small class="muted">${runs.length >= 3 ? `varmer ca. ${this._learnVal(f.expected_run, "min")} per gang` : `første læring ${runs.length}/3 · bruker 50 min`}${f.expected_off ? ` · står av ca. ${this._learnVal(f.expected_off, "min")}` : " · pausen læres"}${f.next_start ? ` · neste start ventet ${clock(new Date(f.next_start))}` : ""}</small></span>${bars}</div>`;
       })
       .join("");
     const days = Object.entries(a.days || {}).slice(-14);
@@ -2388,7 +2388,7 @@ class EffektstyringPanel extends HTMLElement {
     const overlap = `<div class="lbars">${all.map(([label, v]) => `<div class="lbar" title="${label}: samtidig ${v.overlap || 0} min, ventet ${v.waited || 0} min"><div class="short" style="height:${Math.max(2, ((v.overlap || 0) / top) * 100)}%"></div><small>${label === "i dag" ? "nå" : label}</small></div>`).join("")}</div>`;
     return `<section class="card">
       <header><ha-icon icon="mdi:heating-coil"></ha-icon><h2>Gulvvarme</h2><span class="muted">${a.enabled && a.possible ? "tar hver sin tur" : "veksling av"}</span><span class="spacer"></span>${this._forgetBtn("floors")}</header>
-      <p class="muted small">Varmetid per gang (de siste 10). Venter den ene bare når den andre ventes ferdig innen 45 min.</p>
+      <p class="muted small">Varmetid og pause per gang (de siste 10). Ventes et bad å starte mens det andre varmer, senkes det 2 grader litt før og settes tilbake 5 min etter at det andre er ferdig. Ellers gjøres ingenting.</p>
       ${rows}
       <div class="fl-sub"><b>Minutter samtidig per døgn</b><span class="muted small">i dag ${this._dur(a.overlap_today || 0)} · ventet ${this._dur(a.waited_today || 0)}</span></div>
       ${overlap}

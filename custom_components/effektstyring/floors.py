@@ -1,15 +1,19 @@
 """Gulvvarme som veksler: to gulv skal helst ikke varme samtidig.
 
-Termostatene styrer seg selv. Starter én mens en annen varmer, senkes
-settpunktet på den som startet sist med LOWER grader, så den venter. Når den
-andre bryter, settes settpunktet tilbake. Den som har ventet går først neste
-gang. Den venter bare hvis den andre ventes ferdig innen MAX_REMAINING (lært
-fra hvor lenge hver gulvvarme pleier å gå), aldri mer enn MAX_WAIT, og ikke
-hvis gulvet er mer enn COLD under settpunktet.
+Termostatene styrer seg selv. Hver gulvvarme lærer hvor lenge den varmer og
+hvor lenge den står av. Mens én varmer, regnes det ut når de andre ventes å
+starte. Faller det innenfor varmeperioden (med BUFFER på hver side), senkes
+settpunktet LOWER grader litt før, og settes tilbake BUFFER etter at den
+første er ferdig. Ellers gjøres ingenting. Starter en likevel mens en annen
+varmer, senkes den med en gang (effektsensoren følges direkte).
+
+Den som har ventet går først neste gang. Ingen venter mer enn MAX_WAIT, og
+ikke hvis gulvet er mer enn COLD under settpunktet.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -29,6 +33,8 @@ COLD = 1.0  # grader under settpunktet: får gå uansett
 MAX_WAIT = timedelta(minutes=60)
 MAX_REMAINING = timedelta(minutes=45)
 DEFAULT_RUN = 50.0  # min før noe er lært
+BUFFER = timedelta(minutes=5)  # luft mellom to gulv
+LEAD = timedelta(minutes=10)  # senk så lenge før ventet start
 KEEP_RUNS = 10
 KEEP_DAYS = 14
 
@@ -47,11 +53,26 @@ class Floor:
     waiting_since: datetime | None = None
     priority: bool = False  # har ventet: går først neste gang
     peak: float = 0.0  # høyeste målte effekt (W)
+    offs: list[float] = field(default_factory=list)  # minutter av mellom periodene
+    held_off: bool = False  # har vært senket i denne av-perioden (teller ikke)
+    others_done: datetime | None = None  # når ingen andre varmet lenger
 
     @property
     def expected_run(self) -> float:
         """Vanlig varmeperiode i minutter (median av de siste)."""
         return median(self.runs) if len(self.runs) >= 3 else DEFAULT_RUN
+
+    @property
+    def expected_off(self) -> float | None:
+        """Vanlig tid av mellom periodene (None til det er lært)."""
+        return median(self.offs) if len(self.offs) >= 3 else None
+
+    def next_start(self) -> datetime | None:
+        """Når den ventes å starte igjen (står av nå)."""
+        off = self.expected_off
+        if self.heating or self.since is None or off is None:
+            return None
+        return self.since + timedelta(minutes=off)
 
 
 class FloorAlternator:
@@ -62,6 +83,7 @@ class FloorAlternator:
         self.hass = hass
         self.floors = {e: Floor(e, s) for e, s in floors.items() if s}
         self._last: datetime | None = None
+        self._lock = asyncio.Lock()
         self._day: str | None = None
         self.overlap_today = 0.0  # s med to eller flere samtidig
         self.waited_today = 0.0  # s med ventende gulv
@@ -120,9 +142,15 @@ class FloorAlternator:
     async def async_step(
         self, now: datetime, enabled: bool, skip: set[str] | frozenset = frozenset()
     ) -> None:
-        """Ett minutt. skip: gulv som ferien styrer nå."""
+        """Hvert minutt og når en effektsensor endrer seg. skip: ferien styrer."""
         if not self.floors:
             return
+        async with self._lock:
+            await self._step(now, enabled, skip)
+
+    async def _step(
+        self, now: datetime, enabled: bool, skip: set[str] | frozenset
+    ) -> None:
         self._roll_day(now)
         dt = (
             min(max((now - self._last).total_seconds(), 0.0), 300.0)
@@ -136,6 +164,17 @@ class FloorAlternator:
                 f.peak = power
             heating = power is not None and power >= ON_W
             if heating != f.heating:
+                if (
+                    not f.heating
+                    and f.since is not None
+                    and not f.held_off
+                    and f.lowered_to is None
+                ):
+                    off = (now - f.since).total_seconds() / 60
+                    if 5 <= off <= 600:
+                        f.offs = [*f.offs, round(off, 1)][-KEEP_RUNS:]
+                if heating:
+                    f.held_off = False
                 if f.heating and f.since is not None and f.lowered_to is None:
                     minutes = (now - f.since).total_seconds() / 60
                     if 5 <= minutes <= 240:
@@ -160,6 +199,7 @@ class FloorAlternator:
             return
         await self._release(now)
         await self._hold(now, skip)
+        await self._plan(now, skip)
 
     async def _release(self, now: datetime) -> None:
         for f in self.floors.values():
@@ -171,15 +211,60 @@ class FloorAlternator:
                 f.restore = f.lowered_to = f.waiting_since = None
                 continue
             others = any(o.heating for o in self.floors.values() if o is not f)
+            if others:
+                f.others_done = None
+            elif f.others_done is None:
+                f.others_done = now
+            # Litt luft etter at den andre er ferdig før den får starte
+            done = f.others_done is not None and now - f.others_done >= BUFFER
             temp = self._attr(f.entity_id, "current_temperature")
             cold = (
                 temp is not None and f.restore is not None and temp < f.restore - COLD
             )
             waited = f.waiting_since is not None and now - f.waiting_since >= MAX_WAIT
-            if not others or waited or cold:
+            if done or waited or cold:
                 await self._set(f.entity_id, f.restore)
-                f.restore = f.lowered_to = f.waiting_since = None
+                f.restore = f.lowered_to = f.waiting_since = f.others_done = None
                 f.priority = True
+
+    async def _lower(self, f: Floor, now: datetime) -> bool:
+        setpoint = self._attr(f.entity_id, "temperature")
+        if setpoint is None:
+            return False
+        temp = self._attr(f.entity_id, "current_temperature")
+        if temp is not None and temp < setpoint - COLD:
+            return False  # kaldt gulv: får gå
+        f.restore = setpoint
+        f.lowered_to = setpoint - LOWER
+        f.waiting_since = now
+        f.others_done = None
+        if not f.heating:
+            f.held_off = True
+        await self._set(f.entity_id, f.lowered_to)
+        return True
+
+    async def _plan(self, now: datetime, skip: set[str] | frozenset) -> None:
+        """Senk på forhånd den som ventes å starte mens en annen varmer."""
+        running = [
+            f
+            for f in self.floors.values()
+            if f.heating and f.lowered_to is None and f.entity_id not in skip
+        ]
+        if len(running) != 1:
+            return
+        a = running[0]
+        end = (a.since or now) + timedelta(minutes=a.expected_run)
+        for b in self.floors.values():
+            if b is a or b.heating or b.lowered_to is not None or b.entity_id in skip:
+                continue
+            start = b.next_start()
+            if start is None:
+                continue
+            # Ventes å starte før den andre er ferdig (med luft), og snart
+            if start <= end + BUFFER and start - now <= LEAD:
+                if end - now > MAX_WAIT:
+                    continue  # den andre går for lenge: ikke vent
+                await self._lower(b, now)
 
     async def _hold(self, now: datetime, skip: set[str] | frozenset) -> None:
         heating = [
@@ -197,16 +282,7 @@ class FloorAlternator:
         )
         if remaining > MAX_REMAINING:
             return
-        setpoint = self._attr(victim.entity_id, "temperature")
-        if setpoint is None:
-            return
-        temp = self._attr(victim.entity_id, "current_temperature")
-        if temp is not None and temp < setpoint - COLD:
-            return  # kaldt gulv: får gå
-        victim.restore = setpoint
-        victim.lowered_to = setpoint - LOWER
-        victim.waiting_since = now
-        await self._set(victim.entity_id, victim.lowered_to)
+        await self._lower(victim, now)
 
     async def async_restore_all(self) -> None:
         """Sett tilbake alt vi har senket."""
@@ -231,6 +307,12 @@ class FloorAlternator:
                     if f.waiting_since
                     else None,
                     "expected_run": round(f.expected_run),
+                    "expected_off": None
+                    if f.expected_off is None
+                    else round(f.expected_off),
+                    "next_start": f.next_start().isoformat()
+                    if f.next_start()
+                    else None,
                     "runs": len(f.runs),
                     "run_list": f.runs,
                     "priority": f.priority,
@@ -256,6 +338,7 @@ class FloorAlternator:
                     else None,
                     "priority": f.priority,
                     "peak": f.peak,
+                    "offs": f.offs,
                 }
                 for f in self.floors.values()
             },
@@ -279,5 +362,6 @@ class FloorAlternator:
             f.waiting_since = dt_util.as_utc(since) if since else None
             f.priority = bool(item.get("priority"))
             f.peak = float(item.get("peak") or 0.0)
+            f.offs = [float(x) for x in item.get("offs") or []][-KEEP_RUNS:]
             if f.lowered_to is None or f.restore is None:
                 f.restore = f.lowered_to = f.waiting_since = None

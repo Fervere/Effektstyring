@@ -398,6 +398,13 @@ class RotationController:
         self._unsubs.append(
             async_track_state_change_event(self.hass, list(watched), self._handle_state)
         )
+        floor_sources = [f.source for f in self.floor_alt.floors.values() if f.source]
+        if floor_sources:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, floor_sources, self._handle_floor_power
+                )
+            )
         self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._handle_tick, timedelta(seconds=60)
@@ -597,15 +604,7 @@ class RotationController:
         self.entry.async_create_background_task(
             self.hass, self._check_hot(now), f"{DOMAIN} brannfare"
         )
-        if self.floor_alt.floors:
-            skip = set(self.vacation.applied)
-            if self.vacation.configured and self.vacation.away_now(now):
-                skip |= set(self.floors)
-            self.entry.async_create_background_task(
-                self.hass,
-                self._floor_step(now, bool(self.option(OPT_FLOOR_ALTERNATE)), skip),
-                f"{DOMAIN} gulvvarme",
-            )
+        self._schedule_floors(now)
         if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
             self._workdays_at = now
             self.entry.async_create_background_task(
@@ -1117,6 +1116,23 @@ class RotationController:
             "dear_hour": dear,
             "spread": round(max(avg.values()) - min(avg.values()), 3),
         }
+
+    def _schedule_floors(self, now: datetime) -> None:
+        if not self.floor_alt.floors:
+            return
+        skip = set(self.vacation.applied)
+        if self.vacation.configured and self.vacation.away_now(now):
+            skip |= set(self.floors)
+        self.entry.async_create_background_task(
+            self.hass,
+            self._floor_step(now, bool(self.option(OPT_FLOOR_ALTERNATE)), skip),
+            f"{DOMAIN} gulvvarme",
+        )
+
+    @callback
+    def _handle_floor_power(self, _event: Event) -> None:
+        """En gulvvarme startet eller stoppet: reager med en gang."""
+        self._schedule_floors(dt_util.utcnow())
 
     async def _floor_step(self, now: datetime, enabled: bool, skip: set[str]) -> None:
         before = {e for e in self.floor_alt.floors if self.floor_alt.normal(e)}

@@ -57,6 +57,10 @@ async def test_second_floor_waits_and_goes_first_next(hass):
     hass.states.async_set(PA, "0")
     now += timedelta(minutes=1)
     await alt.async_step(now, True)
+    assert log[-1] == (B, 21.0)  # fem minutters luft først
+    for _ in range(5):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
     assert log[-1] == (B, 23.0)
     assert alt.floors[B].priority
     # B går, så starter A: nå er det A som venter
@@ -142,3 +146,46 @@ async def test_learn_note_on_new_run(hass):
     await alt.async_step(now + timedelta(minutes=40), True)
     assert alt.floors[A].runs == [40.0]
     assert seen == [(A, 50.0)]  # første læring: startverdien til tre perioder
+
+
+async def test_planned_hold_only_when_start_falls_in_run(hass):
+    alt, log = await setup(hass)
+    now = dt_util.utcnow()
+    a, b = alt.floors[A], alt.floors[B]
+    a.runs = [50, 50, 50]
+    b.offs = [60, 60, 60]
+    # B stoppet for 20 min siden: ventes å starte om 40 min
+    await alt.async_step(now, True)
+    b.since = now - timedelta(minutes=20)
+    hass.states.async_set(PA, "750")
+    now += timedelta(seconds=10)
+    await alt.async_step(now, True)
+    assert log == []  # 40 min til B ventes: for tidlig å gjøre noe
+    now += timedelta(minutes=31)
+    await alt.async_step(now, True)
+    assert log == [(B, 21.0)]  # under 10 min til ventet start: senket én gang
+    # A ferdig: B får tilbake settpunktet 5 min etter
+    hass.states.async_set(PA, "0")
+    for _ in range(4):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
+    assert log[-1] == (B, 21.0)
+    now += timedelta(minutes=2)
+    await alt.async_step(now, True)
+    assert log[-1] == (B, 23.0)
+    assert len(log) == 2
+
+
+async def test_no_hold_when_start_is_after_run(hass):
+    alt, log = await setup(hass)
+    now = dt_util.utcnow()
+    a, b = alt.floors[A], alt.floors[B]
+    a.runs = [50, 50, 50]
+    b.offs = [120, 120, 120]
+    await alt.async_step(now, True)
+    b.since = now - timedelta(minutes=50)  # ventes om 70 min, etter A + luft
+    hass.states.async_set(PA, "750")
+    for _ in range(50):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
+    assert log == []
