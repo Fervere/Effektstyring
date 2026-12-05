@@ -2,9 +2,10 @@
 
 Termostatene styrer seg selv. Hver gulvvarme lærer hvor lenge den varmer og
 hvor lenge den står av. Mens én varmer, regnes det ut når de andre ventes å
-starte. Faller det innenfor varmeperioden (med BUFFER på hver side), senkes
-settpunktet LOWER grader litt før, og settes tilbake BUFFER etter at den
-første er ferdig. Ellers gjøres ingenting. Starter en likevel mens en annen
+starte. Faller det innenfor varmeperioden pluss luft (så mye som varmetiden
+pleier å variere), senkes settpunktet LOWER grader litt før (så mye som
+pausen pleier å variere), og settes tilbake straks den første er ferdig.
+Ellers gjøres ingenting. Starter en likevel mens en annen
 varmer, senkes den med en gang (effektsensoren følges direkte).
 
 Den som har ventet går først neste gang. Ingen venter mer enn MAX_WAIT, og
@@ -33,8 +34,14 @@ COLD = 1.0  # grader under settpunktet: får gå uansett
 MAX_WAIT = timedelta(minutes=60)
 MAX_REMAINING = timedelta(minutes=45)
 DEFAULT_RUN = 50.0  # min før noe er lært
-BUFFER = timedelta(minutes=5)  # luft mellom to gulv
-LEAD = timedelta(minutes=10)  # senk så lenge før ventet start
+# Luften rundt en varmeperiode og hvor tidlig det senkes, regnes ut fra hvor
+# mye varmetiden og pausen pleier å variere (median avvik). Disse gjelder til
+# det er lært, og som grenser.
+BUFFER = timedelta(minutes=5)
+BUFFER_MIN, BUFFER_MAX = timedelta(minutes=1), timedelta(minutes=10)
+LEAD = timedelta(minutes=10)
+LEAD_MIN, LEAD_MAX = timedelta(minutes=2), timedelta(minutes=15)
+RELEASE_AFTER = timedelta(minutes=1)  # den andre er ferdig: bare la effekten falle
 KEEP_RUNS = 10
 KEEP_DAYS = 14
 
@@ -66,6 +73,30 @@ class Floor:
     def expected_off(self) -> float | None:
         """Vanlig tid av mellom periodene (None til det er lært)."""
         return median(self.offs) if len(self.offs) >= 3 else None
+
+    @staticmethod
+    def _spread(values: list[float]) -> float | None:
+        """Median avvik fra medianen (minutter)."""
+        if len(values) < 3:
+            return None
+        mid = median(values)
+        return median(abs(v - mid) for v in values)
+
+    @property
+    def run_buffer(self) -> timedelta:
+        """Luft rundt varmeperioden: så mye som varmetiden pleier å variere."""
+        spread = self._spread(self.runs)
+        if spread is None:
+            return BUFFER
+        return min(BUFFER_MAX, max(BUFFER_MIN, timedelta(minutes=2 * spread)))
+
+    @property
+    def lead(self) -> timedelta:
+        """Hvor tidlig den senkes før ventet start: så mye som pausen varierer."""
+        spread = self._spread(self.offs)
+        if spread is None:
+            return LEAD
+        return min(LEAD_MAX, max(LEAD_MIN, timedelta(minutes=2 * spread)))
 
     def next_start(self) -> datetime | None:
         """Når den ventes å starte igjen (står av nå)."""
@@ -215,8 +246,8 @@ class FloorAlternator:
                 f.others_done = None
             elif f.others_done is None:
                 f.others_done = now
-            # Litt luft etter at den andre er ferdig før den får starte
-            done = f.others_done is not None and now - f.others_done >= BUFFER
+            # Den andre er ferdig: et øyeblikk så effekten har falt
+            done = f.others_done is not None and now - f.others_done >= RELEASE_AFTER
             temp = self._attr(f.entity_id, "current_temperature")
             cold = (
                 temp is not None and f.restore is not None and temp < f.restore - COLD
@@ -260,8 +291,8 @@ class FloorAlternator:
             start = b.next_start()
             if start is None:
                 continue
-            # Ventes å starte før den andre er ferdig (med luft), og snart
-            if start <= end + BUFFER and start - now <= LEAD:
+            # Ventes å starte før den andre er ferdig (med lært luft), og snart
+            if start <= end + a.run_buffer and start - now <= b.lead:
                 if end - now > MAX_WAIT:
                     continue  # den andre går for lenge: ikke vent
                 await self._lower(b, now)
@@ -313,6 +344,8 @@ class FloorAlternator:
                     "next_start": f.next_start().isoformat()
                     if f.next_start()
                     else None,
+                    "buffer": round(f.run_buffer.total_seconds() / 60),
+                    "lead": round(f.lead.total_seconds() / 60),
                     "runs": len(f.runs),
                     "run_list": f.runs,
                     "priority": f.priority,

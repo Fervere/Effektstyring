@@ -259,7 +259,7 @@
               "warm_limit": "Degrees above setpoint. 0 disables.",
               "alarm_delay": "The deviation must last this long.",
               "fire_temp": "If a thermostat measures this for over a minute, the heater in that room turns off and you get an alarm. It is controlled again when the room has been 5 degrees below the limit for 10 minutes. 0 turns it off.",
-              "floor_alternate": "Each floor learns how long it heats and rests. If one is expected to start while another heats, its setpoint is lowered 2 degrees just before and restored 5 minutes after the other is done. If it starts anyway, it is lowered at once. Nobody waits more than an hour, and not if the floor is more than 1 degree below its setpoint. Needs a power sensor on at least two floor heaters."
+              "floor_alternate": "Each floor learns how long it heats and rests. If one is expected to start while another heats, its setpoint is lowered 2 degrees just before and restored when the other is done. The margin and how early it lowers follow how much the times usually vary. If it starts anyway, it is lowered at once. Nobody waits more than an hour, and not if the floor is more than 1 degree below its setpoint. Needs a power sensor on at least two floor heaters."
             },
             "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."
           },

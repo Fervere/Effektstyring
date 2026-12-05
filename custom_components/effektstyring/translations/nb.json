@@ -259,7 +259,7 @@
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
               "alarm_delay": "Avviket må vare så lenge.",
               "fire_temp": "Måler en termostat så mye i over et minutt, slås ovnen i det rommet av og du får en alarm. Den styres igjen når rommet har vært 5 grader under grensen i 10 minutter. 0 slår av.",
-              "floor_alternate": "Hvert gulv lærer hvor lenge det varmer og står av. Ventes ett å starte mens et annet varmer, senkes settpunktet 2 grader litt før og settes tilbake 5 minutter etter at det andre er ferdig. Starter det likevel, senkes det med en gang. Ingen venter mer enn en time, og ikke hvis gulvet er mer enn 1 grad under settpunktet. Krever effektsensor på minst to gulvvarmer."
+              "floor_alternate": "Hvert gulv lærer hvor lenge det varmer og står av. Ventes ett å starte mens et annet varmer, senkes settpunktet 2 grader litt før og settes tilbake når det andre er ferdig. Luften og hvor tidlig det senkes, følger hvor mye tidene pleier å variere. Starter det likevel, senkes det med en gang. Ingen venter mer enn en time, og ikke hvis gulvet er mer enn 1 grad under settpunktet. Krever effektsensor på minst to gulvvarmer."
             },
             "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."
           },

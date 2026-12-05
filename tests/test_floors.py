@@ -57,10 +57,9 @@ async def test_second_floor_waits_and_goes_first_next(hass):
     hass.states.async_set(PA, "0")
     now += timedelta(minutes=1)
     await alt.async_step(now, True)
-    assert log[-1] == (B, 21.0)  # fem minutters luft først
-    for _ in range(5):
-        now += timedelta(minutes=1)
-        await alt.async_step(now, True)
+    assert log[-1] == (B, 21.0)  # effekten får falle først
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
     assert log[-1] == (B, 23.0)
     assert alt.floors[B].priority
     # B går, så starter A: nå er det A som venter
@@ -163,17 +162,31 @@ async def test_planned_hold_only_when_start_falls_in_run(hass):
     assert log == []  # 40 min til B ventes: for tidlig å gjøre noe
     now += timedelta(minutes=31)
     await alt.async_step(now, True)
-    assert log == [(B, 21.0)]  # under 10 min til ventet start: senket én gang
-    # A ferdig: B får tilbake settpunktet 5 min etter
+    assert log == []  # pausen er helt stabil: senkes først rett før
+    now += timedelta(minutes=7, seconds=30)
+    await alt.async_step(now, True)
+    assert log == [(B, 21.0)]  # under 2 min til ventet start: senket én gang
+    # A ferdig: B får tilbake settpunktet med en gang effekten har falt
     hass.states.async_set(PA, "0")
-    for _ in range(4):
-        now += timedelta(minutes=1)
-        await alt.async_step(now, True)
+    now += timedelta(seconds=10)
+    await alt.async_step(now, True)
     assert log[-1] == (B, 21.0)
-    now += timedelta(minutes=2)
+    now += timedelta(minutes=1)
     await alt.async_step(now, True)
     assert log[-1] == (B, 23.0)
     assert len(log) == 2
+
+
+async def test_buffer_and_lead_follow_spread(hass):
+    alt, _ = await setup(hass)
+    a = alt.floors[A]
+    assert a.run_buffer == timedelta(minutes=5)  # ikke lært
+    a.runs = [50, 50, 51, 49, 50]
+    assert a.run_buffer == timedelta(minutes=1)  # stabil: lite luft
+    a.runs = [40, 50, 60, 45, 55]
+    assert a.run_buffer == timedelta(minutes=10)  # varierer mye: mer luft
+    a.offs = [60, 62, 58, 61, 59]
+    assert a.lead == timedelta(minutes=2)
 
 
 async def test_no_hold_when_start_is_after_run(hass):
