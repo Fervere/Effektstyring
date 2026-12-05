@@ -181,6 +181,7 @@ def _descriptions(
             native_unit_of_measurement="starter",
             state_class=SensorStateClass.TOTAL_INCREASING,
             value=lambda c: c.starts_today,
+            attributes=lambda c: _per_heater(c, "starts"),
         ),
         RotationSensorDescription(
             key="heaters_on_time",
@@ -191,6 +192,7 @@ def _descriptions(
             state_class=SensorStateClass.TOTAL_INCREASING,
             suggested_display_precision=1,
             value=lambda c: round(c.on_hours_today, 3),
+            attributes=lambda c: _per_heater(c, "hours"),
         ),
     ]
     if c.house_source:
@@ -337,22 +339,36 @@ async def async_setup_entry(
         RotationSensor(controller, description)
         for description in _descriptions(controller, unit)
     ]
-    for entity_id, heater in controller.heaters.items():
+    for entity_id in controller.heaters:
         entities += [
             HeaterSensor(hass, controller, entity_id, field, unit)
             for field in ("temperature", "setpoint", "deviation")
-        ]
-        counters = ["starts", "on_time"]
-        if heater.openings:
-            counters.append("door_starts")
-        entities += [
-            HeaterCounter(hass, controller, entity_id, kind) for kind in counters
         ]
     load = controller.load
     entities.append(LoadSensor(controller, NOTIFICATION_SENSOR))
     if load.active:
         entities += [LoadSensor(controller, d) for d in _load_descriptions(load)]
     async_add_entities(entities)
+
+
+def _per_heater(c: RotationController, kind: str) -> dict[str, Any]:
+    """Tallet per ovn i dag (navn: verdi)."""
+    load = c.load
+    out: dict[str, Any] = {}
+    for h in c.heaters.values():
+        name = load.name(h.entity_id) if load else h.entity_id
+        if kind == "starts":
+            out[name] = h.on_today
+        else:
+            out[name] = round(h.on_seconds_today / 3600, 2)
+    if kind != "starts":
+        return {"timer_pa": out}
+    door = {
+        (load.name(h.entity_id) if load else h.entity_id): h.door_on_today
+        for h in c.heaters.values()
+        if h.openings
+    }
+    return {"oppstarter": out, **({"oppstarter_dor": door} if door else {})}
 
 
 def _likely_tier(load: Any) -> tuple[str | None, dict[str, Any]]:
@@ -704,57 +720,6 @@ class RotationSensor(RotationEntity, SensorEntity):
         if self.entity_description.attributes is None:
             return None
         return self.entity_description.attributes(self.controller)
-
-
-class HeaterCounter(RotationEntity, SensorEntity):
-    """Oppstarter og tid på i dag for én ovn. Nullstilles ved midnatt.
-
-    Home Assistant lagrer dem i langtidsstatistikken, så «endring per dag» i
-    statistikkgrafen gir tallet for hvert døgn, også langt tilbake.
-    """
-
-    _SUFFIX = {
-        "starts": "oppstarter",
-        "on_time": "tid_pa",
-        "door_starts": "oppstarter_dor",
-    }
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        controller: RotationController,
-        heater_id: str,
-        kind: str,
-    ) -> None:
-        """Opprett sensor."""
-        object_id = heater_id.split(".", 1)[1]
-        super().__init__(
-            controller,
-            "sensor",
-            f"{heater_id}_{kind}",
-            f"{object_id}_{self._SUFFIX[kind]}",
-        )
-        self._heater = controller.heaters[heater_id]
-        self._kind = kind
-        self._attr_translation_key = f"heater_{kind}"
-        self._attr_translation_placeholders = {"heater": heater_name(hass, heater_id)}
-        self._attr_state_class = SensorStateClass.TOTAL_INCREASING
-        if kind == "on_time":
-            self._attr_device_class = SensorDeviceClass.DURATION
-            self._attr_native_unit_of_measurement = UnitOfTime.HOURS
-            self._attr_suggested_display_precision = 2
-        else:
-            self._attr_native_unit_of_measurement = "starter"
-
-    @property
-    def native_value(self) -> float | int:
-        """Verdi i dag."""
-        h = self._heater
-        if self._kind == "starts":
-            return h.on_today
-        if self._kind == "door_starts":
-            return h.door_on_today
-        return round(h.on_seconds_today / 3600, 3)
 
 
 class HeaterSensor(RotationEntity, SensorEntity):

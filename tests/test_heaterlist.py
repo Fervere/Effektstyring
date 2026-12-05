@@ -539,16 +539,17 @@ async def test_start_and_on_time_counters(hass, calls, freezer):
     c = entry.runtime_data
     for _ in range(10):
         await step(hass, freezer, entry)
-    starts = hass.states.get("sensor.effektstyring_gang_oppstarter")
-    on_time = hass.states.get("sensor.effektstyring_gang_tid_pa")
-    assert starts is not None and on_time is not None
+    assert hass.states.get("sensor.effektstyring_gang_oppstarter") is None
+    starts = hass.states.get("sensor.effektstyring_ovner_oppstarter")
     assert starts.attributes["state_class"] == "total_increasing"
+    assert "oppstarter" in starts.attributes
     gang = c.heaters["climate.gang"]
     if gang.was_on:
         assert gang.on_seconds_today > 0
     assert hass.states.get("sensor.effektstyring_ovner_oppstarter") is not None
     total = hass.states.get("sensor.effektstyring_ovner_tid_pa")
     assert total.attributes["unit_of_measurement"] == "h"
+    assert len(total.attributes["timer_pa"]) == len(c.heaters)
     # Lagres og leses inn
     data = c._as_dict()
     gang.on_seconds_today = 0

@@ -131,17 +131,8 @@
       "bill_forecast": {
         "default": "mdi:cash-clock"
       },
-      "heater_starts": {
-        "default": "mdi:restart"
-      },
-      "heater_door_starts": {
-        "default": "mdi:door-open"
-      },
       "heaters_starts": {
         "default": "mdi:restart"
-      },
-      "heater_on_time": {
-        "default": "mdi:timer-outline"
       },
       "heaters_on_time": {
         "default": "mdi:timer-outline"

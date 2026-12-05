@@ -782,15 +782,6 @@
       "bill_forecast": {
         "name": "Electricity bill forecast"
       },
-      "heater_starts": {
-        "name": "{heater} starts today"
-      },
-      "heater_on_time": {
-        "name": "{heater} on time today"
-      },
-      "heater_door_starts": {
-        "name": "{heater} starts with door open"
-      },
       "heaters_starts": {
         "name": "Heater starts today"
       },

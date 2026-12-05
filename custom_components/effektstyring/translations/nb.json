@@ -782,15 +782,6 @@
       "bill_forecast": {
         "name": "Strømregning prognose"
       },
-      "heater_starts": {
-        "name": "{heater} oppstarter i dag"
-      },
-      "heater_on_time": {
-        "name": "{heater} tid på i dag"
-      },
-      "heater_door_starts": {
-        "name": "{heater} oppstarter med dør"
-      },
       "heaters_starts": {
         "name": "Ovner oppstarter i dag"
       },
