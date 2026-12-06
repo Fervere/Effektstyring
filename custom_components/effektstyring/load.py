@@ -1011,6 +1011,15 @@ class LoadController:
         if level <= self.level and self.allowed is not None:
             released = max(before - base, 0.0)
             self.drop[level] = round(min(released, self.allowed * DROP_CAP))
+            self.rotation.learn.track(
+                "shed",
+                f"drop_{level}",
+                f"Utkobling trinn {level}: frigjort",
+                self.drop[level],
+                "W",
+                "målt etter at trinnet ble koblet ut",
+                threshold=0.1,
+            )
 
     # ------------------------------------------------------------------ laster
 
@@ -1328,6 +1337,15 @@ class LoadController:
                     START_SETTLE_MAX,
                 )
                 self.car_ramp_n += 1
+                self.rotation.learn.track(
+                    "charging",
+                    "car_ramp",
+                    "Lading: tid til bilen er i gang",
+                    round(self.car_ramp_s),
+                    "s",
+                    f"brukte {since:.0f} s denne gangen",
+                    threshold=0.1,
+                )
             elif since >= window:
                 self._ramp_open = False  # trakk ikke (full, kald): ingen læring
         amps = self.charger_amps or 0
@@ -1345,6 +1363,15 @@ class LoadController:
             weight = 0.3 if self.car_ratio_n < 5 else 0.05
             self.car_ratio += weight * (sample - self.car_ratio)
             self.car_ratio_n += 1
+            self.rotation.learn.track(
+                "charging",
+                "car_ratio",
+                "Lading: andel av grensen bilen trekker",
+                round(self.car_ratio * 100),
+                "%",
+                f"{car_w:.0f} W på {amps} A",
+                threshold=0.03,
+            )
 
     def _stable_base(
         self, now: datetime, house: float, car_w: float, voltage: float

@@ -2458,6 +2458,7 @@ class EffektstyringPanel extends HTMLElement {
     if (unit === "døgn") return `${fmt(v, 0)} døgn`;
     if (unit === "t") return `${fmt(v, 1)} t`;
     if (unit === "°/t") return `${fmt(v, 2)} °/t`;
+    if (unit === "s" || unit === "%") return fmt(v, 0, unit);
     return fmt(v, unit === "A" ? 0 : unit === "°C" ? 1 : 2, unit);
   }
 
@@ -2470,8 +2471,9 @@ class EffektstyringPanel extends HTMLElement {
       ["heaters", "Ovner: effekt", "mdi:radiator"],
       ["cooling", "Ovner: nedkjøling", "mdi:thermometer-minus"],
       ["floors", "Gulvvarme", "mdi:heating-coil"],
-      ["vacation", "Ferie: oppvarming", "mdi:beach"],
+      ["vacation", "Ferie", "mdi:beach"],
       ["charging", "Lading", "mdi:ev-station"],
+      ["shed", "Utkobling", "mdi:transmission-tower-off"],
       ["house", "Huset", "mdi:home-clock-outline"],
     ];
     const first = items.filter((i) => i.phase === "first");

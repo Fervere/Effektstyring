@@ -465,6 +465,17 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
             note="hvor lenge gulvvarmen varmer per gang",
             spark=f"floor:{f.entity_id}",
         )
+        off = f.expected_off
+        add(
+            f"floor_off:{f.entity_id}",
+            "floors",
+            f"{name}: hviletid",
+            round(off) if off is not None else None,
+            "min",
+            len(f.offs),
+            3,
+            note="hvor lenge gulvet står av mellom periodene; brukes til å se når det starter",
+        )
         add(
             f"floor_cool:{f.entity_id}",
             "floors",
@@ -499,6 +510,17 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
                 else "",
                 spark=f"vac_heat:{entity_id}",
             )
+            add(
+                f"vac_cool:{entity_id}",
+                "vacation",
+                f"{name}: nedkjøling før ferie",
+                item.get("cool"),
+                "°/t",
+                int(item.get("cool_n", 0)),
+                1,
+                event=f"{name}: nedkjøling",
+                note="hvor tidlig den senkes før dere reiser",
+            )
     if load.charger:
         auto = {
             "stable": bool(load.option(OPT_STABLE_AUTO)),
@@ -524,6 +546,28 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
                 note="" if auto[kind] else "fast verdi",
                 spark=f"tune_{kind}",
             )
+        add(
+            "car_ramp",
+            "charging",
+            "Lading: tid til bilen er i gang",
+            round(load.car_ramp_s),
+            "s",
+            load.car_ramp_n,
+            3,
+            start=60.0,
+            note=f"så lenge regnes en ny start med før den er målt: {round(load.start_window)} s",
+        )
+        add(
+            "car_ratio",
+            "charging",
+            "Lading: andel av grensen bilen trekker",
+            round(load.car_ratio * 100),
+            "%",
+            load.car_ratio_n,
+            5,
+            start=100.0,
+            note="brukes når bilen nettopp har startet eller fått ny grense",
+        )
         used = [s for s in load.battery.sessions if s.get("used")]
         add(
             "battery",
@@ -540,6 +584,25 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
             else "satt av deg",
             spark="battery",
         )
+    if load.active:
+        names = {
+            "low": "lav prioritet",
+            "medium": "medium prioritet",
+            "water": "bereder",
+        }
+        for level, kind in enumerate(load.order, start=1):
+            value = load.drop.get(level)
+            add(
+                f"drop_{level}",
+                "shed",
+                f"Trinn {level} ({names.get(kind, kind)}): frigjort effekt",
+                value,
+                "W",
+                1 if value is not None else 0,
+                1,
+                event=f"Utkobling trinn {level}: frigjort",
+                note="måles når trinnet kobles ut; trinnet kobles inn igjen når det er så mye ledig",
+            )
     days = profile_days(c.cost.hourly)
     add(
         "profile",
