@@ -535,10 +535,11 @@ class EffektstyringPanel extends HTMLElement {
         this._schedule(true);
         break;
       case "tstep": {
-        const h = (this.entry?.heaters || []).find((x) => x.entity_id === data.entity);
+        const h = (this.entry?.heaters || []).find((x) => x.entity_id === data.entity) || (this.entry?.floors || []).find((x) => x.entity_id === data.entity);
         if (!h) break;
         this._tempPending = this._tempPending || {};
-        const base = this._tempPending[h.entity_id] ?? h.normal ?? h.setpoint ?? 21;
+        const live = num(this._state(h.entity_id)?.attributes?.temperature);
+        const base = this._tempPending[h.entity_id] ?? h.normal ?? live ?? h.setpoint ?? 21;
         const value = Math.min(35, Math.max(5, Math.round((base + parseFloat(data.delta)) * 2) / 2));
         this._tempPending[h.entity_id] = value;
         this._schedule(true);
@@ -1228,7 +1229,11 @@ class EffektstyringPanel extends HTMLElement {
         return `<div class="heater ${heating ? "is-on" : ""}" data-action="more" data-entity="${esc(f.entity_id)}">
           <div class="h-name"><span class="dot ${heating ? "on" : ""}" title="${heating ? "Varmer" : "Varmer ikke"}"></span><span class="h-label">${esc(f.name)}</span></div>
           <div class="h-tags">${tags}</div>
-          <div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>
+          ${
+            this._tempEdit
+              ? `<div class="h-temp h-edit"><span class="muted">${fmt(temp, 1, "°")}</span><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="-0.5" aria-label="Ned">−</button><b>${fmt(this._tempPending?.[f.entity_id] ?? set, 1, "°")}</b><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="0.5" aria-label="Opp">+</button></div>`
+              : `<div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>`
+          }
           <div class="h-dev ${devClass}">${dev === null ? "–" : `${dev > 0 ? "+" : ""}${fmt(dev, 1, "°")}`}</div>
           <div class="h-pow"><div class="pbar"><div style="width:${Math.round(share * 100)}%"></div></div><span>${power !== null ? kw(power) : heating ? "varmer" : off ? "av" : "hviler"}</span></div>
         </div>`;

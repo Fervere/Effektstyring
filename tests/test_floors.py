@@ -297,3 +297,22 @@ async def test_cold_limit_follows_setting(hass):
     now += timedelta(minutes=1)
     await alt.async_step(now, True)
     assert log[-1] == (B, 23.0)
+
+
+async def test_set_normal_while_waiting_and_not(hass):
+    alt, log = await setup(hass)
+    now = await _overlap(hass, alt, dt_util.utcnow())
+    assert alt.normal(B) == 23.0
+    # Ny verdi mens B venter: lagres som vanlig, termostaten holdes 2 under
+    assert await alt.async_set_normal(B, 24.0)
+    assert log[-1] == (B, 22.0)
+    assert alt.normal(B) == 24.0
+    # A ferdig: B får den nye verdien
+    hass.states.async_set(PA, "0")
+    for _ in range(2):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
+    assert log[-1] == (B, 24.0)
+    # Ikke ventende: settes rett på termostaten, rundet til halve grader
+    assert await alt.async_set_normal(A, 22.3)
+    assert log[-1] == (A, 22.5)

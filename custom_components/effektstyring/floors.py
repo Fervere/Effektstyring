@@ -339,6 +339,21 @@ class FloorAlternator:
             return
         await self._lower(victim, now)
 
+    async def async_set_normal(self, entity_id: str, value: float) -> bool:
+        """Nytt vanlig settpunkt. Venter gulvet, holdes det senket til det får tur."""
+        async with self._lock:
+            state = self.hass.states.get(entity_id)
+            step = (state.attributes.get("target_temp_step") if state else None) or 0.5
+            value = round(round(value / step) * step, 2)
+            f = self.floors.get(entity_id)
+            if f is not None and f.lowered_to is not None:
+                if not await self._set(entity_id, value - LOWER):
+                    return False
+                f.restore = value
+                f.lowered_to = value - LOWER
+                return True
+            return await self._set(entity_id, value)
+
     async def async_restore_all(self) -> None:
         """Sett tilbake alt vi har senket."""
         for f in self.floors.values():

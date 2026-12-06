@@ -1205,7 +1205,17 @@ def ws_heater_control(
         connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
         return
     entity_id = msg["entity_id"]
-    if entity_id not in entry.runtime_data.heaters:
+    c = entry.runtime_data
+    if entity_id in c.floors and "normal" in msg:
+        # Gulvvarme: vanlig settpunkt, også mens den venter på tur
+        entry.async_create_background_task(
+            hass,
+            c.floor_alt.async_set_normal(entity_id, msg["normal"]),
+            f"{DOMAIN} gulvvarme settpunkt",
+        )
+        connection.send_result(msg["id"], {})
+        return
+    if entity_id not in c.heaters:
         connection.send_error(msg["id"], "not_found", "Ukjent ovn")
         return
     if "normal" in msg:
