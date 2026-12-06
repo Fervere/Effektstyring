@@ -316,3 +316,42 @@ async def test_set_normal_while_waiting_and_not(hass):
     # Ikke ventende: settes rett på termostaten, rundet til halve grader
     assert await alt.async_set_normal(A, 22.3)
     assert log[-1] == (A, 22.5)
+
+
+async def test_swap_after_learned_cooling(hass):
+    alt, log = await setup(hass)
+    a, b = alt.floors[A], alt.floors[B]
+    b.cools = [1.0, 1.0, 1.0]  # 1 °C/t: 0,5 grad på 30 min
+    a.runs = [50, 50, 50]
+    assert b.swap_after == timedelta(minutes=30)
+    now = await _overlap(hass, alt, dt_util.utcnow())
+    assert alt.normal(B) == 23.0
+    for _ in range(29):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
+    assert alt.normal(A) is None  # ikke byttet ennå
+    now += timedelta(minutes=2)
+    await alt.async_step(now, True)
+    # Byttet: A senket, B tilbake
+    assert alt.normal(A) == 24.0
+    assert alt.normal(B) is None
+    assert (A, 22.0) in log and log[-1] == (B, 23.0)
+
+
+async def test_cooling_is_learned_from_off_periods(hass):
+    alt, _ = await setup(hass)
+    now = dt_util.utcnow()
+    for _ in range(3):
+        floor(hass, B, 23.0, temp=23.0)
+        hass.states.async_set(PB, "850")
+        await alt.async_step(now, True)
+        now += timedelta(minutes=40)
+        hass.states.async_set(PB, "0")
+        await alt.async_step(now, True)
+        now += timedelta(hours=1)
+        floor(hass, B, 23.0, temp=21.8)
+        hass.states.async_set(PB, "850")
+        await alt.async_step(now, True)
+        now += timedelta(minutes=1)
+    assert alt.floors[B].cool_rate == 1.2
+    assert alt.floors[B].swap_after == timedelta(minutes=25)

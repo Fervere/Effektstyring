@@ -465,6 +465,18 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
             note="hvor lenge gulvvarmen varmer per gang",
             spark=f"floor:{f.entity_id}",
         )
+        add(
+            f"floor_cool:{f.entity_id}",
+            "floors",
+            f"{name}: nedkjøling",
+            f.cool_rate,
+            "°/t",
+            len(f.cools),
+            3,
+            note=f"bytter etter {round(f.swap_after.total_seconds() / 60)} min venting"
+            if f.cool_rate
+            else "bytter etter 30 min venting til det er lært",
+        )
     vac = c.vacation
     if vac.configured:
         for entity_id in vac.entities():

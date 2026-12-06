@@ -42,7 +42,15 @@ BUFFER_MIN, BUFFER_MAX = timedelta(minutes=1), timedelta(minutes=10)
 LEAD = timedelta(minutes=10)
 LEAD_MIN, LEAD_MAX = timedelta(minutes=2), timedelta(minutes=15)
 CONFIRM_WITHIN = timedelta(minutes=3)  # termostaten melder nytt settpunkt innen
-RELEASE_AFTER = timedelta(minutes=1)  # den andre er ferdig: bare la effekten falle
+RELEASE_AFTER = timedelta(minutes=1)
+# Bytte: har et gulv ventet så lenge at det ventes å ha falt SWAP_DROP grader
+# (lært nedkjøling), byttes det med det som varmer
+SWAP_DROP = 0.5  # grader
+SWAP_DEFAULT = timedelta(minutes=30)  # før nedkjølingen er lært
+SWAP_MIN, SWAP_MAX = timedelta(minutes=15), timedelta(minutes=60)
+COOL_MIN_OFF = timedelta(
+    minutes=20
+)  # kortere av-perioder gir for usikker måling  # den andre er ferdig: bare la effekten falle
 KEEP_RUNS = 10
 KEEP_DAYS = 14
 
@@ -64,6 +72,8 @@ class Floor:
     offs: list[float] = field(default_factory=list)  # minutter av mellom periodene
     held_off: bool = False  # har vært senket i denne av-perioden (teller ikke)
     others_done: datetime | None = None  # når ingen andre varmet lenger
+    cools: list[float] = field(default_factory=list)  # °C per time mens den står av
+    off_temp: float | None = None  # gulvtemperatur da den sluttet å varme
 
     @property
     def expected_run(self) -> float:
@@ -98,6 +108,20 @@ class Floor:
         if spread is None:
             return LEAD
         return min(LEAD_MAX, max(LEAD_MIN, timedelta(minutes=2 * spread)))
+
+    @property
+    def cool_rate(self) -> float | None:
+        """Hvor fort gulvet faller når det ikke varmer (°C/t), lært."""
+        return median(self.cools) if len(self.cools) >= 3 else None
+
+    @property
+    def swap_after(self) -> timedelta:
+        """Hvor lenge det kan vente før det byttes: til det ventes å ha falt litt."""
+        rate = self.cool_rate
+        if not rate or rate <= 0:
+            return SWAP_DEFAULT
+        wait = timedelta(hours=SWAP_DROP / rate)
+        return min(SWAP_MAX, max(SWAP_MIN, wait))
 
     def next_start(self) -> datetime | None:
         """Når den ventes å starte igjen (står av nå)."""
@@ -206,6 +230,18 @@ class FloorAlternator:
                 f.peak = power
             heating = power >= ON_W
             if heating != f.heating:
+                temp = self._attr(f.entity_id, "current_temperature")
+                if heating and f.off_temp is not None and f.since is not None:
+                    hours = (now - f.since).total_seconds() / 3600
+                    if (
+                        temp is not None
+                        and now - f.since >= COOL_MIN_OFF
+                        and f.off_temp - temp > 0
+                    ):
+                        rate = round((f.off_temp - temp) / hours, 2)
+                        if 0 < rate < 10:
+                            f.cools = [*f.cools, rate][-KEEP_RUNS:]
+                f.off_temp = temp if not heating else None
                 if (
                     not f.heating
                     and f.since is not None
@@ -277,6 +313,22 @@ class FloorAlternator:
                 and temp < f.restore - self.cold
             )
             waited = f.waiting_since is not None and now - f.waiting_since >= MAX_WAIT
+            if (
+                others
+                and not (done or waited or cold)
+                and f.waiting_since is not None
+                and now - f.waiting_since >= f.swap_after
+            ):
+                # Har ventet lenge nok: bytt med den som varmer
+                for o in self.floors.values():
+                    if o is not f and o.heating and o.lowered_to is None:
+                        await self._lower(o, now)
+                if not any(
+                    o.heating and o.lowered_to is None
+                    for o in self.floors.values()
+                    if o is not f
+                ):
+                    done = True
             if (done or waited or cold) and await self._set(f.entity_id, f.restore):
                 f.restore = f.lowered_to = f.waiting_since = f.others_done = None
                 f.priority = True
@@ -386,6 +438,9 @@ class FloorAlternator:
                     if f.next_start()
                     else None,
                     "buffer": round(f.run_buffer.total_seconds() / 60),
+                    "cool_rate": f.cool_rate,
+                    "cools": len(f.cools),
+                    "swap_after": round(f.swap_after.total_seconds() / 60),
                     "lead": round(f.lead.total_seconds() / 60),
                     "runs": len(f.runs),
                     "run_list": f.runs,
@@ -413,6 +468,7 @@ class FloorAlternator:
                     "priority": f.priority,
                     "peak": f.peak,
                     "offs": f.offs,
+                    "cools": f.cools,
                 }
                 for f in self.floors.values()
             },
@@ -437,5 +493,6 @@ class FloorAlternator:
             f.priority = bool(item.get("priority"))
             f.peak = float(item.get("peak") or 0.0)
             f.offs = [float(x) for x in item.get("offs") or []][-KEEP_RUNS:]
+            f.cools = [float(x) for x in item.get("cools") or []][-KEEP_RUNS:]
             if f.lowered_to is None or f.restore is None:
                 f.restore = f.lowered_to = f.waiting_since = None
