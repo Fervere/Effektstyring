@@ -66,6 +66,7 @@ from .const import (
     OPT_FIXED_FEE,
     OPT_FIXED_PRICE,
     OPT_FLOOR_ALTERNATE,
+    OPT_FLOOR_MAX_DROP,
     OPT_GRID_DAY,
     OPT_GRID_NIGHT,
     OPT_GRID_VAT,
@@ -1186,6 +1187,7 @@ class RotationController:
         self._schedule_floors(dt_util.utcnow())
 
     async def _floor_step(self, now: datetime, enabled: bool, skip: set[str]) -> None:
+        self.floor_alt.cold = float(self.option(OPT_FLOOR_MAX_DROP))
         before = {e for e in self.floor_alt.floors if self.floor_alt.normal(e)}
         await self.floor_alt.async_step(now, enabled, skip)
         after = {e for e in self.floor_alt.floors if self.floor_alt.normal(e)}

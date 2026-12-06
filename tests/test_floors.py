@@ -286,3 +286,14 @@ async def test_failed_command_keeps_state_and_unavailable_thermostat(hass):
     now += timedelta(minutes=1)
     await alt.async_step(now, True)
     assert alt.normal(B) == 23.0
+
+
+async def test_cold_limit_follows_setting(hass):
+    alt, log = await setup(hass)
+    alt.cold = 0.5
+    now = await _overlap(hass, alt, dt_util.utcnow())
+    assert alt.normal(B) == 23.0
+    floor(hass, B, 21.0, temp=22.4)  # 0,6 under vanlig: over grensen på 0,5
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert log[-1] == (B, 23.0)

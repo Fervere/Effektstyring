@@ -7,8 +7,8 @@
 const INFO_EVERY = 20000;
 const HISTORY_EVERY = 300000;
 const RENDER_MIN_GAP = 1000;
-const VIEWS = { "/innstillinger": "settings", "/lading": "charge", "/grafer": "graphs", "/trinn": "tiers", "/kostnad": "cost", "/laering": "learning", "/ferie": "vacation" };
-const PATHS = { settings: "/innstillinger", charge: "/lading", graphs: "/grafer", tiers: "/trinn", cost: "/kostnad", learning: "/laering", vacation: "/ferie", "": "" };
+const VIEWS = { "/innstillinger": "settings", "/lading": "charge", "/grafer": "graphs", "/trinn": "tiers", "/kostnad": "cost", "/laering": "learning", "/ferie": "vacation", "/ventilasjon": "vent" };
+const PATHS = { settings: "/innstillinger", charge: "/lading", graphs: "/grafer", tiers: "/trinn", cost: "/kostnad", learning: "/laering", vacation: "/ferie", vent: "/ventilasjon", "": "" };
 const GRAPH_COLORS = ["#2196f3", "#ff9800", "#4caf50", "#e91e63", "#9c27b0", "#00bcd4", "#795548", "#607d8b", "#cddc39", "#ff5722"];
 const CAUSES = {
   hour: "timesgrensen",
@@ -782,6 +782,8 @@ class EffektstyringPanel extends HTMLElement {
       body = this._learningPage(e);
     } else if (this._view === "vacation") {
       body = this._vacationPage(e);
+    } else if (this._view === "vent") {
+      body = this._ventPage(e);
     } else {
       body = `<div class="grid">${[
         this._cardFire(e),
@@ -1203,7 +1205,9 @@ class EffektstyringPanel extends HTMLElement {
         const s = this._state(f.entity_id);
         const a = s?.attributes || {};
         const temp = num(a.current_temperature) ?? f.temperature;
-        const set = num(a.temperature) ?? f.setpoint;
+        const now = num(a.temperature) ?? f.setpoint;
+        // Venter på tur: vis det vanlige settpunktet og avviket mot det
+        const set = f.normal ?? now;
         const state = s?.state;
         const off = !state || ["off", "unavailable", "unknown"].includes(state);
         const power = f.power_source ? this._val(f.power_source) : null;
@@ -1212,7 +1216,7 @@ class EffektstyringPanel extends HTMLElement {
         const dev = temp !== null && temp !== undefined && set !== null && set !== undefined ? temp - set : null;
         const alt = e.floor_alt?.floors?.[f.entity_id];
         const tags = [
-          alt?.waiting ? `<span class="tag warn" title="Venter på tur: settpunktet er senket 2 grader til den andre gulvvarmen er ferdig${alt.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}">venter</span>` : "",
+          alt?.waiting || f.normal !== null && f.normal !== undefined ? `<span class="tag warn" title="Venter på tur til den andre gulvvarmen er ferdig${alt?.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}. Vanlig settpunkt ${fmt(set, 1, "°")}, senket til ${fmt(now, 1, "°")}">venter · ${fmt(now, 1, "°")}</span>` : "",
           f.vacation ? `<span class="tag warn" title="Ferien har senket eller slått av termostaten">ferie</span>` : "",
           state === "off" ? `<span class="tag">av</span>` : "",
           state === "unavailable" ? `<span class="tag bad">borte</span>` : "",
@@ -1589,7 +1593,7 @@ class EffektstyringPanel extends HTMLElement {
       ids.push(h.entity_id, e.entities[`${h.entity_id}_temperature`], e.entities[`${h.entity_id}_setpoint`], h.power_source);
     }
     for (const f of e.floors || []) ids.push(f.entity_id, f.power_source);
-    if (e.ventilation) ids.push(e.ventilation.heater, e.ventilation.power_source);
+    if (e.ventilation) ids.push(e.ventilation.fan, ...Object.values(e.ventilation.entities || {}));
     for (const h of e.heaters) ids.push(...(h.openings || []));
     ids.push(e.entities.heater_power);
     return [...new Set(ids.filter(Boolean))];
@@ -2109,6 +2113,70 @@ class EffektstyringPanel extends HTMLElement {
 
   // ------------------------------------------------------------------ kort: bereder og komfort
 
+  _ventPage(e) {
+    const v = e.ventilation;
+    if (!v) return `<div class="empty"><p>Velg ventilasjonen under Konfigurer på nytt → Ventilasjon.</p></div>`;
+    const h = this._gRange || 24;
+    this._loadGraphs(e);
+    const ranges = [
+      [6, "6 t"],
+      [24, "24 t"],
+      [168, "7 døgn"],
+    ]
+      .map(([r, label]) => `<button class="${h === r ? "on" : ""}" data-action="graph-range" data-value="${r}">${label}</button>`)
+      .join("");
+    const head = `<div class="graph-head"><div class="segmented">${ranges}</div></div>`;
+    if (!this._gh || this._gLoaded !== `${e.entry_id}:${h}`) return `<div class="settings-page">${head}${this._cardVent(e)}<div class="empty"><p>Henter historikk …</p></div></div>`;
+    const G = this._gh;
+    const ent = v.entities || {};
+    const card = (icon, title, body, sub = "") => `<section class="card wide"><header><ha-icon icon="${icon}"></ha-icon><h2>${title}</h2>${sub ? `<span class="muted">${sub}</span>` : ""}</header>${body}</section>`;
+    const series = (id, name, color) => (id ? { name, color, points: this._series(id, h, G) } : null);
+    const ok = (list) => list.filter((s) => s && s.points.length);
+    const mean = (pts) => (pts.length ? pts.reduce((s, p) => s + (p[1] || 0), 0) / pts.length : null);
+    const temps = ok([series(ent.outdoor, "Ute", COLORS.b), series(ent.supply, "Tilluft", COLORS.house), series(ent.extract, "Avtrekk", COLORS.bad || "#e53935")]);
+    const eff = ok([series(ent.efficiency, "Gjenvinner", COLORS.ok || "#43a047")]);
+    const heater = ok([series(ent.heater, "Ettervarmer", COLORS.water)]);
+    const power = ok([series(ent.power, "Effekt", COLORS.house)]);
+    // Viftetrinn: trinnets nummer i listen (1, 2, 3 …)
+    const opts = v.options || [];
+    const fanPts = (this._ghStates?.[v.fan] || []).map(([t, s]) => [t, opts.indexOf(s) + 1]).filter(([, n]) => n > 0);
+    if (fanPts.length) fanPts.push([Date.now(), fanPts[fanPts.length - 1][1]]);
+    const fanSeries = fanPts.length ? [{ name: "Viftetrinn", color: COLORS.house, points: this._stepPoints(fanPts) }] : [];
+    // Sammendrag for perioden
+    const kwh = power.length ? (mean(power[0].points) * h) / 1000 : null;
+    const effMean = eff.length ? mean(eff[0].points) : null;
+    const heaterOn = heater.length ? heater[0].points.filter((p) => (p[1] || 0) > 0.5).length / heater[0].points.length : null;
+    const away = fanPts.length && v.away_option ? fanPts.filter((p) => opts[p[1] - 1] === v.away_option).length : 0;
+    const stats = [
+      effMean !== null ? ["Gjenvinner, snitt", `${fmt(effMean, 0)} %`] : null,
+      heaterOn !== null ? ["Ettervarmer på", `${fmt(heaterOn * 100, 0)} % av tiden`] : null,
+      kwh !== null ? ["Forbruk", fmt(kwh, kwh < 10 ? 1 : 0, "kWh")] : null,
+      kwh !== null && e.cost?.prices?.agreement?.total ? ["Kostnad", fmt(kwh * e.cost.prices.agreement.total, 0, "kr")] : null,
+    ]
+      .filter(Boolean)
+      .map(([l, val]) => `<div><span class="muted">${l}</span><b>${val}</b></div>`)
+      .join("");
+    const range = h === 168 ? "siste 7 døgn" : `siste ${h} timer`;
+    return `<div class="settings-page">${head}
+      <div class="grid">${this._cardVent(e)}${stats ? `<section class="card"><header><ha-icon icon="mdi:sigma"></ha-icon><h2>Sammendrag</h2><span class="muted">${range}</span></header><div class="vent-grid">${stats}</div></section>` : ""}</div>
+      ${temps.length ? card("mdi:thermometer", "Temperaturer", this._lineChart("g_vent_temp", temps, h, { unit: "°", height: 200, autoMin: true }), "ute, tilluft inn i huset og avtrekk ut") : ""}
+      ${eff.length ? card("mdi:recycle", "Gjenvinner", this._lineChart("g_vent_eff", eff, h, { unit: "%", height: 160, yMax: 100, ticks: [0, 25, 50, 75, 100] }), "hvor mye av varmen i avtrekket som går tilbake i tilluften") : ""}
+      ${heater.length ? card("mdi:radiator", "Ettervarmer", this._lineChart("g_vent_heat", heater, h, { unit: ent.heater && ent.heater.startsWith("binary_sensor.") ? "" : "%", height: 150 }), "varmer tilluften det siste stykket") : ""}
+      ${fanSeries.length ? card("mdi:fan", "Viftetrinn", this._lineChart("g_vent_fan", fanSeries, h, { unit: "", height: 130, yMax: opts.length, ticks: opts.map((_, i) => i + 1), format: (x) => fmt(x, 0) }), `${opts.join(" · ")}${away ? " · lavt trinn markerer bortemodus" : ""}`) : ""}
+      ${power.length ? card("mdi:flash", "Effekt", this._lineChart("g_vent_power", power, h, { unit: "W", height: 150 }), "hele aggregatet") : ""}
+    </div>`;
+  }
+
+  // Trappetrinn: holder verdien til neste punkt
+  _stepPoints(pts) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (i > 0) out.push([pts[i][0], pts[i - 1][1]]);
+      out.push(pts[i]);
+    }
+    return out;
+  }
+
   _cardVent(e) {
     const v = e.ventilation;
     if (!v) return "";
@@ -2574,6 +2642,7 @@ class EffektstyringPanel extends HTMLElement {
       ["cost", "Kostnad", "mdi:cash-multiple"],
       e.learning ? ["learning", "Læring", "mdi:school-outline"] : null,
       e.vacation ? ["vacation", "Ferie", "mdi:island"] : null,
+      e.ventilation ? ["vent", "Ventilasjon", "mdi:fan"] : null,
       ["graphs", "Grafer", "mdi:chart-box-outline"],
       e.charge_stats ? ["charge", "Lading", "mdi:ev-station"] : null,
     ].filter(Boolean);

@@ -721,6 +721,8 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "setpoint": attrs.get("temperature"),
                 "action": attrs.get("hvac_action"),
                 "vacation": entity_id in c.vacation.applied,
+                # Vanlig settpunkt mens den venter på tur (senket 2 grader)
+                "normal": c.floor_alt.normal(entity_id),
             }
         )
     status = load.tariff_status()

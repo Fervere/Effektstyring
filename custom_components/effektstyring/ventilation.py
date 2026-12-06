@@ -220,6 +220,14 @@ class Ventilation:
         return {
             "configured": self.configured,
             "fan": self.fan,
+            "entities": {
+                "supply": self.supply,
+                "outdoor": self.outdoor,
+                "extract": self.extract,
+                "efficiency": self.efficiency,
+                "heater": self.heater,
+                "power": self.power_source,
+            },
             "option": self.option,
             "options": self.options,
             "home_option": self.home_option,

@@ -116,6 +116,7 @@ class FloorAlternator:
         self.floors = {e: Floor(e, s) for e, s in floors.items() if s}
         self._last: datetime | None = None
         self._lock = asyncio.Lock()
+        self.cold = COLD  # grader under vanlig settpunkt før den får gå (innstilling)
         self._day: str | None = None
         self.overlap_today = 0.0  # s med to eller flere samtidig
         self.waited_today = 0.0  # s med ventende gulv
@@ -271,7 +272,9 @@ class FloorAlternator:
             done = f.others_done is not None and now - f.others_done >= RELEASE_AFTER
             temp = self._attr(f.entity_id, "current_temperature")
             cold = (
-                temp is not None and f.restore is not None and temp < f.restore - COLD
+                temp is not None
+                and f.restore is not None
+                and temp < f.restore - self.cold
             )
             waited = f.waiting_since is not None and now - f.waiting_since >= MAX_WAIT
             if (done or waited or cold) and await self._set(f.entity_id, f.restore):
@@ -283,7 +286,7 @@ class FloorAlternator:
         if setpoint is None:
             return False
         temp = self._attr(f.entity_id, "current_temperature")
-        if temp is not None and temp < setpoint - COLD:
+        if temp is not None and temp < setpoint - self.cold:
             return False  # kaldt gulv: får gå
         if not await self._set(f.entity_id, setpoint - LOWER):
             return False

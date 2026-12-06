@@ -94,6 +94,7 @@ from .const import (
     OPT_FIXED_FEE,
     OPT_FIXED_PRICE,
     OPT_FLOOR_ALTERNATE,
+    OPT_FLOOR_MAX_DROP,
     OPT_GRID_DAY,
     OPT_GRID_NAME,
     OPT_GRID_NIGHT,
@@ -759,6 +760,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_VENT_AWAY: selector.BooleanSelector(),
         OPT_VENT_DELAY: _number(0, 240, 1, "min"),
         OPT_FLOOR_ALTERNATE: selector.BooleanSelector(),
+        OPT_FLOOR_MAX_DROP: _number(0.5, 3, 0.5, "°C"),
     },
     "limits": {
         OPT_MAX_CURRENT: _number(10, 125, 1, "A"),
