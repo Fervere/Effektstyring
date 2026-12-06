@@ -149,8 +149,11 @@ async def test_emergency_over_fuse(hass, load_entry, easee):
 
 async def test_car_first_then_heaters_in_order(hass, load_entry, easee, freezer, calls):
     # Bilen tar støyten: ingen ovner kobles ut så lenge den kan gå ned
+    await wait(hass, freezer, 30, 3000, 31)  # bilen trekker det den fikk
     await meter(hass, 8900)
-    assert amps(easee) == 6
+    # Ned til 6 A, eller stopp hvis bilens måling kom før husets (da venter
+    # den 5 minutter før den starter igjen, i stedet for å vippe av og på)
+    assert amps(easee) in (0, 6)
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
     # Huset alene over grensen (47,8 A, under sikringen): bil av, så trinn
     calls.clear()
@@ -299,8 +302,11 @@ async def test_smart_rules(
     await meter(hass, 3000)
     assert state(hass, f"sensor.{P}_ladestatus") == expected
     if expected == "disconnected":
-        # Ingen bil: ingen kommando til Easee
-        assert not any(c["current_p1"] == 0 for c in easee)
+        # Ingen bil: 0 A én gang, så ingen flere kommandoer
+        assert [c["current_p1"] for c in easee].count(0) == 1
+        count = len(easee)
+        await wait(hass, freezer, 120, 3000)
+        assert len(easee) == count
     else:
         assert (amps(easee) > 0) is (expected == "limited")
 
@@ -313,10 +319,13 @@ async def test_no_charger_commands_without_car(hass, load_entry, easee, freezer)
     easee.clear()
     await meter(hass, 3000)
     assert easee == []
-    # Bilen frakoblet: heller ingen kommando
+    # Bilen frakoblet: 0 A én gang (grensen kjent), så står laderen stille
     hass.states.async_set("sensor.lader_status", "disconnected")
     await wait(hass, freezer, 60, 3000)
-    assert easee == []
+    assert [c["current_p1"] for c in easee] == [0]
+    await wait(hass, freezer, 120, 3000)
+    assert [c["current_p1"] for c in easee] == [0]
+    easee.clear()
     # Koblet til: grensen settes, men tidslinjen sier ikke «startet» før den lader
     hass.states.async_set("sensor.lader_status", "awaiting_start")
     await wait(hass, freezer, 5, 3000)

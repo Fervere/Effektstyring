@@ -31,7 +31,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
+    OPT_COLD_LIMIT,
     OPT_LIST_BUDGET,
+    OPT_LIST_BUDGET_CAR,
     OPT_LIST_COUNT,
     OPT_LIST_FIXED_COUNTS,
     OPT_LIST_LIMIT,
@@ -65,9 +67,29 @@ class HeaterList:
     # ------------------------------------------------------------------ verdier
 
     @property
-    def budget(self) -> float:
-        """Effektgrensen for ovnene (W)."""
+    def normal_budget(self) -> float:
+        """Effektgrensen for ovnene (W) som vanlig."""
         return float(self.rotation.option(OPT_LIST_BUDGET))
+
+    @property
+    def car_budget(self) -> float | None:
+        """Lavere grense mens bilen trenger plassen, ellers None."""
+        load = self.rotation.load
+        car = float(self.rotation.option(OPT_LIST_BUDGET_CAR) or 0)
+        if load is None or not load.heat_yield or car <= 0:
+            return None
+        return min(car, self.normal_budget)
+
+    @property
+    def budget(self) -> float:
+        """Effektgrensen for ovnene (W) akkurat nå."""
+        car = self.car_budget
+        return self.normal_budget if car is None else car
+
+    def is_cold(self, heater: Heater) -> bool:
+        """Under kulde-grensen: slipper inn selv når bilen har fått plassen."""
+        cold = float(self.rotation.option(OPT_COLD_LIMIT) or 0)
+        return cold > 0 and heater.deviation is not None and heater.deviation <= -cold
 
     @property
     def limit_mode(self) -> str:
@@ -85,11 +107,16 @@ class HeaterList:
         if self.rotation.option(OPT_LIST_FIXED_COUNTS):
             counted += fixed
         mode = self.limit_mode
-        if (
-            mode in ("power", "both")
-            and sum(self.rated(h) for h in counted) > self.budget
-        ):
-            return False
+        if mode in ("power", "both"):
+            total = sum(self.rated(h) for h in counted)
+            limit = self.normal_budget
+            car = self.car_budget
+            if car is not None:
+                # Kalde ovner får plass likevel, de andre deler det som er igjen
+                cold = sum(self.rated(h) for h in counted if self.is_cold(h))
+                limit = min(limit, max(car, cold))
+            if total > limit:
+                return False
         return not (mode in ("count", "both") and len(counted) > self.max_count)
 
     def rated(self, heater: Heater) -> float:
@@ -275,7 +302,11 @@ class HeaterList:
                     over,
                     False,
                     now,
-                    "over antallet" if self.limit_mode == "count" else "over grensen",
+                    "over antallet"
+                    if self.limit_mode == "count"
+                    else "gir plass til bilen"
+                    if self.car_budget is not None
+                    else "over grensen",
                 )
             self.last_action = "off"
             return

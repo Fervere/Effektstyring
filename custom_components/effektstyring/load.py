@@ -160,6 +160,14 @@ COMMAND_SOFT_LIMIT = 30  # kommandoer per time: over dette økes ikke ladestrøm
 RATE_LIMIT_PAUSE = 300  # sekunder pause etter «429 Too Many Requests»
 SETTLE_MIN = 20  # s etter en endring før målingene regnes som oppdatert
 SETTLE_MAX = 90  # s: deretter brukes målingene uansett
+START_SETTLE_MAX = 180  # s: lengste vindu der en ny start regnes med før den måles
+RAMP_DEFAULT = 60.0  # s fra start til bilen trekker det den fikk (før den har lært)
+RAMP_FOLLOW = 0.8  # andel av det forventede før bilen regnes som i gang
+RATIO_MIN, RATIO_MAX = 0.3, 1.1  # andel av grensen bilen trekker
+START_MARGIN_W = 500  # W ledig utover minste ladestrøm før bilen starter
+START_PAUSE = 300  # s etter et stopp for lite plass før bilen starter igjen
+YIELD_ON = 60  # s bilen må være begrenset før ovnene gir fra seg plass
+YIELD_OFF = 300  # s etter at bilen har fått nok før ovnene får plassen tilbake
 SETTLE_TOLERANCE = 1.0  # A: laderen viser det den ble satt til
 RETRY_AFTER = 30  # sekunder før ny kommando etter feil mot laderen
 RETRY_FORCED = 5  # ved nødstopp og målefeil
@@ -291,6 +299,18 @@ class LoadController:
         self._hour_limit_seen: float | None = None
         self._cmd_from_w = 0.0  # bilens effekt da kommandoen ble sendt
         self._cmd_delta_w = 0.0  # endringen i W
+        # Lært av hver start: tid til bilen trekker, og hvor mye av grensen
+        self.car_ramp_s = RAMP_DEFAULT
+        self.car_ramp_n = 0
+        self.car_ratio = 1.0
+        self.car_ratio_n = 0
+        self._ramp_open = False
+        self._ratio_at: datetime | None = None
+        self._stop_capacity_at: datetime | None = None
+        self.applied_source: str | None = None  # Easees dynamiske kursgrense
+        self.heat_yield = False  # ovnene gir plass til bilen nå
+        self._yield_since: datetime | None = None
+        self._yield_clear_since: datetime | None = None
         self._base_samples: deque[tuple[datetime, float]] = deque()
         self._last_fail: datetime | None = None
         self._drop_check: tuple[int, float] | None = None
@@ -337,6 +357,18 @@ class LoadController:
             self.notifier.restore(stored.get("notifications", []))
             self.timeline.restore(stored.get("timeline", []))
             self.charge_stats.restore(stored.get("charge_stats"))
+            car = stored.get("car_learn") or {}
+            try:
+                self.car_ramp_s = min(
+                    max(float(car.get("ramp_s", RAMP_DEFAULT)), 5.0), START_SETTLE_MAX
+                )
+                self.car_ramp_n = int(car.get("ramp_n", 0))
+                self.car_ratio = min(
+                    max(float(car.get("ratio", 1.0)), RATIO_MIN), RATIO_MAX
+                )
+                self.car_ratio_n = int(car.get("ratio_n", 0))
+            except TypeError, ValueError:
+                pass
             self.tuner.restore(stored.get("tuning"))
             self.last_month = stored.get("last_month")
             self.day_max = stored.get("day_max") or {}
@@ -351,6 +383,7 @@ class LoadController:
         self.comfort.start()
         if not self.active:
             return
+        self.applied_source = self._find_applied()
         watched = [
             source
             for source in (
@@ -449,6 +482,19 @@ class LoadController:
                 await task
         await self._store.async_save(self._as_dict())
 
+    def _find_applied(self) -> str | None:
+        """Easees egen sensor for grensen laderen faktisk har fått."""
+        if not self.charger:
+            return None
+        reg = er.async_get(self.hass)
+        for ent in er.async_entries_for_device(reg, self.charger):
+            if ent.domain == "sensor" and (
+                str(ent.unique_id).endswith("dynamic_circuit_limit")
+                or ent.entity_id.endswith("_dynamic_circuit_limit")
+            ):
+                return ent.entity_id
+        return None
+
     def _as_dict(self) -> dict[str, Any]:
         return {
             "level": self.level,
@@ -480,6 +526,12 @@ class LoadController:
             "charger_paused_until": self.charger_paused_until.isoformat()
             if self.charger_paused_until
             else None,
+            "car_learn": {
+                "ramp_s": round(self.car_ramp_s, 1),
+                "ramp_n": self.car_ramp_n,
+                "ratio": round(self.car_ratio, 3),
+                "ratio_n": self.car_ratio_n,
+            },
         }
 
     def _save(self, urgent: bool = False) -> None:
@@ -899,6 +951,7 @@ class LoadController:
             await self.water.async_step(now, base, allowed, wanted * voltage)
         self._check_tariff(now)
 
+        self._sync_applied(now)
         # Holder av plass til lastene som venter på å bli koblet inn igjen
         reserve = sum(self.drop.get(lvl, margin) for lvl in range(1, self.level + 1))
         target = self._car_target(base, allowed, voltage, reserve, now)
@@ -1257,6 +1310,42 @@ class LoadController:
         self.plan["amps"] = amps
         return amps, "planned"
 
+    @property
+    def start_window(self) -> float:
+        """Hvor lenge en ny start regnes med før den måles (lært)."""
+        return min(max(self.car_ramp_s * 1.5 + 10, SETTLE_MIN), START_SETTLE_MAX)
+
+    def _learn_car(
+        self, now: datetime, since: float, car_w: float, expected: float, window: float
+    ) -> None:
+        """Lær hvor raskt bilen kommer i gang, og hvor mye av grensen den trekker."""
+        if self._ramp_open and expected > 0:
+            if car_w >= RAMP_FOLLOW * expected:
+                self._ramp_open = False
+                weight = 0.5 if self.car_ramp_n < 3 else 0.2
+                self.car_ramp_s = min(
+                    max(self.car_ramp_s + weight * (since - self.car_ramp_s), 5.0),
+                    START_SETTLE_MAX,
+                )
+                self.car_ramp_n += 1
+            elif since >= window:
+                self._ramp_open = False  # trakk ikke (full, kald): ingen læring
+        amps = self.charger_amps or 0
+        if (
+            amps >= float(self.option(OPT_CAR_MIN))
+            and since >= max(window, 120)
+            and car_w > CAR_CHARGING_W
+            and (self._ratio_at is None or (now - self._ratio_at).total_seconds() >= 60)
+        ):
+            self._ratio_at = now
+            sample = min(
+                max(car_w / (amps * (self.voltage or NOMINAL_VOLTAGE)), RATIO_MIN),
+                RATIO_MAX,
+            )
+            weight = 0.3 if self.car_ratio_n < 5 else 0.05
+            self.car_ratio += weight * (sample - self.car_ratio)
+            self.car_ratio_n += 1
+
     def _stable_base(
         self, now: datetime, house: float, car_w: float, voltage: float
     ) -> float:
@@ -1278,15 +1367,28 @@ class LoadController:
             else None
         )
         since = (now - self._last_cmd_at).total_seconds() if self._last_cmd_at else 1e9
-        expected = (self.charger_amps or 0) * voltage
+        expected = (self.charger_amps or 0) * voltage * self.car_ratio
         follows = abs(car_w - expected) <= SETTLE_TOLERANCE * voltage
-        # Bare når bilen lader: da er det målingene som ligger etter
-        self.settling = (
-            self._cmd_from_w >= voltage
-            and since < SETTLE_MAX
-            and not (since >= SETTLE_MIN and follows)
-        )
-        if self.settling:
+        # Ny start: bilen regnes med det den fikk fra første sekund, til den
+        # måles (vinduet læres). Uten det ser starten ut som husets forbruk.
+        start = self._cmd_from_w < voltage and self._cmd_delta_w > 0
+        window = self.start_window if start else SETTLE_MAX
+        self._learn_car(now, since, car_w, expected, window)
+        if start:
+            # Til bilen er målt i gang (eller vinduet er ute), ikke lenger
+            self.settling = self._ramp_open and since < window
+        else:
+            self.settling = (
+                self._cmd_from_w >= voltage
+                and since < window
+                and not (since >= SETTLE_MIN and follows)
+            )
+        if self.settling and start:
+            # Huset ligger mellom «bilen trekker alt» og «bilen trekker det
+            # som er målt»: snittet før starten, innenfor de to
+            guess = max(house - expected, 0.0)
+            base = live if avg is None else max(guess, min(avg, live))
+        elif self.settling:
             guess = max(house - expected, 0.0)
             low = min(live, guess)
             if self._cmd_delta_w < 0:
@@ -1351,11 +1453,12 @@ class LoadController:
     ) -> int:
         wanted, reason = self._rules()
         self.charger_wanted = int(wanted)
+        now = now or dt_util.utcnow()
         if wanted <= 0:
             self.reason = reason
             self.adjust_cause = reason
+            self._update_yield(now, False)
             return 0
-        now = now or dt_util.utcnow()
         instant = self.instant_allowed or allowed
         bounds = {
             "wanted": wanted,
@@ -1372,7 +1475,26 @@ class LoadController:
             self.adjust_cause = "room" if reason != "planned" else "plan"
         headroom = min(v for k, v in bounds.items() if k != "wanted")
         target = min(wanted, headroom)
-        if target < float(self.option(OPT_CAR_MIN)):
+        car_min = float(self.option(OPT_CAR_MIN))
+        mode = self.option(OPT_CHARGE_MODE)
+        # Ovnene gir plass når «lad nå» er på, eller planen ikke rekker frem
+        behind = reason == "planned" and target < wanted / PLAN_MARGIN
+        self._update_yield(now, target < wanted - 1 and (mode == "on" or behind))
+        if not self.charger_amps and target >= car_min:
+            # Start: litt luft, ikke rett etter et stopp, og ikke mens laster
+            # er utkoblet (med mindre «lad nå» eller avreise snart)
+            soon = reason == "planned" and float(self.plan.get("hours") or 9) < 1
+            margin = math.ceil(START_MARGIN_W / voltage)
+            paused = (
+                self._stop_capacity_at is not None
+                and (now - self._stop_capacity_at).total_seconds() < START_PAUSE
+            )
+            shed = self.level > 0 and mode != "on" and not soon
+            if headroom < car_min + margin or paused or shed:
+                self.reason = "no_capacity"
+                self.adjust_cause = "shed" if shed else "start"
+                return 0
+        if target < car_min:
             self.reason = "no_capacity"
             return 0
         if target < wanted:
@@ -1380,6 +1502,53 @@ class LoadController:
         else:
             self.reason = "planned" if reason == "planned" else "charging"
         return int(target)
+
+    def _sync_applied(self, now: datetime) -> None:
+        """Grensen Easee faktisk har: endret i appen, eller et kall som forsvant."""
+        if not self.applied_source or self.charger_amps is None:
+            return
+        applied = _number(self._state(self.applied_source))
+        if applied is None or int(applied) == self.charger_amps:
+            return
+        if self._charger_task is not None and not self._charger_task.done():
+            return
+        since = (now - self._last_cmd_at).total_seconds() if self._last_cmd_at else 1e9
+        if since < 60:
+            return  # skyen har ikke rukket å melde tilbake
+        _LOGGER.info(
+            "Easee har %s A, ikke %s A som sist sendt: bruker Easees verdi",
+            applied,
+            self.charger_amps,
+        )
+        self.charger_amps = int(applied)
+
+    def _update_yield(self, now: datetime, squeezed: bool) -> None:
+        """Ovnene gir fra seg plass etter et minutt, og får den tilbake etter fem."""
+        connected = self.car_connected is not False
+        squeezed = squeezed and connected
+        if squeezed:
+            self._yield_clear_since = None
+            self._yield_since = self._yield_since or now
+            if (
+                not self.heat_yield
+                and (now - self._yield_since).total_seconds() >= YIELD_ON
+            ):
+                self.heat_yield = True
+                self.timeline.add("charge_start", "Ovnene gir plass til bilen")
+                self.rotation.heater_list.request()
+        else:
+            self._yield_since = None
+            if not self.heat_yield:
+                return
+            self._yield_clear_since = self._yield_clear_since or now
+            if (
+                not connected
+                or (now - self._yield_clear_since).total_seconds() >= YIELD_OFF
+            ):
+                self.heat_yield = False
+                self._yield_clear_since = None
+                self.timeline.add("charge_stop", "Ovnene får plassen tilbake")
+                self.rotation.heater_list.request()
 
     async def _set_charger(self, amps: float, force: bool = False) -> None:
         """Send ny grense til Easee. Ned går straks, opp går gradvis."""
@@ -1396,8 +1565,10 @@ class LoadController:
         # Ingen bil, ingen kommando. Ukjent status (Easee-skyen nede, oppstart):
         # bare ned, aldri opp. Nødstopp sendes alltid.
         connected = self.car_connected
+        # Frakoblet: 0 A sendes én gang, så står laderen stille til bilen kommer
         if not force and (
-            connected is False or (connected is None and amps > (current or 0))
+            (connected is False and amps > 0)
+            or (connected is None and amps > (current or 0))
         ):
             return
         now = dt_util.utcnow()
@@ -1511,6 +1682,9 @@ class LoadController:
         voltage = self.voltage or NOMINAL_VOLTAGE
         self._cmd_from_w = self.car_w
         self._cmd_delta_w = (amps - (current or 0)) * voltage
+        self._ramp_open = self.car_w < voltage and amps > (current or 0)
+        if amps == 0 and (current or 0) > 0 and self.reason == "no_capacity":
+            self._stop_capacity_at = now
         self.charge_stats.add(
             now,
             current,

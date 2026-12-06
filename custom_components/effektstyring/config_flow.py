@@ -103,6 +103,7 @@ from .const import (
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
     OPT_LIST_BUDGET,
+    OPT_LIST_BUDGET_CAR,
     OPT_LIST_COUNT,
     OPT_LIST_FIXED_COUNTS,
     OPT_LIST_LIMIT,
@@ -746,6 +747,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_LIST_COUNT: _number(1, 30, 1, "ovner"),
         OPT_LIST_FIXED_COUNTS: selector.BooleanSelector(),
         OPT_LIST_BUDGET: _number(0, 30000, 100, "W"),
+        OPT_LIST_BUDGET_CAR: _number(0, 30000, 100, "W"),
         OPT_LIST_SWAP: selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=LIST_SWAPS, translation_key="list_swap"

@@ -155,6 +155,9 @@ WATER_ORDERS = ["last", "first"]
 OPT_TIERS = "tiers"
 OPT_TIER_PRICES = "tier_prices"
 OPT_LIST_BUDGET = "list_budget_w"
+OPT_LIST_BUDGET_CAR = (
+    "list_budget_car_w"  # ovnsbudsjett når bilen trenger plassen, 0 = av
+)
 OPT_HEATER_RATED = "heater_rated"  # {ovn: W}, 0 = lær
 OPT_LIST_SWAP = "list_swap"  # "setpoint" eller "deviation"
 OPT_LIST_LIMIT = "list_limit"  # "power", "count" eller "both"
@@ -217,6 +220,7 @@ DEFAULTS.update(
         OPT_MAX_TIER: "auto",
         OPT_AUTO_MAX_TIER: "none",
         OPT_LIST_BUDGET: 2000.0,
+        OPT_LIST_BUDGET_CAR: 0.0,
         OPT_HEATER_RATED: {},
         OPT_LIST_SWAP: "setpoint",
         OPT_LIST_LIMIT: "power",

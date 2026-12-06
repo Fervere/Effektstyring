@@ -1436,7 +1436,7 @@ class EffektstyringPanel extends HTMLElement {
         (key === "car_step" && settings.values.car_step_auto) ||
         (key === "fixed_price" && settings.values.price_agreement !== "fixed") ||
         (key === "list_count" && (settings.values.list_limit || "power") === "power") ||
-        (key === "list_budget_w" && settings.values.list_limit === "count") ||
+        (["list_budget_w", "list_budget_car_w"].includes(key) && settings.values.list_limit === "count") ||
         (key === "norgespris_cap" && settings.values.price_agreement !== "norgespris");
       const fields = sec.fields
         .filter((f) => !hidden(f.key))
