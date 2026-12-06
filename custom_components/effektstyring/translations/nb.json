@@ -101,7 +101,8 @@
           "re_extras": "Bereder, komfort og nattsenk",
           "re_safety": "Dører, vinduer og brannalarm",
           "re_vacation": "Ferie",
-          "re_save": "Lagre og start på nytt"
+          "re_save": "Lagre og start på nytt",
+          "re_ventilation": "Ventilasjon"
         }
       },
       "re_heaters": {
@@ -214,6 +215,38 @@
           "vacation_persons": "Er noen hjemme i 10 minutter mens ferien står på, avsluttes den og varmen settes tilbake.",
           "vacation_proximity": "Avstandssensorene fra Proximity (…_distance). Er dere på vei hjem, varmes huset opp ut fra beregnet hjemkomst."
         }
+      },
+      "re_ventilation": {
+        "title": "Ventilasjon",
+        "description": "Velg viftetrinnet til aggregatet (en «select» med trinn). Når alle valgte personer er ute, settes viften ned ett trinn, og tilbake når noen kommer hjem. Står viften på et annet trinn, for eksempel forsert når noen dusjer eller satt for hånd, røres den ikke. La feltet stå tomt for å ta ventilasjonen ut.",
+        "data": {
+          "vent_fan": "Viftetrinn",
+          "vent_power": "Effektsensor",
+          "vent_persons": "Personer som må være ute"
+        },
+        "data_description": {
+          "vent_fan": "Select-entiteten med trinnene, for eksempel «Trinn 1/2/3».",
+          "vent_power": "Valgfri. Gir forbruket i «Hva bruker mest» og på kortet.",
+          "vent_persons": "Viften settes ned når alle disse er borte. Ukjent posisjon teller som hjemme."
+        }
+      },
+      "re_ventilation_details": {
+        "title": "Ventilasjon: trinn og sensorer",
+        "description": "Sensorene er foreslått fra samme enhet som viften. Alt er valgfritt og vises på Ventilasjon-kortet.",
+        "data": {
+          "vent_home_option": "Trinn når noen er hjemme",
+          "vent_away_option": "Trinn når alle er ute",
+          "vent_heater": "Ettervarmer",
+          "vent_supply": "Tilluftstemperatur",
+          "vent_outdoor": "Utetemperatur",
+          "vent_extract": "Avtrekkstemperatur",
+          "vent_efficiency": "Virkningsgrad gjenvinner",
+          "vent_filter": "Filteralarm"
+        },
+        "data_description": {
+          "vent_heater": "Kapasitet i %, effekt i W eller på/av. Vises i «Av og på».",
+          "vent_filter": "Gir varsel én gang per dag når filteret bør byttes."
+        }
       }
     },
     "error": {
@@ -245,7 +278,9 @@
               "warm_limit": "Grense for varmt avvik",
               "alarm_delay": "Forsinkelse før varsel",
               "fire_temp": "Brannfare over",
-              "floor_alternate": "Gulvvarmen tar hver sin tur"
+              "floor_alternate": "Gulvvarmen tar hver sin tur",
+              "vent_away": "Ventilasjon: lavere trinn når alle er ute",
+              "vent_away_delay": "Ventilasjon: minutter borte før lavere trinn"
             },
             "data_description": {
               "list_limit": "Effekt: summen av merkeeffekten. Antall: de N kaldeste. Begge: den som nås først.",
@@ -259,7 +294,8 @@
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
               "alarm_delay": "Avviket må vare så lenge.",
               "fire_temp": "Måler en termostat så mye i over et minutt, slås ovnen i det rommet av og du får en alarm. Den styres igjen når rommet har vært 5 grader under grensen i 10 minutter. 0 slår av.",
-              "floor_alternate": "Hvert gulv lærer hvor lenge det varmer og står av. Ventes ett å starte mens et annet varmer, senkes settpunktet 2 grader litt før og settes tilbake når det andre er ferdig. Luften og hvor tidlig det senkes, følger hvor mye tidene pleier å variere. Starter det likevel, senkes det med en gang. Ingen venter mer enn en time, og ikke hvis gulvet er mer enn 1 grad under settpunktet. Krever effektsensor på minst to gulvvarmer."
+              "floor_alternate": "Hvert gulv lærer hvor lenge det varmer og står av. Ventes ett å starte mens et annet varmer, senkes settpunktet 2 grader litt før og settes tilbake når det andre er ferdig. Luften og hvor tidlig det senkes, følger hvor mye tidene pleier å variere. Starter det likevel, senkes det med en gang. Ingen venter mer enn en time, og ikke hvis gulvet er mer enn 1 grad under settpunktet. Krever effektsensor på minst to gulvvarmer.",
+              "vent_away": "Settes ned fra hjemme-trinnet til borte-trinnet, og tilbake når noen kommer hjem. Andre trinn røres ikke. Under ferie står den på borte-trinnet."
             },
             "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."
           },

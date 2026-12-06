@@ -147,6 +147,20 @@ class SensorHealth:
                 )
         for smoke in rot.smoke_sensors:
             add(smoke, "Røykvarsler", "Brannalarm fra denne røykvarsleren virker ikke.")
+        vent = rot.ventilation
+        if vent.configured:
+            add(
+                vent.fan,
+                "Ventilasjonens viftetrinn",
+                "Bortemodus for ventilasjonen virker ikke.",
+            )
+            add(
+                vent.power_source,
+                "Ventilasjonens effekt",
+                "Forbruket til ventilasjonen telles ikke.",
+                stale=True,
+            )
+            add(vent.heater, "Ettervarmeren", "Ser ikke når ettervarmeren går.")
         for entity_id, source in rot.floors.items():
             add(entity_id, "Gulvvarme", "Ferien og vekslingen kan ikke styre den.")
             add(

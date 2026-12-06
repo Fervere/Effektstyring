@@ -742,6 +742,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "enabled": bool(c.option(OPT_FLOOR_ALTERNATE)),
         },
         "heat": _heat_info(c),
+        "ventilation": c.ventilation.info() if c.ventilation.configured else None,
         "problems": {
             "deviations": [
                 {

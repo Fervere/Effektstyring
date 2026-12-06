@@ -13,6 +13,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 import voluptuous as vol
 
@@ -45,6 +46,17 @@ from .const import (
     CONF_VAC_KEYWORD,
     CONF_VAC_PERSONS,
     CONF_VAC_PROXIMITY,
+    CONF_VENT_AWAY_OPTION,
+    CONF_VENT_EFFICIENCY,
+    CONF_VENT_EXTRACT,
+    CONF_VENT_FAN,
+    CONF_VENT_FILTER,
+    CONF_VENT_HEATER,
+    CONF_VENT_HOME_OPTION,
+    CONF_VENT_OUTDOOR,
+    CONF_VENT_PERSONS,
+    CONF_VENT_POWER,
+    CONF_VENT_SUPPLY,
     CONF_VOLTAGE,
     CONF_WATER_HEATER,
     CONF_WATER_POWER,
@@ -139,6 +151,8 @@ from .const import (
     OPT_VAC_WATER,
     OPT_VAC_WATER_ON,
     OPT_VAT,
+    OPT_VENT_AWAY,
+    OPT_VENT_DELAY,
     OPT_WARM_LIMIT,
     OPT_WATER_DAY,
     OPT_WATER_DAY_END,
@@ -436,6 +450,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
                 "re_extras",
                 "re_safety",
                 "re_vacation",
+                "re_ventilation",
                 "re_save",
             ],
         )
@@ -589,6 +604,66 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_reconfigure()
         return self._re_form("re_vacation", schema)
 
+    async def async_step_re_ventilation(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ventilasjon: viftetrinn, effekt og hvem som må være ute."""
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_VENT_FAN): _entities("select"),
+                vol.Optional(CONF_VENT_POWER): _entities(
+                    "sensor", device_class="power"
+                ),
+                vol.Optional(CONF_VENT_PERSONS): _entities("person", multiple=True),
+            }
+        )
+        if user_input is not None:
+            self._re_update(schema, user_input)
+            if self._data.get(CONF_VENT_FAN):
+                return await self.async_step_re_ventilation_details()
+            for key in _VENT_DETAILS:
+                self._data.pop(key, None)
+            return await self.async_step_reconfigure()
+        return self._re_form("re_ventilation", schema)
+
+    async def async_step_re_ventilation_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Trinn hjemme og borte, og sensorer fra aggregatet (foreslått)."""
+        fan = self._data[CONF_VENT_FAN]
+        state = self.hass.states.get(fan)
+        options = list(state.attributes.get("options") or []) if state else []
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_VENT_HOME_OPTION): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options)
+                ),
+                vol.Optional(CONF_VENT_AWAY_OPTION): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options)
+                ),
+                vol.Optional(CONF_VENT_HEATER): _entities(["sensor", "binary_sensor"]),
+                vol.Optional(CONF_VENT_SUPPLY): _entities(
+                    "sensor", device_class="temperature"
+                ),
+                vol.Optional(CONF_VENT_OUTDOOR): _entities(
+                    "sensor", device_class="temperature"
+                ),
+                vol.Optional(CONF_VENT_EXTRACT): _entities(
+                    "sensor", device_class="temperature"
+                ),
+                vol.Optional(CONF_VENT_EFFICIENCY): _entities("sensor"),
+                vol.Optional(CONF_VENT_FILTER): _entities("binary_sensor"),
+            }
+        )
+        if user_input is not None:
+            self._re_update(schema, user_input)
+            return await self.async_step_reconfigure()
+        suggested = {**_vent_suggestions(self.hass, fan, options), **self._data}
+        return self.async_show_form(
+            step_id="re_ventilation_details",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+        )
+
     async def async_step_re_save(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -599,6 +674,57 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_update_and_abort(
             self._get_reconfigure_entry(), data=self._data
         )
+
+
+_VENT_DETAILS = (
+    CONF_VENT_HOME_OPTION,
+    CONF_VENT_AWAY_OPTION,
+    CONF_VENT_HEATER,
+    CONF_VENT_SUPPLY,
+    CONF_VENT_OUTDOOR,
+    CONF_VENT_EXTRACT,
+    CONF_VENT_EFFICIENCY,
+    CONF_VENT_FILTER,
+)
+
+# Ord i entitets-ID som peker på sensorene til et aggregat (norsk og engelsk)
+_VENT_WORDS = {
+    CONF_VENT_HEATER: ("varmer_kapasitet", "heater", "ettervarme", "reheat"),
+    CONF_VENT_SUPPLY: ("tilluft_etter", "tilluft_temp", "supply_air", "tilluft"),
+    CONF_VENT_OUTDOOR: ("_ute", "outdoor", "friskluft", "uteluft"),
+    CONF_VENT_EXTRACT: ("t3_avtrekk", "avtrekk_temp", "extract_air", "avtrekk"),
+    CONF_VENT_EFFICIENCY: ("gjenvinner_virkningsgrad", "virkningsgrad", "efficiency"),
+    CONF_VENT_FILTER: ("filteralarm", "filter"),
+}
+
+
+def _vent_suggestions(hass: Any, fan: str, options: list[str]) -> dict[str, Any]:
+    """Foreslå sensorer fra samme enhet som viften, og trinnene."""
+    out: dict[str, Any] = {}
+    if len(options) >= 2:
+        out[CONF_VENT_AWAY_OPTION] = options[0]
+        out[CONF_VENT_HOME_OPTION] = options[1]
+    entry = er.async_get(hass).async_get(fan)
+    if entry is None or entry.device_id is None:
+        return out
+    siblings = [
+        e.entity_id
+        for e in er.async_entries_for_device(er.async_get(hass), entry.device_id)
+    ]
+    for key, words in _VENT_WORDS.items():
+        domain = "binary_sensor" if key == CONF_VENT_FILTER else "sensor"
+        for word in words:
+            found = [
+                e
+                for e in siblings
+                if e.startswith(f"{domain}.")
+                and word in e
+                and not e.endswith(("_hastighet", "_settpunkt", "_ra"))
+            ]
+            if found:
+                out[key] = sorted(found)[0]
+                break
+    return out
 
 
 def _time() -> Any:
@@ -630,6 +756,8 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_WARM_LIMIT: _number(0, 15, 0.1, "°"),
         OPT_ALARM_DELAY: _number(0, 720, 1, "min"),
         OPT_FIRE_TEMP: _number(0, 90, 1, "°C"),
+        OPT_VENT_AWAY: selector.BooleanSelector(),
+        OPT_VENT_DELAY: _number(0, 240, 1, "min"),
         OPT_FLOOR_ALTERNATE: selector.BooleanSelector(),
     },
     "limits": {

@@ -105,6 +105,7 @@ from .learning import LearnLog
 from .prices import Price, PriceSettings, PricesNow, prices_now
 from .tariff import parse_numbers
 from .vacation import Vacation
+from .ventilation import Ventilation
 from .water_plan import spot_prices
 
 _LOGGER = logging.getLogger(__name__)
@@ -337,6 +338,7 @@ class RotationController:
             if entity_id not in self.heaters
         }
         self.floor_alt = FloorAlternator(hass, self.floors)
+        self.ventilation = Ventilation(self, entry.data)
         self.floor_alt.on_learn = self._floor_learned
         self.enabled = True
         self.energy_today = 0.0  # kWh for alle ovner
@@ -450,6 +452,7 @@ class RotationController:
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
         self.floor_alt.restore(data.get("floor_alt"))
+        self.ventilation.restore(data.get("ventilation"))
         heat = data.get("heat") or {}
         self.heat_days = dict(heat.get("days") or {})
         if heat.get("day") == self._day:
@@ -559,6 +562,7 @@ class RotationController:
             },
             "vacation": self.vacation.as_dict(),
             "floor_alt": self.floor_alt.as_dict(),
+            "ventilation": self.ventilation.as_dict(),
             "heat": {
                 "day": self._day,
                 "today": self.heat_kwh_today,
@@ -621,6 +625,10 @@ class RotationController:
             self.hass, self._check_hot(now), f"{DOMAIN} brannfare"
         )
         self._schedule_floors(now)
+        if self.ventilation.configured:
+            self.entry.async_create_background_task(
+                self.hass, self.ventilation.async_step(now), f"{DOMAIN} ventilasjon"
+            )
         if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
             self._workdays_at = now
             self.entry.async_create_background_task(
@@ -919,6 +927,9 @@ class RotationController:
             if source:
                 name = load.name(entity_id) if load else entity_id
                 out[entity_id] = (source, name)
+        vent = self.ventilation
+        if vent.configured and vent.power_source:
+            out[vent.fan] = (vent.power_source, "Ventilasjon")
         if load is not None and load.water.power_source:
             out["water"] = (load.water.power_source, "Bereder")
         if load is not None and load.charger_power_source:

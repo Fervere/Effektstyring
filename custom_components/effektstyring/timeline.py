@@ -18,6 +18,8 @@ KINDS = {
     "sensor_ok": "load",
     "rotation": "heater",
     "heater_on": "heater",
+    "vent_away": "vent",
+    "vent_home": "vent",
     "heater_mode": "heater",
     "heater_off": "heater",
     "extra_on": "heater",

@@ -21,6 +21,8 @@ OPT_COLD_LIMIT = "cold_limit"
 OPT_WARM_LIMIT = "warm_limit"
 OPT_FIRE_TEMP = "fire_temp"  # romtemperatur som gir brannalarm, 0 = av
 OPT_FLOOR_ALTERNATE = "floor_alternate"  # gulvvarmen tar hver sin tur
+OPT_VENT_AWAY = "vent_away"  # lavere viftetrinn når alle er ute
+OPT_VENT_DELAY = "vent_away_delay"  # minutter
 OPT_ALARM_DELAY = "alarm_delay"
 OPT_HOUR_LIMIT = "hour_limit"
 
@@ -28,6 +30,8 @@ DEFAULTS = {
     OPT_COLD_LIMIT: 2.0,
     OPT_FIRE_TEMP: 40.0,
     OPT_FLOOR_ALTERNATE: True,
+    OPT_VENT_AWAY: True,
+    OPT_VENT_DELAY: 15,
     OPT_WARM_LIMIT: 3.0,
     OPT_ALARM_DELAY: 45,
     OPT_HOUR_LIMIT: 10.0,
@@ -325,6 +329,17 @@ CONF_VAC_CALENDAR = "vacation_calendar"
 CONF_VAC_KEYWORD = "vacation_keyword"
 CONF_VAC_PERSONS = "vacation_persons"
 CONF_VAC_PROXIMITY = "vacation_proximity"  # avstandssensorer fra Proximity
+CONF_VENT_FAN = "vent_fan"  # select med viftetrinn
+CONF_VENT_POWER = "vent_power"
+CONF_VENT_HEATER = "vent_heater"  # ettervarmer (% eller W eller på/av)
+CONF_VENT_SUPPLY = "vent_supply"
+CONF_VENT_OUTDOOR = "vent_outdoor"
+CONF_VENT_EXTRACT = "vent_extract"
+CONF_VENT_EFFICIENCY = "vent_efficiency"
+CONF_VENT_FILTER = "vent_filter"
+CONF_VENT_PERSONS = "vent_persons"
+CONF_VENT_HOME_OPTION = "vent_home_option"
+CONF_VENT_AWAY_OPTION = "vent_away_option"
 CONF_VAC_EXTRA = "vacation_extra"  # termostater bare ferien styrer (gulvvarme)
 OPT_VAC_DEVICES = "vacation_devices"  # {entitet: {"type", "action", "temp"}}
 OPT_VAC_WATER = "vacation_water"  # «normal» eller «off»

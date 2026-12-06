@@ -306,3 +306,49 @@ async def test_reconfigure_vacation_floor_asks_power(hass, entry):
         result["flow_id"], {"climate.bad_gulv": "sensor.gulv_effekt"}
     )
     assert result["type"] == "menu"
+
+
+async def test_reconfigure_ventilation_suggests_siblings(hass, entry):
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    other = MockConfigEntry(domain="ahu")
+    other.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={("ahu", "1")}
+    )
+    reg = er.async_get(hass)
+    for domain, uid in [
+        ("select", "ahu_viftevalg"),
+        ("sensor", "ahu_varmer_kapasitet"),
+        ("sensor", "ahu_t8_ute"),
+        ("sensor", "ahu_tilluft_etter_varmer"),
+        ("sensor", "ahu_t3_avtrekk"),
+        ("binary_sensor", "ahu_filteralarm"),
+    ]:
+        reg.async_get_or_create(
+            domain, "ahu", uid, device_id=device.id, suggested_object_id=uid
+        )
+    hass.states.async_set(
+        "select.ahu_viftevalg",
+        "Trinn 2",
+        {"options": ["Trinn 1", "Trinn 2", "Trinn 3"]},
+    )
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "re_ventilation"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"vent_fan": "select.ahu_viftevalg"}
+    )
+    assert result["step_id"] == "re_ventilation_details"
+    schema = result["data_schema"].schema
+    suggested = {str(k): (k.description or {}).get("suggested_value") for k in schema}
+    assert suggested["vent_away_option"] == "Trinn 1"
+    assert suggested["vent_home_option"] == "Trinn 2"
+    assert suggested["vent_heater"] == "sensor.ahu_varmer_kapasitet"
+    assert suggested["vent_outdoor"] == "sensor.ahu_t8_ute"
+    assert suggested["vent_supply"] == "sensor.ahu_tilluft_etter_varmer"
+    assert suggested["vent_extract"] == "sensor.ahu_t3_avtrekk"
+    assert suggested["vent_filter"] == "binary_sensor.ahu_filteralarm"

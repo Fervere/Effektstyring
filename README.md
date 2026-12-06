@@ -587,6 +587,15 @@ automatisk.
 **Steg 6 – bereder og varmepumpe (valgfritt):** berederens bryter, effektsensor og temperatursensor,
 varmepumpen for komfortplanen og enhetene som skal senkes om natten.
 
+## Ventilasjon
+
+Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggregatet (en `select` med trinn), en effektsensor og hvem som må være ute. I neste steg velger du trinnet hjemme og borte, og sensorer for ute, tilluft, avtrekk, gjenvinner, ettervarmer og filteralarm. De foreslås fra samme enhet som viften.
+
+- Når alle valgte personer har vært ute en stund (15 min, ⚙ → Ovner), settes viften fra hjemme-trinnet til borte-trinnet, og tilbake når noen kommer hjem. Ukjent posisjon teller som hjemme. Under ferie står den på borte-trinnet.
+- Bare hjemme-trinnet endres. Står viften forsert (for eksempel av en dusjautomasjon) eller er satt for hånd, røres den ikke. Settes den om mens den er senket, gjelder det nye valget.
+- Kortet **Ventilasjon** på Oversikt viser trinnet, temperaturene, gjenvinneren, ettervarmeren og effekten. Ettervarmeren får egen rad i «Av og på», og forbruket kommer med i «Hva bruker mest».
+- Filteralarmen gir varsel én gang per dag.
+
 ## Kontroller i dashbordet
 
 | Entitet | Funksjon |

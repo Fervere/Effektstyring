@@ -101,7 +101,8 @@
           "re_extras": "Water heater, comfort and night setback",
           "re_safety": "Doors, windows and fire alarm",
           "re_vacation": "Vacation",
-          "re_save": "Save and restart"
+          "re_save": "Save and restart",
+          "re_ventilation": "Ventilation"
         }
       },
       "re_heaters": {
@@ -214,6 +215,38 @@
           "vacation_persons": "If someone is home for 10 minutes during the vacation, it ends and the heat is restored.",
           "vacation_proximity": "The Proximity distance sensors (…_distance). On the way home, the house is heated from the estimated arrival."
         }
+      },
+      "re_ventilation": {
+        "title": "Ventilation",
+        "description": "Pick the fan level of the air handling unit (a «select» with levels). When everyone chosen is out, the fan is turned down, and back when someone comes home. If the fan is on another level, for example boosted during a shower or set by hand, it is left alone. Leave empty to remove ventilation.",
+        "data": {
+          "vent_fan": "Fan level",
+          "vent_power": "Power sensor",
+          "vent_persons": "People who must be out"
+        },
+        "data_description": {
+          "vent_fan": "The select entity with the levels.",
+          "vent_power": "Optional. Gives the usage in «What uses most» and on the card.",
+          "vent_persons": "The fan is turned down when all of these are away. Unknown location counts as home."
+        }
+      },
+      "re_ventilation_details": {
+        "title": "Ventilation: levels and sensors",
+        "description": "The sensors are suggested from the same device as the fan. All are optional and shown on the Ventilation card.",
+        "data": {
+          "vent_home_option": "Level when someone is home",
+          "vent_away_option": "Level when everyone is out",
+          "vent_heater": "Reheater",
+          "vent_supply": "Supply air temperature",
+          "vent_outdoor": "Outdoor temperature",
+          "vent_extract": "Extract air temperature",
+          "vent_efficiency": "Heat recovery efficiency",
+          "vent_filter": "Filter alarm"
+        },
+        "data_description": {
+          "vent_heater": "Capacity in %, power in W or on/off. Shown in «On and off».",
+          "vent_filter": "Notifies once a day when the filter should be changed."
+        }
       }
     },
     "error": {
@@ -245,7 +278,9 @@
               "warm_limit": "Too-warm limit",
               "alarm_delay": "Delay before alarm",
               "fire_temp": "Fire risk above",
-              "floor_alternate": "Floor heating takes turns"
+              "floor_alternate": "Floor heating takes turns",
+              "vent_away": "Ventilation: lower level when everyone is out",
+              "vent_away_delay": "Ventilation: minutes away before lower level"
             },
             "data_description": {
               "list_limit": "Power: sum of rated power. Count: the N coldest. Both: whichever is reached first.",
@@ -259,7 +294,8 @@
               "warm_limit": "Degrees above setpoint. 0 disables.",
               "alarm_delay": "The deviation must last this long.",
               "fire_temp": "If a thermostat measures this for over a minute, the heater in that room turns off and you get an alarm. It is controlled again when the room has been 5 degrees below the limit for 10 minutes. 0 turns it off.",
-              "floor_alternate": "Each floor learns how long it heats and rests. If one is expected to start while another heats, its setpoint is lowered 2 degrees just before and restored when the other is done. The margin and how early it lowers follow how much the times usually vary. If it starts anyway, it is lowered at once. Nobody waits more than an hour, and not if the floor is more than 1 degree below its setpoint. Needs a power sensor on at least two floor heaters."
+              "floor_alternate": "Each floor learns how long it heats and rests. If one is expected to start while another heats, its setpoint is lowered 2 degrees just before and restored when the other is done. The margin and how early it lowers follow how much the times usually vary. If it starts anyway, it is lowered at once. Nobody waits more than an hour, and not if the floor is more than 1 degree below its setpoint. Needs a power sensor on at least two floor heaters.",
+              "vent_away": "Turned down from the home level to the away level, and back when someone comes home. Other levels are left alone. During vacation it stays on the away level."
             },
             "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."
           },

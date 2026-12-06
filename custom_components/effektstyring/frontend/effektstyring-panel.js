@@ -790,6 +790,7 @@ class EffektstyringPanel extends HTMLElement {
         this._cardCharging(e),
         this._cardComfort(e),
         this._cardWater(e),
+        this._cardVent(e),
         this._cardHeaters(e),
         this._cardTimeline(e),
         this._cardCharts(e),
@@ -1588,6 +1589,7 @@ class EffektstyringPanel extends HTMLElement {
       ids.push(h.entity_id, e.entities[`${h.entity_id}_temperature`], e.entities[`${h.entity_id}_setpoint`], h.power_source);
     }
     for (const f of e.floors || []) ids.push(f.entity_id, f.power_source);
+    if (e.ventilation) ids.push(e.ventilation.heater, e.ventilation.power_source);
     for (const h of e.heaters) ids.push(...(h.openings || []));
     ids.push(e.entities.heater_power);
     return [...new Set(ids.filter(Boolean))];
@@ -1715,6 +1717,10 @@ class EffektstyringPanel extends HTMLElement {
         color: COLORS.water,
         bands: e.sources.water_power ? this._powerBands(e.sources.water_power, hours) : this._onBands(e.sources.water_heater, hours),
       });
+    }
+    if (e.ventilation?.heater) {
+      const id = e.ventilation.heater;
+      rows.push({ name: "Ettervarmer (vent.)", color: COLORS.water, bands: id.startsWith("binary_sensor.") ? this._doorBands(id) : this._powerBands(id, hours, 0.5) });
     }
     // Uten effektsensor står termostaten på «varme» hele tiden, så bare de med sensor vises
     (e.floors || []).filter((f) => f.power_source).forEach((f, i) => {
@@ -2102,6 +2108,36 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   // ------------------------------------------------------------------ kort: bereder og komfort
+
+  _cardVent(e) {
+    const v = e.ventilation;
+    if (!v) return "";
+    const num = (x, d, u) => (x === null || x === undefined ? "–" : fmt(x, d, u));
+    const state = v.applied
+      ? `<span class="tag warn">bortemodus${v.applied_since ? ` siden ${clock(new Date(v.applied_since))}` : ""}</span>`
+      : v.away_since && v.enabled
+        ? `<span class="tag" title="Settes ned etter ${fmt(v.delay, 0)} min">alle ute · venter</span>`
+        : "";
+    const steps = (v.options || [])
+      .map((o) => `<span class="vent-step ${o === v.option ? "on" : ""}" title="${o === v.home_option ? "hjemme-trinn" : o === v.away_option ? "borte-trinn" : ""}">${esc(o)}</span>`)
+      .join("");
+    const rows = [
+      ["Ute", num(v.outdoor, 1, "°")],
+      ["Tilluft", num(v.supply, 1, "°")],
+      ["Avtrekk", num(v.extract, 1, "°")],
+      ["Gjenvinner", v.efficiency === null || v.efficiency === undefined ? "–" : `${fmt(v.efficiency, 0)} %`],
+      v.heater ? ["Ettervarmer", `${v.heater_on ? "<b class=\"warn-t\">på</b>" : "av"} · ${fmt(v.heater_hours_today, 1)} t i dag`] : null,
+      v.power_source ? ["Effekt nå", v.power === null ? "–" : kw(v.power)] : null,
+    ]
+      .filter(Boolean)
+      .map(([l, val]) => `<div><span class="muted">${l}</span><b>${val}</b></div>`)
+      .join("");
+    return `<section class="card vent-card">
+      <header><ha-icon icon="mdi:fan"></ha-icon><h2>Ventilasjon</h2>${state}${v.filter_alarm ? `<span class="tag bad">filter</span>` : ""}<span class="spacer"></span>${this._infoTip(`Når alle er ute i ${fmt(v.delay, 0)} min, settes viften fra ${v.home_option || "hjemme-trinnet"} til ${v.away_option || "borte-trinnet"}, og tilbake når noen kommer hjem. Står viften på et annet trinn (for eksempel forsert når noen dusjer, eller satt for hånd), røres den ikke. ${v.enabled ? "" : "Bortemodus er slått av under ⚙."}`)}</header>
+      <div class="vent-steps" data-action="more" data-entity="${esc(v.fan)}">${steps}</div>
+      <div class="vent-grid">${rows}</div>
+    </section>`;
+  }
 
   _cardWater(e) {
     const w = e.water;
@@ -3043,12 +3079,12 @@ class EffektstyringPanel extends HTMLElement {
   _cardTimeline(e) {
     const all = e.timeline || [];
     if (!all.length) return "";
-    const filters = { all: "Alle", load: "Laster", heater: "Ovner", car: "Bil", water: "Bereder", comfort: "Komfort" };
+    const filters = { all: "Alle", load: "Laster", heater: "Ovner", car: "Bil", water: "Bereder", comfort: "Komfort", ...(e.ventilation ? { vent: "Ventilasjon" } : {}) };
     const filter = this._tlFilter || "all";
     const since = Date.now() - 24 * 3600 * 1000;
     const items = all.filter((i) => Date.parse(i.time) >= since && (filter === "all" || i.group === filter || (filter === "load" && i.group === "alarm")));
     const limit = this._tlMore ? 200 : 25;
-    const icons = { load: "mdi:transmission-tower", alarm: "mdi:alert-octagon", heater: "mdi:radiator", car: "mdi:ev-station", water: "mdi:water-boiler", tariff: "mdi:stairs-up", comfort: "mdi:home-thermometer", other: "mdi:information-outline" };
+    const icons = { load: "mdi:transmission-tower", alarm: "mdi:alert-octagon", heater: "mdi:radiator", car: "mdi:ev-station", water: "mdi:water-boiler", tariff: "mdi:stairs-up", comfort: "mdi:home-thermometer", vent: "mdi:fan", other: "mdi:information-outline" };
     const reasonText = (i) => {
       if (!i.reason) return "";
       const text = i.group === "water" ? WATER[i.reason] : REASONS[i.reason];
@@ -3502,6 +3538,13 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .group { border: 1px solid var(--es-line); border-radius: 10px; padding: 8px 10px; }
 .groups:has(> .group.self) { grid-template-columns: 1fr; }
 .group.self { border-style: dashed; }
+.vent-steps { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; cursor: pointer; }
+.vent-step { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--es-line); font-size: 13px; color: var(--es-muted); }
+.vent-step.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); font-weight: 600; }
+.vent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 14px; }
+.vent-grid > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.vent-grid b { font-size: 16px; }
+.warn-t { color: var(--es-warn); }
 .heat-gauge { margin: 4px 0 12px; }
 .hg-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; font-size: 14px; margin-bottom: 6px; }
 .hg-bar { position: relative; height: 16px; border-radius: 8px; background: var(--es-track, rgba(127,127,127,.18)); overflow: hidden; display: flex; }
