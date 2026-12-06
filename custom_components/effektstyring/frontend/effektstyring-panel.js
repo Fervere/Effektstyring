@@ -346,6 +346,14 @@ class EffektstyringPanel extends HTMLElement {
       if (!el) return;
       this._change(el.dataset.change, el);
     });
+    // Temperatur i tabellen: lagres et halvt sekund etter siste tastetrykk
+    root.addEventListener("input", (ev) => {
+      const el = ev.target;
+      if (!el.matches?.('input[data-change="hctl"][data-field="normal"]')) return;
+      this._inputTimers = this._inputTimers || {};
+      clearTimeout(this._inputTimers[el.dataset.entity]);
+      this._inputTimers[el.dataset.entity] = setTimeout(() => this._change("hctl", el), 500);
+    });
     root.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && ev.target.matches("input[data-change]")) ev.target.blur();
       if (ev.key === "Escape" && this._notifOpen) {
@@ -531,6 +539,7 @@ class EffektstyringPanel extends HTMLElement {
         break;
       case "temp-edit":
         this._tempEdit = !this._tempEdit;
+        this._tempOrder = null;
         if (!this._tempEdit) this._tempPending = {};
         this._schedule(true);
         break;
@@ -548,8 +557,11 @@ class EffektstyringPanel extends HTMLElement {
         this._tempTimers[h.entity_id] = setTimeout(() => {
           this._hass
             .callWS({ type: "effektstyring/heater_control", entry_id: this.entry.entry_id, entity_id: h.entity_id, normal: value })
-            .then(() => setTimeout(() => this._loadInfo(), 800))
-            .catch((err) => this._toast(err?.message || "Kunne ikke lagre"));
+            .then(() => {
+              this._toast(`${h.name || h.entity_id}: ${fmt(value, 1, "°C")} lagret`);
+              setTimeout(() => this._loadInfo(), 800);
+            })
+            .catch((err) => this._toast(`${h.name || h.entity_id}: ${err?.message || "kunne ikke lagre"}`));
         }, 700);
         break;
       }
@@ -609,10 +621,26 @@ class EffektstyringPanel extends HTMLElement {
         if (!Number.isFinite(n)) return;
         msg[field] = n;
       } else msg[field] = el.value || null;
+      if (field === "normal") {
+        // Samme verdi to ganger (tastetrykk og så forlatt feltet): send én gang
+        clearTimeout(this._inputTimers?.[el.dataset.entity]);
+        this._sentNormal = this._sentNormal || {};
+        const last = this._sentNormal[el.dataset.entity];
+        if (last && last.v === msg.normal && Date.now() - last.t < 5000) return;
+        this._sentNormal[el.dataset.entity] = { v: msg.normal, t: Date.now() };
+      }
+      const h = (this.entry?.heaters || []).find((x) => x.entity_id === el.dataset.entity);
+      const name = h?.name || el.dataset.entity;
       this._hass
         .callWS(msg)
-        .then(() => setTimeout(() => this._loadInfo(), 600))
-        .catch((err) => this._toast(err?.message || "Kunne ikke lagre"));
+        .then(() => {
+          if (field === "normal") this._toast(`${name}: ${fmt(msg.normal, 1, "°C")} lagret`);
+          setTimeout(() => this._loadInfo(), 600);
+        })
+        .catch((err) => {
+          if (field === "normal") delete this._sentNormal[el.dataset.entity];
+          this._toast(`${name}: ${err?.message || "kunne ikke lagre"}`);
+        });
     } else if (kind === "vac-draft") {
       this._vacDraft = { ...(this._vacDraft || {}), [el.dataset.field]: el.value };
     } else if (kind === "vac-dev") {
@@ -1091,9 +1119,17 @@ class EffektstyringPanel extends HTMLElement {
       const dev = this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation;
       return dev === null || dev === undefined ? 99 : dev;
     };
-    const rows = e.heaters
-      .slice()
-      .sort((x, y) => order(x) - order(y))
+    let sorted = e.heaters.slice().sort((x, y) => order(x) - order(y));
+    if (this._tempEdit) {
+      // Mens du stiller temperaturen: radene blir stående der de var
+      if (!this._tempOrder) this._tempOrder = sorted.map((h) => h.entity_id);
+      const at = (h) => {
+        const i = this._tempOrder.indexOf(h.entity_id);
+        return i < 0 ? 999 : i;
+      };
+      sorted = e.heaters.slice().sort((x, y) => at(x) - at(y));
+    }
+    const rows = sorted
       .map((h) => {
         const dev = this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation;
         const temp = this._val(e.entities[`${h.entity_id}_temperature`]) ?? h.temperature;
@@ -1454,7 +1490,7 @@ class EffektstyringPanel extends HTMLElement {
         return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td><td data-label="Senk">${lower}</td><td data-label="Temperatursensor">${sensorSel}</td><td data-label="Løft">${boost}</td><td data-label="Ved åpen dør">${door}</td></tr>`;
       })
       .join("");
-    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.", `<div class="cs-table-wrap"><table class="cs-table vac-dev stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
+    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<div class="cs-table-wrap"><table class="cs-table vac-dev stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
   }
 
   // ------------------------------------------------------------------ ferie

@@ -121,3 +121,77 @@ async def test_set_normal_from_panel(hass, calls, temps, freezer, hass_ws_client
     await hass.async_block_till_done()
     assert c.heaters["climate.stue"].normal == 23.0
     assert hass.states.get("climate.stue").attributes["temperature"] == 21.0
+
+
+async def test_setpoint_kept_when_thermostat_ignores_it_while_off(
+    hass, calls, freezer, hass_ws_client
+):
+    """Termostater som ikke tar imot temperatur mens de er av."""
+    log = []
+
+    async def handle(call: ServiceCall) -> None:
+        entity_id = call.data["entity_id"]
+        log.append((entity_id, call.data["temperature"]))
+        old = hass.states.get(entity_id)
+        if old.state == "off":
+            return  # ignoreres
+        hass.states.async_set(
+            entity_id,
+            old.state,
+            {**old.attributes, "temperature": call.data["temperature"]},
+        )
+
+    entry = await setup_list(hass, calls, list_budget_w=5000)
+    hass.services.async_register("climate", "set_temperature", handle)
+    c = entry.runtime_data
+    set_heater(hass, "climate.kjokken", "off", current=15.0, target=15.0)
+    await step(hass, freezer, entry)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "effektstyring/heater_control",
+            "entry_id": entry.entry_id,
+            "entity_id": "climate.kjokken",
+            "normal": 18.0,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    kjokken = c.heaters["climate.kjokken"]
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 15.0
+    # Termostaten melder fortsatt 15: 18 gjelder likevel
+    set_heater(hass, "climate.kjokken", "off", current=15.1, target=15.0)
+    c.refresh()
+    assert kjokken.normal == 18.0
+    assert kjokken.setpoint == 18.0
+    assert kjokken.pending == 18.0
+    # Listen slår den på (kald): 18 sendes, og termostaten tar imot
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert hass.states.get("climate.kjokken").state == "heat"
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 18.0
+    assert kjokken.pending is None
+    assert kjokken.normal == 18.0
+
+
+async def test_pending_setpoint_gives_up_when_never_taken(
+    hass, calls, freezer, hass_ws_client
+):
+    """Tar termostaten aldri imot, gjelder dens egen verdi etter noen forsøk."""
+
+    async def handle(call: ServiceCall) -> None:
+        return  # tar aldri imot
+
+    entry = await setup_list(hass, calls, list_budget_w=5000)
+    hass.services.async_register("climate", "set_temperature", handle)
+    c = entry.runtime_data
+    set_heater(hass, "climate.kjokken", "heat", current=15.0, target=15.0)
+    await step(hass, freezer, entry)
+    await c.async_set_normal("climate.kjokken", 18.0)
+    kjokken = c.heaters["climate.kjokken"]
+    for _ in range(10):
+        set_heater(hass, "climate.kjokken", "heat", current=15.0, target=15.0)
+        await step(hass, freezer, entry)
+        freezer.tick(60)
+    assert kjokken.pending is None
+    assert kjokken.normal == 15.0

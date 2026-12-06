@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass
@@ -114,6 +115,8 @@ _LOGGER = logging.getLogger(__name__)
 _MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 HOT_BACK = 5.0  # grader under grensen før ovnen styres igjen
 HOT_RESUME = 600  # s under det før den styres igjen
+PENDING_RETRY = 60  # s mellom hvert forsøk på å sende et settpunkt på nytt
+PENDING_TRIES = 3  # forsøk mens ovnen står på før termostatens verdi gjelder
 COOL_SETTLE = 600  # s av før nedkjølingen måles (ovnen er fortsatt varm)
 COOL_MIN = 1800  # s korteste måling
 COOL_MAX = 3 * 3600  # s lengste måling
@@ -193,6 +196,11 @@ class Heater:
     temp_sensor: str | None = None  # ekstern temperatursensor
     normal: float | None = None  # det vanlige settpunktet (det du har valgt)
     lowered: bool = False  # settpunktet er senket av listen
+    # Settpunkt valgt på siden som termostaten ikke har tatt imot ennå
+    # (mange tar ikke imot ny temperatur mens de står av)
+    pending: float | None = None
+    pending_tries: int = 0
+    pending_sent: float = 0.0
 
     @property
     def managed(self) -> bool:
@@ -464,6 +472,10 @@ class RotationController:
             if h is not None and isinstance(info, dict):
                 h.normal = info.get("normal")
                 h.lowered = bool(info.get("lowered"))
+        for entity_id, value in (data.get("pending") or {}).items():
+            h = self.heaters.get(entity_id)
+            if h is not None and isinstance(value, (int, float)):
+                h.pending = h.normal = float(value)
         for entity_id, info in self._hot.items():
             if info.get("active") and entity_id in self.heaters:
                 self.heaters[entity_id].hot = True
@@ -554,6 +566,11 @@ class RotationController:
                 h.entity_id: {"normal": h.normal, "lowered": h.lowered}
                 for h in self.heaters.values()
                 if h.managed
+            },
+            "pending": {
+                h.entity_id: h.pending
+                for h in self.heaters.values()
+                if h.pending is not None
             },
             "hot": self._hot,
             "cooling": {
@@ -1702,7 +1719,9 @@ class RotationController:
             if setpoint is None:
                 setpoint = _number(state.attributes.get("target_temp_low"))
             # Noen ovner skjuler settpunktet når de er av: behold siste kjente
-            if setpoint is not None:
+            if setpoint is not None and not self._track_pending(
+                heater, setpoint, state.state != "off"
+            ):
                 self._track_setpoint(heater, setpoint)
             heater.deviation = (
                 round(heater.temperature - heater.setpoint, 2)
@@ -1753,6 +1772,59 @@ class RotationController:
         if kind and heater.since is not None:
             delay = timedelta(minutes=float(self.option(OPT_ALARM_DELAY)))
             self._set_alarm(heater, now - heater.since >= delay)
+
+    def _pending_target(self, heater: Heater) -> float:
+        """Det termostaten skal stå på med det nye settpunktet."""
+        value = heater.pending if heater.pending is not None else heater.normal
+        if heater.managed and heater.control == "setpoint" and heater.lowered:
+            return value - heater.lower
+        if heater.temp_sensor:
+            return value + heater.boost  # sendes bare når ovnen står på
+        return value
+
+    def _track_pending(self, heater: Heater, target: float, on: bool) -> bool:
+        """Nytt settpunkt som termostaten ikke har tatt imot ennå.
+
+        Gir True mens det venter: da gjelder settpunktet fra siden, ikke det
+        termostaten melder. Står ovnen av, sendes det når den slås på.
+        """
+        if heater.pending is None:
+            return False
+        value = heater.pending
+        ours = (value, value - heater.lower, value + heater.boost)
+        if any(abs(target - x) < 0.05 for x in ours):
+            heater.pending = None  # tatt imot
+            heater.pending_tries = 0
+            self._save()
+            return False
+        if on and heater.entity_id not in self.vacation.applied:
+            if heater.pending_tries >= PENDING_TRIES:
+                _LOGGER.warning(
+                    "%s tok ikke imot settpunktet %.1f °C, bruker %.1f °C",
+                    heater.entity_id,
+                    value,
+                    target,
+                )
+                heater.pending = None
+                heater.pending_tries = 0
+                self._save()
+                return False
+            now = time.monotonic()
+            if now - heater.pending_sent >= PENDING_RETRY:
+                heater.pending_sent = now
+                heater.pending_tries += 1
+                self.entry.async_create_background_task(
+                    self.hass, self._send_pending(heater), f"{DOMAIN} settpunkt"
+                )
+        heater.normal = heater.setpoint = value
+        return True
+
+    async def _send_pending(self, heater: Heater) -> None:
+        try:
+            async with self._lock:
+                await self._set_temp(heater, self._pending_target(heater))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Settpunkt på %s feilet: %s", heater.entity_id, err)
 
     def _track_setpoint(self, heater: Heater, target: float) -> None:
         """Det vanlige settpunktet, også når listen har senket eller løftet det."""
@@ -1858,6 +1930,11 @@ class RotationController:
         """Nytt vanlig settpunkt fra siden (senket/løftet flyttes like mye)."""
         heater = self.heaters[entity_id]
         heater.normal = heater.setpoint = value
+        # Gjelder til termostaten melder det tilbake (eller er slått på og
+        # har fått det noen ganger uten å ta imot)
+        heater.pending = value
+        heater.pending_tries = 0
+        heater.pending_sent = time.monotonic()
         state = self.hass.states.get(entity_id)
         if heater.managed:
             if heater.control == "setpoint" and heater.lowered:
