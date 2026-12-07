@@ -46,6 +46,7 @@ const REASONS = {
   full: "Ferdig ladet",
   sensor_fault: "Målefeil – stoppet",
   emergency: "Nødstopp",
+  fire: "Brannalarm – stoppet",
 };
 const WATER = {
   off: "Av",
@@ -1061,13 +1062,19 @@ class EffektstyringPanel extends HTMLElement {
     const plan = c.plan || {};
     const charging = ["charging", "limited", "planned"].includes(reason);
     const ready = c.ready_by_departure;
-    const finishText = finish
-      ? `${finish.toDateString() === new Date().toDateString() ? "" : "i morgen "}${clock(finish)}`
+    // Venter planen på billig tid: vis når den blir ferdig etter planen
+    const planFinish =
+      !finish && mode === "plan" && reason !== "full" && plan.need_kwh > 0 && plan.amps
+        ? this._planFinish(plan)
+        : null;
+    const shown = finish || planFinish;
+    const finishText = shown
+      ? `${shown.toDateString() === new Date().toDateString() ? "" : "i morgen "}${clock(shown)}`
       : reason === "full"
         ? "Ferdig"
         : "–";
     return `<section class="card charging">
-      <header><ha-icon icon="mdi:ev-station"></ha-icon><h2>Billading</h2><span class="chip ${charging ? "ok" : reason === "emergency" || reason === "sensor_fault" ? "bad" : ""}">${esc(REASONS[reason] || reason)}</span><span class="spacer"></span>${
+      <header><ha-icon icon="mdi:ev-station"></ha-icon><h2>Billading</h2><span class="chip ${charging ? "ok" : ["emergency", "sensor_fault", "fire"].includes(reason) ? "bad" : ""}">${esc(REASONS[reason] || reason)}</span><span class="spacer"></span>${
         e.charge_stats ? `<button class="text-btn" data-action="open-charge-stats" title="Ladestatistikk"><ha-icon icon="mdi:chart-timeline-variant"></ha-icon> ${e.charge_stats.per_hour}/t</button>` : ""
       }</header>
       <div class="segmented">${MODES.map(
@@ -1078,7 +1085,7 @@ class EffektstyringPanel extends HTMLElement {
         <div class="row-split"><span>Batteri ${fmt(soc, 0, "%")}</span><span>mål ${fmt(target, 0, "%")}</span></div>
       </div>
       <div class="stats">
-        <div><span>Ferdig ca.</span><b class="hero">${finishText}</b></div>
+        <div><span>Ferdig ca.</span><b class="hero">${finishText}</b>${planFinish ? "<small>etter planen</small>" : ""}</div>
         <div><span>Igjen</span><b>${fmt(kwhLeft, 1, "kWh")}</b></div>
         <div><span>Kostnad</span><b>${fmt(cost, 0, "kr")}</b><small>${c.price !== null && c.price !== undefined ? `${fmt(c.price, 2)} kr/kWh` : "ingen pris"}</small></div>
         <div><span>Ladestrøm</span><b>${fmt(amps, 0, "A")}</b><small>${carW !== null ? kw(carW) : ""}${c.wanted ? ` · ønsket ${c.wanted} A` : ""}</small></div>
@@ -1094,22 +1101,66 @@ class EffektstyringPanel extends HTMLElement {
               : "siste time"
         }</small></div>
       </div>
-      ${
-        mode === "plan"
-          ? `<div class="plan ${ready === false ? "bad" : ready ? "ok" : ""}">
-          <ha-icon icon="${ready === false ? "mdi:alert" : "mdi:calendar-check"}"></ha-icon>
-          <div>${
-            plan.need_kwh !== undefined
-              ? `${fmt(plan.need_kwh, 1, "kWh")} over ${fmt(plan.hours, 1, "t")}${plan.only_cheap_hours ? " billige" : ""} → ${plan.amps ? `${plan.amps} A` : "venter"}. ${ready === false ? "Rekker ikke avreise med denne grensen." : ready ? "Rekker avreise." : ""}`
-              : "Trenger batterinivå for å planlegge."
-          }</div></div>`
-          : ""
-      }
+      ${mode === "plan" ? this._planBox(e, plan, reason, ready, soc) : ""}
       <div class="controls">
         ${e.entities.departure ? `<label>Avreise<input type="time" data-change="time" data-entity="${esc(e.entities.departure)}" value="${esc((departure || "").slice(0, 5))}"></label>` : ""}
         ${this._numberInput(e.entities.target_soc, "Lad til", "%")}
       </div>
     </section>`;
+  }
+
+  // Når planen er ferdig: periodene fylles i rekkefølge med planens strøm
+  _planFinish(plan) {
+    const kw = (plan.amps * 230) / 1000;
+    let left = plan.need_kwh;
+    const periods = plan.periods?.length ? plan.periods : [[plan.start || new Date().toISOString(), null]];
+    for (const [a, b] of periods) {
+      const start = Math.max(Date.parse(a), Date.now());
+      const hours = b ? Math.max(Date.parse(b) - start, 0) / 3600000 : Infinity;
+      if (left <= kw * hours) return new Date(start + (left / kw) * 3600000);
+      left -= kw * hours;
+    }
+    const last = periods[periods.length - 1][1];
+    return last ? new Date(Date.parse(last)) : null;
+  }
+
+  _planBox(e, plan, reason, ready, soc) {
+    let cls = "";
+    let icon = "mdi:calendar-check";
+    let text;
+    if (plan.need_kwh === undefined) {
+      icon = "mdi:battery-unknown";
+      text = !e.sources.soc
+        ? "Velg en sensor for batterinivå i oppsettet for å kunne planlegge. Lader som Smart til da."
+        : soc === null || soc === undefined
+          ? "Batterinivået er ikke tilgjengelig akkurat nå. Lader som Smart til det er tilbake."
+          : "Regner ut planen …";
+    } else if (plan.need_kwh <= 0 || reason === "full") {
+      cls = "ok";
+      icon = "mdi:battery-check";
+      text = "Batteriet er på målet. Klar til avreise.";
+    } else {
+      const start = plan.start ? new Date(plan.start) : null;
+      const later = start && start.getTime() > Date.now();
+      const amps = plan.amps ? `${plan.amps} A` : "–";
+      const periods = (plan.periods || [])
+        .slice(0, 3)
+        .map(([a, b]) => `${clock(new Date(a))}–${clock(new Date(b))}`)
+        .join(", ");
+      const price = plan.price !== null && plan.price !== undefined ? `, snitt ${fmt(plan.price, 2)} kr/kWh` : "";
+      const hours = `${fmt(plan.need_kwh, 1, "kWh")} på ${fmt(plan.hours, 1, "t")}${periods ? ` (${periods}${price})` : ""}.`;
+      const when = reason === "disconnected"
+        ? "Koble til bilen."
+        : later
+          ? `Starter ${clock(start)} med ${amps}.`
+          : `Lader med ${amps}.`;
+      const off = reason === "disconnected";
+      const verdict = off ? "" : ready === false ? "Rekker ikke avreise med denne grensen." : ready ? "Rekker avreise." : "";
+      cls = off ? "" : ready === false ? "bad" : ready ? "ok" : "";
+      icon = off ? "mdi:power-plug-off" : ready === false ? "mdi:alert" : "mdi:calendar-check";
+      text = `${hours} ${when} ${verdict}`;
+    }
+    return `<div class="plan ${cls}"><ha-icon icon="${icon}"></ha-icon><div>${esc(text)}</div></div>`;
   }
 
   _numberInput(entity, label, unit) {

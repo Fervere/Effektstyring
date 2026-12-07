@@ -147,6 +147,53 @@ async def test_emergency_over_fuse(hass, load_entry, easee):
     assert "emergency" in [e.data["type"] for e in events]
 
 
+async def test_emergency_not_held_by_hanging_charger_call(hass, load_entry, easee):
+    """Nødstopp sendes straks selv om en økning henger hos Easee."""
+    import asyncio
+
+    load = load_entry.runtime_data.load
+    release = asyncio.Event()
+    sent: list[int] = []
+
+    async def slow(call):
+        sent.append(call.data["current_p1"])
+        if call.data["current_p1"] > 0:
+            await release.wait()  # skyen henger på økningen
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", slow)
+    try:
+        load.charger_amps = 6
+        load._last_raise = None
+        await load._set_charger(31)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert sent and sent[-1] > 6
+        assert load._charger_busy
+        # Sikringen trues mens økningen henger: stoppen går likevel ut.
+        # (async_block_till_done ville ventet på kallet som henger.)
+        car = 31 * V
+        for entity_id, value, unit in (
+            ("sensor.lader_effekt", car, "W"),
+            ("sensor.hus", 11000 + car, "W"),
+            ("sensor.l1", round((11000 + car) / V, 2), "A"),
+        ):
+            hass.states.async_set(entity_id, str(value), {"unit_of_measurement": unit})
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert load._charger_busy  # økningen henger fortsatt
+        assert sent[-1] == 0
+        assert load.charger_amps == 0
+        sent.clear()
+    finally:
+        release.set()
+    # Økningen blir ferdig etter stoppen: skyen kan ha brukt den sist,
+    # så stoppen sendes på nytt
+    await hass.async_block_till_done()
+    await meter(hass, 11000, 31)
+    assert sent and sent[-1] == 0
+    assert load.charger_amps == 0
+
+
 async def test_car_first_then_heaters_in_order(hass, load_entry, easee, freezer, calls):
     # Bilen tar støyten: ingen ovner kobles ut så lenge den kan gå ned
     await wait(hass, freezer, 30, 3000, 31)  # bilen trekker det den fikk

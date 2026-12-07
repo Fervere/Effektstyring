@@ -42,6 +42,11 @@ forlater feltet. Valg av ovner, sensorer, lader og bereder gjøres under **Konfi
 Trykk på en ovn eller et problem for å åpne detaljene i Home Assistant. Siden følger temaet ditt (lyst/mørkt)
 og fungerer på mobil. Grafene bruker historikken i Home Assistant (recorder).
 
+For å spare databasen skrives en sensor straks når verdien endres, men høyst én gang i minuttet når bare
+attributtene er endret. Summer (energi, kostnad, driftstid) skrives også én gang i minuttet. Sensorer du ikke
+trenger, kan slås av under Innstillinger → Enheter og tjenester → Effektstyring → entiteten → Aktivert. Da lagres
+ingenting for dem.
+
 ## Slik prioriteres effekten
 
 1. **Bilen tar støyten.** Laderen får det som er til overs under grensen, ned til 6 A, og pauser deretter.
@@ -382,9 +387,17 @@ Du får varsel når timen ligger an til å gi nytt trinn (fra 10 minutter ut i t
 Lademodus **Klar til avreise** lader til *Lad til* % innen `time.effektstyring_avreise`:
 
 - kWh som trengs = (mål − batterinivå) × batterikapasitet / 0,9
-- fordelt jevnt over de billige timene som er igjen før avreise, med 10 % margin og minst 6 A
-- i dyre timer venter den, hvis det fortsatt er billige timer igjen
+- lader i de billigste kvarterene før avreise, regnet med hele prisen med avtalen din (spot, Norgespris eller
+  fastpris) pluss nettleie dag/natt. Med Norgespris er energiprisen lik, så alle nattkvarterene koster det samme
+  og ladingen spres jevnt over natten fra kl. 22. Med spotpris velges de billigste kvarterene fra Nord Pool-sensoren
+- kvarter som er innenfor 5 øre/kWh av det dyreste som trengs, tas med. Da lades det med lavere strøm over lengre
+  tid, som gir lavere timetopper (kapasitetsleddet) for noen få øre ekstra
+- med timesgrense regner planen bare med plassen grensen gir etter husets vanlige forbruk den timen
+- rekker ikke de billige kvarterene, tas de nest billigste med, så bilen blir klar til avreise
+- jevn strøm over de valgte kvarterene, med 10 % margin og minst 6 A. Et kvarter som er påbegynt, lades ferdig
 - planen endres bare når den nye verdien er minst 2 A unna, så strømmen ikke hopper opp og ned med ovnene
+
+Panelet viser periodene, snittprisen, når ladingen starter og når den blir ferdig etter planen.
 
 Laststyringen kan fortsatt ta ned strømmen, men en lav og jevn plan ligger som regel godt under det som er
 ledig. Uten kjent batterinivå lader den som i Smart-modus.

@@ -104,7 +104,7 @@ from .forecast import (
 from .heaterlist import HeaterList
 from .learn import PowerLearner
 from .learning import LearnLog
-from .prices import Price, PriceSettings, PricesNow, prices_now
+from .prices import Price, PriceSettings, PricesNow, price, prices_now, support
 from .tariff import parse_numbers
 from .vacation import Vacation
 from .ventilation import Ventilation
@@ -917,6 +917,64 @@ class RotationController:
                 if settings.agreement == "norgespris":
                     result.agreement = result.norgespris
         return result
+
+    def slot_prices(
+        self, start: datetime, end: datetime
+    ) -> list[tuple[datetime, datetime, float]]:
+        """Hele prisen (kr/kWh) per kvarter fra start til end, med avtalen din.
+
+        Spotavtale: Nord Pool-prisene for hvert kvarter (snittet der de mangler).
+        Norgespris og fastpris: lik energipris, så det er nettleien (dag/natt)
+        som skiller.
+        """
+        settings = self.price_settings()
+        spot: list[tuple[datetime, datetime, float]] = []
+        scale = 1.0
+        if settings.agreement == "spot":
+            source = self.data.get(CONF_SPOT)
+            state = self.hass.states.get(source) if source else None
+            if state is not None:
+                spot = spot_prices(dict(state.attributes))
+                unit = str(state.attributes.get("unit_of_measurement") or "")
+                scale = 0.01 if unit.lower().startswith("øre") else 1.0
+        known = [v * scale for _s, _e, v in spot]
+        fallback = sum(known) / len(known) if known else self.spot_price
+        total_spot = bool(self.option(OPT_SPOT_TOTAL))
+        vat = 1 + settings.vat / 100
+        month = self.cost.months.get(dt_util.as_local(start).strftime("%Y-%m"))
+        month_kwh = month["kwh"] if month else 0.0
+        out: list[tuple[datetime, datetime, float]] = []
+        moment = start
+        i = 0
+        while moment < end:
+            boundary = moment.replace(second=0, microsecond=0) + timedelta(
+                minutes=15 - moment.minute % 15
+            )
+            night = self.load.is_cheap_hour(moment) if self.load is not None else False
+            if settings.agreement == "spot":
+                while i < len(spot) and spot[i][1] <= moment:
+                    i += 1
+                raw = (
+                    spot[i][2] * scale
+                    if i < len(spot) and spot[i][0] <= moment
+                    else fallback
+                )
+                if raw is None:
+                    total = price(settings, 0.0, night).total
+                elif total_spot:
+                    total = raw
+                else:
+                    ex = raw / vat if self.option(OPT_SPOT_INCL_VAT) else raw
+                    total = price(
+                        settings, ex, night, support(settings, ex, month_kwh)
+                    ).total
+            elif settings.agreement == "fixed":
+                total = price(settings, settings.fixed, night).total
+            else:
+                total = price(settings, settings.norgespris, night).total
+            out.append((moment, min(boundary, end), round(total, 4)))
+            moment = boundary
+        return out
 
     def monthly_fees(self) -> dict[str, float]:
         """Faste beløp per måned, med mva."""

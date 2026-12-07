@@ -275,6 +275,53 @@ async def test_departure_plan_waits_in_expensive_hours(
     assert state(hass, f"sensor.{P}_ladestatus") == "waiting"
 
 
+async def test_departure_plan_while_waiting_shows_amps_and_ready(
+    hass, full_entry, easee, freezer
+):
+    """Om dagen venter planen, men viser strømmen og at den rekker avreise."""
+    freezer.move_to("2026-12-03 15:00:00+01:00")
+    load = full_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "charge_mode": "plan", "target_soc": 80},
+    )
+    await hass.async_block_till_done()
+    await tick(hass, freezer)
+    assert state(hass, f"sensor.{P}_ladestatus") == "waiting"
+    # 26 kWh over 22:00-06:00 (8 t) * 1,1 = 3575 W = 16 A
+    assert load.plan["amps"] == 16
+    assert dt_util.parse_datetime(load.plan["start"]).hour == 22
+    assert load.ready_by_departure is True
+
+
+async def test_departure_plan_shown_when_full_or_disconnected(
+    hass, full_entry, easee, freezer
+):
+    """Planen (og batterinivået) vises selv om bilen er full eller frakoblet."""
+    load = full_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "charge_mode": "plan", "target_soc": 80},
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.soc", "80", {"unit_of_measurement": "%"})
+    await tick(hass, freezer, 70)
+    assert state(hass, f"sensor.{P}_ladestatus") == "full"
+    assert load.plan["need_kwh"] == 0
+    assert load.ready_by_departure is True
+
+    hass.states.async_set("sensor.soc", "50", {"unit_of_measurement": "%"})
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await tick(hass, freezer, 70)
+    assert state(hass, f"sensor.{P}_ladestatus") == "disconnected"
+    assert load.plan["need_kwh"] == pytest.approx(26.0, abs=0.1)
+
+    # Uten batterinivå: ingen plan
+    hass.states.async_set("sensor.soc", "unavailable")
+    await tick(hass, freezer, 70)
+    assert load.plan == {}
+
+
 # ------------------------------------------------------------------ komfort og nattsenk
 
 

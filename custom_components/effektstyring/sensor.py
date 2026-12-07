@@ -684,6 +684,8 @@ class LoadSensor(LoadEntity, SensorEntity):
         """Opprett."""
         super().__init__(controller, "sensor", description.key, description.object_id)
         self.entity_description = description
+        # Varselteksten ligger i attributtene, og hvert varsel skal frem
+        self._live_attributes = description is NOTIFICATION_SENSOR
 
     @property
     def native_value(self) -> Any:

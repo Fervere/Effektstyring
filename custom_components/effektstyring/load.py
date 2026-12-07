@@ -50,6 +50,7 @@ from homeassistant.util.unit_conversion import (
 )
 
 from .battery import BatteryLearner
+from .car_plan import Slot, choose_slots, merge
 from .charge_stats import ChargeStats
 from .comfort import ComfortController
 from .const import (
@@ -119,6 +120,7 @@ from .tariff import (
 from .timeline import Timeline
 from .tuning import AutoTuner
 from .water import WaterHeater
+from .water_plan import profile
 
 if TYPE_CHECKING:
     from .controller import RotationController
@@ -256,7 +258,12 @@ class LoadController:
         self._room_since: datetime | None = None
         self._total_over_since: datetime | None = None
         self._enforced: dict[str, datetime] = {}
-        self._charger_task: asyncio.Task | None = None
+        # Stopp mens et annet kall henger: sendes ved siden av. Nummer på kallene
+        # gjør at et eldre kall som blir ferdig sist ikke tas for god fisk.
+        self._charger_tasks: set[asyncio.Task] = set()
+        self._last_sent: int | None = None  # grensen i det siste kallet som ble sendt
+        self._cmd_seq = 0
+        self._done_seq = 0
         self._last_health: datetime | None = None
         self._order_first = entry.options.get(OPT_WATER_ORDER, "last") == "first"
         self._last_switch_on: datetime | None = None
@@ -272,6 +279,7 @@ class LoadController:
         self.battery = BatteryLearner()
         self.plan: dict[str, Any] = {}
         self._plan_amps: int | None = None
+        self._plan_slot: Slot | None = None  # kvarteret planen lader i nå
         self._tier: int | None = None
         self._tier_month: str | None = None
         self._warned_hour: str | None = None
@@ -479,7 +487,7 @@ class LoadController:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        for task in (self._task, self._charger_task):
+        for task in (self._task, *self._charger_tasks):
             if task is not None and not task.done():
                 await task
         await self._store.async_save(self._as_dict())
@@ -1224,8 +1232,15 @@ class LoadController:
         if not self.charger:
             return 0, "no_charger"
         mode = self.option(OPT_CHARGE_MODE)
+        if mode != "plan":
+            self.plan = {}
+            self._plan_amps = None
+            self._plan_slot = None
         if mode == "off":
             return 0, "off"
+        # Planen regnes ut før de tidlige svarene (frakoblet, fullt), så siden
+        # alltid viser den når batterinivået er kjent
+        planned = self._plan_rule() if mode == "plan" else None
         if self._state(self.charger_status) == "disconnected":
             return 0, "disconnected"
         soc_now = _number(self._state(self.soc_source))
@@ -1237,7 +1252,6 @@ class LoadController:
             ):
                 return 0, "full"
         if mode == "plan":
-            planned = self._plan_rule()
             if planned is not None:
                 return planned
             # Uten batterinivå: som smart
@@ -1270,47 +1284,77 @@ class LoadController:
         return departure
 
     def _plan_rule(self) -> tuple[float, str] | None:
-        """Klar til avreise: jevn strøm over de billige timene som er igjen."""
+        """Klar til avreise: lad i de billigste kvarterene før avreise.
+
+        Prisen er hele prisen med avtalen din (spot, Norgespris eller fastpris)
+        pluss nettleie dag/natt. Like billige kvarter tas med, så ladingen
+        spres jevnt i stedet for å gå for fullt i noen få timer.
+        """
         soc = _number(self._state(self.soc_source))
         if soc is None:
             self.plan = {}
+            self._plan_slot = None
             return None
         now = dt_util.utcnow()
         target = float(self.option(OPT_TARGET_SOC))
         need_kwh = max(target - soc, 0) / 100 * self.battery_kwh
         need_kwh /= PLAN_EFFICIENCY
         departure = self._departure(now)
-        # Steg i UTC (riktig ved sommertid), delt på hele kvarter
         end = dt_util.as_utc(departure)
-        cheap = 0.0
-        total = 0.0
-        moment = now
-        while moment < end:
-            boundary = moment.replace(second=0, microsecond=0) + timedelta(
-                minutes=15 - moment.minute % 15
-            )
-            length = (min(boundary, end) - moment).total_seconds()
-            total += length
-            if self.is_cheap_hour(moment):
-                cheap += length
-            moment = boundary
-        use_cheap = cheap >= 900
-        hours = (cheap if use_cheap else total) / 3600
+        voltage = self.voltage or NOMINAL_VOLTAGE
+        car_min = int(self.option(OPT_CAR_MIN))
+        car_max = int(self.option(OPT_CAR_MAX))
+        slots = self._plan_slots(now, end, voltage, car_min, car_max)
+        chosen = choose_slots(slots, need_kwh * PLAN_MARGIN)
+        if not chosen and need_kwh > 0:
+            chosen = slots
+        hours = sum((e - s).total_seconds() for s, e, *_ in chosen) / 3600
+        periods = merge(chosen)
+        slot_now = next((c for c in chosen if c[0] <= now < c[1]), None)
+        # Et kvarter vi har begynt å lade i, fullføres (ingen av/på når
+        # behovet krymper og kvarteret havner på grensen)
+        if (
+            slot_now is None
+            and self._plan_slot is not None
+            and self._plan_slot[0] <= now < self._plan_slot[1]
+            and self.charger_amps
+        ):
+            slot_now = self._plan_slot
+        self._plan_slot = slot_now
+        future = [c[0] for c in chosen if c[0] > now]
+        prices = [c[2] for c in chosen]
         self.plan = {
             "departure": departure.isoformat(),
             "need_kwh": round(need_kwh, 2),
-            "hours": round(hours, 2),
-            "only_cheap_hours": use_cheap,
+            "hours": round(hours, 1),
+            "only_cheap_hours": bool(chosen)
+            and all(self.is_cheap_hour(c[0]) for c in chosen),
+            # Første kvarter når planen venter, ellers None (= nå).
+            # Faste tidspunkt, så attributtene ikke endres hvert tiende sekund.
+            "start": dt_util.as_local(future[0]).isoformat()
+            if slot_now is None and future
+            else None,
+            # Hele kvarter, så perioden som pågår ikke flytter seg hvert tiende sekund
+            "periods": [
+                [
+                    dt_util.as_local(
+                        a.replace(
+                            minute=a.minute - a.minute % 15, second=0, microsecond=0
+                        )
+                    ).isoformat(),
+                    dt_util.as_local(b).isoformat(),
+                ]
+                for a, b in periods[:6]
+            ],
+            "price": round(sum(prices) / len(prices), 3) if prices else None,
         }
         if need_kwh <= 0:
             self._plan_amps = None
+            self._plan_slot = None
             return 0, "full"
-        if use_cheap and not self.is_cheap_hour():
-            return 0, "waiting"
-        voltage = self.voltage or NOMINAL_VOLTAGE
         watts = need_kwh * 1000 / max(hours, 0.25) * PLAN_MARGIN
-        amps = max(math.ceil(watts / voltage), int(self.option(OPT_CAR_MIN)))
-        amps = min(amps, int(self.option(OPT_CAR_MAX)))
+        amps = max(math.ceil(watts / voltage), car_min)
+        amps = min(amps, car_max)
         # Små endringer i planen gir ingen ny kommando
         if (
             self._plan_amps is not None
@@ -1318,8 +1362,34 @@ class LoadController:
         ):
             amps = self._plan_amps
         self._plan_amps = amps
+        # Strømmen planen vil bruke vises også mens den venter,
+        # ellers ser «Rekker avreise» ut som nei hele dagen
         self.plan["amps"] = amps
+        if slot_now is None:
+            return 0, "waiting"
         return amps, "planned"
+
+    def _plan_slots(
+        self, now: datetime, end: datetime, voltage: float, car_min: int, car_max: int
+    ) -> list[Slot]:
+        """Kvarterene til avreise med pris og hvor mye bilen kan få (kW).
+
+        Med timesgrense: det grensen gir rom for etter husets vanlige forbruk
+        den timen (lært), så planen ikke regner med plass som ikke finnes.
+        """
+        max_kw = car_max * voltage / 1000
+        min_kw = car_min * voltage / 1000
+        limit = self.hour_limit_used or self._hour_limit_seen
+        prof = profile(self.rotation.cost.hourly, now) if limit else {}
+        out: list[Slot] = []
+        for start, stop, price in self.rotation.slot_prices(now, end):
+            kw = max_kw
+            if limit:
+                house = prof.get(dt_util.as_local(start).hour)
+                if house is not None:
+                    kw = min(max_kw, max(limit - house, min_kw))
+            out.append((start, stop, price, kw))
+        return out
 
     @property
     def start_window(self) -> float:
@@ -1552,7 +1622,7 @@ class LoadController:
         applied = _number(self._state(self.applied_source))
         if applied is None or int(applied) == self.charger_amps:
             return
-        if self._charger_task is not None and not self._charger_task.done():
+        if self._charger_busy:
             return
         since = (now - self._last_cmd_at).total_seconds() if self._last_cmd_at else 1e9
         if since < 60:
@@ -1602,7 +1672,11 @@ class LoadController:
         room = amps  # det som er ledig, før maks for bilen
         amps = min(amps, int(self.option(OPT_CAR_MAX)))
         current = self.charger_amps
-        if current == amps:
+        busy = self._charger_busy
+        # Stopp mens et kall om noe annet pågår (f.eks. en økning som henger)
+        # skal ikke vente på det kallet
+        urgent = force and busy and self._last_sent != amps
+        if current == amps and not urgent:
             return
         # Ingen bil, ingen kommando. Ukjent status (Easee-skyen nede, oppstart):
         # bare ned, aldri opp. Nødstopp sendes alltid.
@@ -1660,17 +1734,29 @@ class LoadController:
             and (now - self._last_fail).total_seconds() < retry
         ):
             return
-        # Ett kall om gangen, og styringen venter aldri på skyen
-        if self._charger_task is not None and not self._charger_task.done():
+        # Ett kall om gangen, og styringen venter aldri på skyen. Unntak: et
+        # tvunget kall (nødstopp, målefeil) sendes straks ved siden av.
+        if busy and not urgent:
             return
         cause = (
             "emergency"
             if force and amps == 0 and self.reason == "emergency"
             else ("fuse" if force else self.adjust_cause)
         )
-        self._charger_task = self.entry.async_create_task(
-            self.hass, self._send_charger(amps, current, cause), f"{DOMAIN} lader"
+        self._cmd_seq += 1
+        self._last_sent = amps
+        task = self.entry.async_create_task(
+            self.hass,
+            self._send_charger(amps, current, cause, self._cmd_seq),
+            f"{DOMAIN} lader",
         )
+        self._charger_tasks.add(task)
+        task.add_done_callback(self._charger_tasks.discard)
+
+    @property
+    def _charger_busy(self) -> bool:
+        """Et kall til laderen pågår."""
+        return any(not t.done() for t in self._charger_tasks)
 
     def commands_last_hour(self, now: datetime | None = None) -> int:
         """Kommandoer sendt til laderen siste time."""
@@ -1678,8 +1764,15 @@ class LoadController:
         return sum(1 for t in self._commands if t >= since)
 
     async def _send_charger(
-        self, amps: int, current: int | None, cause: str | None = None
+        self,
+        amps: int,
+        current: int | None,
+        cause: str | None = None,
+        seq: int | None = None,
     ) -> None:
+        if seq is None:
+            self._cmd_seq += 1
+            seq = self._cmd_seq
         now = dt_util.utcnow()
         self._commands.append(now)
         self._save()
@@ -1692,6 +1785,12 @@ class LoadController:
                     blocking=True,
                 )
         except Exception as err:  # noqa: BLE001 - skytjeneste
+            stale = seq != self._cmd_seq
+            self._done_seq = max(self._done_seq, seq)
+            if stale:
+                # Et nyere kall er sendt (nødstopp): det avgjør, ikke dette
+                _LOGGER.debug("Eldre kall til laderen (%s A) feilet: %s", amps, err)
+                return
             # Fra når kallet ga opp, så et hengende kall ikke gjentas med en gang
             self._last_fail = dt_util.utcnow()
             _LOGGER.warning("Kunne ikke sette ladestrøm til %s A: %s", amps, err)
@@ -1712,6 +1811,20 @@ class LoadController:
                     kind="charger",
                 )
             self.request()
+            return
+        newer_done = self._done_seq > seq
+        self._done_seq = max(self._done_seq, seq)
+        if seq != self._cmd_seq:
+            # Et nyere kall (nødstopp) ble sendt mens dette pågikk. Ble det nyere
+            # ferdig først, kan skyen ha brukt dette sist: regn med det verste,
+            # så neste runde sender stoppen på nytt.
+            if newer_done and amps > (self.charger_amps or 0):
+                _LOGGER.info(
+                    "Eldre kall (%s A) ble ferdig etter stoppen: sender stopp igjen",
+                    amps,
+                )
+                self.charger_amps = amps
+                self.request()
             return
         self._last_fail = None
         self.charger_failed = False
