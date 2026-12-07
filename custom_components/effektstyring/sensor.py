@@ -656,6 +656,7 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 value=lambda load: load.charger_amps,
                 attributes=lambda load: {
                     "wanted": load.charger_wanted,
+                    "possible": load.charger_possible,
                     "cheap_hour": load.is_cheap_hour(),
                     "command_failed": load.charger_failed,
                 },

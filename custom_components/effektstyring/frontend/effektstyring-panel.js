@@ -593,6 +593,25 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _change(kind, el) {
+    if (kind === "sf") {
+      // Valg til varslingsskriptet per nivå
+      const sf = this._sf;
+      if (!sf || !sf.fields) return;
+      const field = sf.fields.find((f) => f.name === el.dataset.field);
+      let value = el.type === "checkbox" ? el.checked : el.value;
+      if (field?.kind === "number") value = parseFloat(String(value).replace(",", "."));
+      const values = JSON.parse(JSON.stringify(sf.values || {}));
+      values[el.dataset.level] = { ...(values[el.dataset.level] || {}), [el.dataset.field]: value };
+      sf.values = values;
+      this._hass
+        .callWS({ type: "effektstyring/script_fields", entry_id: this.entry.entry_id, script: sf.script, values })
+        .then((r) => {
+          this._sf = r;
+          this._toast("Varslingsskript: lagret");
+        })
+        .catch((err) => this._toast(err?.message || "Kunne ikke lagre"));
+      return;
+    }
     if (kind === "select") {
       this._call("select", "select_option", { entity_id: el.dataset.entity, option: el.value });
     } else if (kind === "entry") {
@@ -1063,6 +1082,7 @@ class EffektstyringPanel extends HTMLElement {
         <div><span>Igjen</span><b>${fmt(kwhLeft, 1, "kWh")}</b></div>
         <div><span>Kostnad</span><b>${fmt(cost, 0, "kr")}</b><small>${c.price !== null && c.price !== undefined ? `${fmt(c.price, 2)} kr/kWh` : "ingen pris"}</small></div>
         <div><span>Ladestrøm</span><b>${fmt(amps, 0, "A")}</b><small>${carW !== null ? kw(carW) : ""}${c.wanted ? ` · ønsket ${c.wanted} A` : ""}</small></div>
+        <div title="Hvor mye huset gir plass til akkurat nå (sikring og timegrense), uansett hva planen vil ha"><span>Mulig nå</span><b>${c.possible !== null && c.possible !== undefined ? fmt(c.possible, 0, "A") : "–"}</b><small>${c.possible ? kw(c.possible * 230) : ""}</small></div>
         <div><span>Denne økten</span><b>${fmt(c.session_kwh, 1, "kWh")}</b></div>
         <div><span>Billig nå</span><b>${c.cheap_now ? "Ja" : "Nei"}</b></div>
         <div><span>Timen ender</span><b>${c.hour_estimate !== null && c.hour_estimate !== undefined ? fmt(c.hour_estimate, 2, "kWh") : "–"}</b><small>${c.adjust_cause ? `styres av ${esc(CAUSES[c.adjust_cause] || c.adjust_cause)}` : ""}${c.settling ? " · venter på målingene" : ""}</small></div>
@@ -1441,7 +1461,7 @@ class EffektstyringPanel extends HTMLElement {
       const fields = sec.fields
         .filter((f) => !hidden(f.key))
         .map((f) => this._optField(sec.name, f, settings.values[f.key], settings))
-        .join("");
+        .join("") + (sec.name === "notify" ? this._scriptFields(settings) : "");
       const about = this._t(`options.step.init.sections.${sec.name}.description`);
       return this._setSection(sec.name, icons[sec.name] || "mdi:cog", title, about, `${top ? `<div class="controls column">${top}</div>` : ""}<div class="opts">${fields}</div>`);
     });
@@ -1452,6 +1472,50 @@ class EffektstyringPanel extends HTMLElement {
     </div>`;
   }
 
+
+  _scriptFields(settings) {
+    const script = settings.values.notify_script;
+    if (!script || !settings.values.notify_script_enabled) return "";
+    if (!this._sf || this._sf.script !== script) {
+      if (this._sfLoading !== script) {
+        this._sfLoading = script;
+        this._hass
+          .callWS({ type: "effektstyring/script_fields", entry_id: this.entry.entry_id, script })
+          .then((r) => {
+            this._sf = r;
+            this._schedule(true);
+          })
+          .catch(() => {
+            this._sf = { script, fields: null };
+            this._schedule(true);
+          });
+      }
+      return `<p class="muted small set-note">Leser feltene til ${esc(script)} …</p>`;
+    }
+    const sf = this._sf;
+    if (!sf.fields) return `<p class="muted small set-note">Fant ikke feltene til ${esc(script)}. Effektstyring sender melding, prioritet og tag.</p>`;
+    const levels = [
+      ["info", "Info"],
+      ["advarsel", "Advarsel"],
+      ["alarm", "Alarm"],
+    ];
+    const auto = sf.fields.filter((f) => f.auto).map((f) => f.name);
+    const own = sf.fields.filter((f) => !f.auto);
+    const cell = (f, level) => {
+      const chosen = sf.values?.[level]?.[f.name];
+      const prio = ["prioritet", "priority"].includes(f.name) && (f.options || []).includes(level) ? level : undefined;
+      const value = chosen !== undefined ? chosen : prio !== undefined ? prio : f.default;
+      const attrs = `data-change="sf" data-level="${level}" data-field="${esc(f.name)}"`;
+      if (f.kind === "boolean") return `<input type="checkbox" ${attrs} ${value ? "checked" : ""}>`;
+      if (f.kind === "select")
+        return `<select ${attrs}><option value=""></option>${(f.options || []).map((o) => `<option value="${esc(o)}" ${String(value) === String(o) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+      return `<input type="${f.kind === "number" ? "number" : "text"}" ${attrs} value="${esc(value ?? "")}" spellcheck="false">`;
+    };
+    const rows = own
+      .map((f) => `<tr><td>${esc(f.label)}<small class="muted"> ${esc(f.name)}</small></td>${levels.map(([l]) => `<td class="num">${cell(f, l)}</td>`).join("")}</tr>`)
+      .join("");
+    return `<div class="opt stack"><div class="opt-text"><span>Valg til skriptet per nivå</span><small>Feltene ${esc(script)} tar imot. ${auto.length ? `Fylles inn automatisk: ${auto.map(esc).join(", ")}.` : ""} Tomt felt: skriptets standard.</small></div><div class="opt-ctl"><table class="cs-table sf-table"><thead><tr><th>Felt</th>${levels.map(([, n]) => `<th class="num">${n}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  }
 
   _loadSetOpen() {
     try {

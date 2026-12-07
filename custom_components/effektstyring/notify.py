@@ -11,6 +11,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -24,6 +25,7 @@ from .const import (
     OPT_NOTIFY_TTS,
     OPT_NOTIFY_WARNING,
     OPT_SCRIPT_ENABLED,
+    OPT_SCRIPT_FIELDS,
     OPT_SCRIPT_MIN,
 )
 
@@ -35,6 +37,14 @@ _LOGGER = logging.getLogger(__name__)
 PRIORITIES = ["info", "advarsel", "alarm"]
 ENGLISH = {"info": "info", "advarsel": "warning", "alarm": "alarm"}
 LOG_SIZE = 50
+# Felt Effektstyring fyller selv når skriptet har dem
+AUTO_FIELDS = {
+    "message",
+    "title",
+    "tts_melding",
+    "tts_message",
+    "tag",
+}
 
 
 def rank(priority: str) -> int:
@@ -79,6 +89,8 @@ class Notifier:
         self.load = load
         self.hass = load.hass
         self.log: deque[dict[str, Any]] = deque(maxlen=LOG_SIZE)
+        # Feltene hvert skript tar imot, lest fra Home Assistant
+        self.script_fields: dict[str, dict[str, Any]] = {}
         self._next_id = 1
 
     # ------------------------------------------------------------------ lagring
@@ -200,7 +212,7 @@ class Notifier:
                         }
                     )
             calls.append(("notify", name, data))
-        if wanted and (script := self._script_call(title, message, priority)):
+        if wanted and (script := self._script_call(title, message, priority, group)):
             calls.append(script)
         for domain, service, data in calls:
             self.load.entry.async_create_background_task(
@@ -262,8 +274,20 @@ class Notifier:
             }
         return {"push": {"interruption-level": "passive"}}
 
+    async def async_script_fields(self, script: str) -> dict[str, Any] | None:
+        """Feltene skriptet tar imot (fra Home Assistants beskrivelse)."""
+        if not script.startswith("script."):
+            return None
+        descriptions = await async_get_all_descriptions(self.hass)
+        info = descriptions.get("script", {}).get(script.removeprefix("script."))
+        if info is None:
+            return None
+        fields = dict(info.get("fields") or {})
+        self.script_fields[script] = fields
+        return fields
+
     def _script_call(
-        self, title: str, message: str, priority: str
+        self, title: str, message: str, priority: str, group: str | None = None
     ) -> tuple[str, str, dict[str, Any]] | None:
         option = self.load.option
         script = str(option(OPT_NOTIFY_SCRIPT) or "").strip()
@@ -286,7 +310,25 @@ class Notifier:
             "tts_message": spoken,
             "varsle_tts": tts,
             "tts": tts,
+            "tag": f"{DOMAIN}_{group or 'info'}",
         }
+        fields = self.script_fields.get(script)
+        if fields is None:
+            # Feltene er ikke lest ennå: hent dem til neste gang
+            self.load.entry.async_create_background_task(
+                self.hass, self.async_script_fields(script), f"{DOMAIN} skriptfelt"
+            )
+        chosen = (option(OPT_SCRIPT_FIELDS) or {}).get(priority) or {}
+        if fields:
+            # Bare det skriptet tar imot: automatiske felt, så valgene per nivå
+            variables = {
+                k: v
+                for k, v in variables.items()
+                if k in fields and (k in AUTO_FIELDS or k not in chosen)
+            }
+            variables.update({k: v for k, v in chosen.items() if k in fields})
+        else:
+            variables.update(chosen)
         return "script", "turn_on", {"entity_id": script, "variables": variables}
 
     async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:

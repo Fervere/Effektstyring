@@ -138,6 +138,7 @@ CAR_GRACE = 120  # s over grensen totalt uten at bilen tar ned: ovner ut
 FAULT_RESTORE = 1800  # s uten måling før utkoblede ovner slås på igjen
 ENFORCE_EVERY = 60  # s før en ny avslag-kommando til samme last
 HOUR_MIN_LEFT = 60  # s: unngår deling på nesten null helt på slutten av timen
+END_HOLD = 300  # s før timen er slutt: bilen økes eller startes ikke
 PLAN_MARGIN = 1.1  # 10 % ekstra i planen
 PLAN_EFFICIENCY = 0.9  # tap i lader og batteri
 PLAN_HYSTERESIS = 2  # A før planen endres
@@ -309,6 +310,7 @@ class LoadController:
         self._stop_capacity_at: datetime | None = None
         self.applied_source: str | None = None  # Easees dynamiske kursgrense
         self.heat_yield = False  # ovnene gir plass til bilen nå
+        self.charger_possible: int | None = None  # A huset gir plass til nå
         self._yield_since: datetime | None = None
         self._yield_clear_since: datetime | None = None
         self._base_samples: deque[tuple[datetime, float]] = deque()
@@ -1462,6 +1464,12 @@ class LoadController:
 
         current = self.charger_amps or 0
         self.hour_estimate = round(estimate(current), 2)
+        if left_h * 3600 < END_HOLD:
+            # Siste minuttene hopper regnestykket mye (lite tid igjen å dele
+            # på): ingen økning eller start, bare ned hvis timen ellers går over
+            if estimate(current) > usable:
+                return min(current, best(usable - band / 2))
+            return current
         if estimate(current) > usable:
             return best(usable - band / 2)
         if estimate(current) < usable - band:
@@ -1481,11 +1489,6 @@ class LoadController:
         wanted, reason = self._rules()
         self.charger_wanted = int(wanted)
         now = now or dt_util.utcnow()
-        if wanted <= 0:
-            self.reason = reason
-            self.adjust_cause = reason
-            self._update_yield(now, False)
-            return 0
         instant = self.instant_allowed or allowed
         bounds = {
             "wanted": wanted,
@@ -1497,6 +1500,18 @@ class LoadController:
         else:
             # Uten timesgrense: effektgrensen gjelder som før
             bounds["max_current"] = math.floor((allowed - base - reserve) / voltage)
+        # Det huset gir plass til nå, uansett hva planen vil ha
+        self.charger_possible = int(
+            min(
+                max(min(v for k, v in bounds.items() if k != "wanted"), 0),
+                float(self.option(OPT_CAR_MAX)),
+            )
+        )
+        if wanted <= 0:
+            self.reason = reason
+            self.adjust_cause = reason
+            self._update_yield(now, False)
+            return 0
         self.adjust_cause = min(bounds, key=lambda k: bounds[k])
         if self.adjust_cause == "wanted":
             self.adjust_cause = "room" if reason != "planned" else "plan"

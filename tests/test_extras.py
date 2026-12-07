@@ -742,6 +742,84 @@ async def test_notification_script_is_optional_receiver(hass, full_entry, freeze
     assert [g["variables"]["prioritet"] for g in got] == ["advarsel"]
 
 
+async def test_notification_script_fields_per_level(
+    hass, full_entry, hass_ws_client, monkeypatch
+):
+    """Skriptets egne felt: valg per nivå, melding og tag fylles inn selv."""
+    got = []
+
+    async def script(call):
+        got.append(dict(call.data))
+
+    hass.services.async_register("script", "turn_on", script)
+    hass.states.async_set("script.smart_varsling", "off")
+    fields = {
+        "message": {"name": "Melding", "selector": {"text": {}}},
+        "notify_kjellvegar": {
+            "name": "KV",
+            "default": True,
+            "selector": {"boolean": {}},
+        },
+        "notify_sarah": {"name": "Sarah", "default": True, "selector": {"boolean": {}}},
+        "varsle_tts": {"name": "Høyttaler", "selector": {"boolean": {}}},
+        "prioritet": {
+            "name": "Prioritet",
+            "selector": {"select": {"options": ["info", "advarsel", "alarm"]}},
+        },
+        "tag": {"name": "Tag", "selector": {"text": {}}},
+    }
+
+    async def descriptions(_hass):
+        return {"script": {"smart_varsling": {"fields": fields}}}
+
+    monkeypatch.setattr(
+        "custom_components.effektstyring.notify.async_get_all_descriptions",
+        descriptions,
+    )
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "notify_script": "script.smart_varsling"},
+    )
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/script_fields", "entry_id": full_entry.entry_id}
+    )
+    result = (await client.receive_json())["result"]
+    names = {f["name"]: f for f in result["fields"]}
+    assert names["message"]["auto"] and names["tag"]["auto"]
+    assert names["notify_sarah"]["kind"] == "boolean"
+    assert names["prioritet"]["options"] == ["info", "advarsel", "alarm"]
+    # Sarah bare ved alarm, høyttaler ved advarsel og alarm; ukjente felt kastes
+    await client.send_json_auto_id(
+        {
+            "type": f"{DOMAIN}/script_fields",
+            "entry_id": full_entry.entry_id,
+            "values": {
+                "info": {"notify_sarah": False, "ukjent": 1},
+                "advarsel": {"notify_sarah": False, "varsle_tts": True},
+                "alarm": {"notify_sarah": True, "varsle_tts": True},
+                "tull": {"notify_sarah": True},
+            },
+        }
+    )
+    result = (await client.receive_json())["result"]
+    assert set(result["values"]) == {"info", "advarsel", "alarm"}
+    assert "ukjent" not in result["values"]["info"]
+    load = full_entry.runtime_data.load
+    load._send("🔥 Trinn 1: laster koblet ut", "Stue.", group="shed")
+    load._send("✅ Normal last", "Trinn 1 inn.")
+    await hass.async_block_till_done()
+    warn, info = got[0]["variables"], got[1]["variables"]
+    assert warn["notify_sarah"] is False and warn["varsle_tts"] is True
+    assert warn["prioritet"] == "advarsel"
+    assert warn["tag"] == f"{DOMAIN}_shed"
+    assert warn["message"].endswith("Stue.")
+    # Bare felt skriptet har: ingen «priority», «tts» eller «title»
+    assert "priority" not in warn and "title" not in warn and "tts" not in warn
+    assert info["notify_sarah"] is False and info["varsle_tts"] is False
+
+
 async def test_notification_receivers_by_priority(hass, full_entry):
     got: dict[str, list] = {"a": [], "b": [], "mobile_app_c": []}
     for name, items in got.items():

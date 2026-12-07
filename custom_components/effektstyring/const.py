@@ -90,6 +90,7 @@ NOTIFY_KINDS = [
 PERSISTENT_LEVELS = ["off", "info", "advarsel", "alarm"]
 OPT_SCRIPT_ENABLED = "notify_script_enabled"
 OPT_SCRIPT_MIN = "notify_script_min"
+OPT_SCRIPT_FIELDS = "notify_script_fields"  # {prioritet: {felt: verdi}} til skriptet
 NOTIFY_PRIORITIES = ["info", "advarsel", "alarm"]
 
 DEFAULT_FUSE = 50
@@ -111,6 +112,7 @@ DEFAULTS.update(
         OPT_MIN_SOC: 20.0,
         OPT_CHARGE_MODE: "smart",
         OPT_NOTIFY_SCRIPT: "",
+        OPT_SCRIPT_FIELDS: {},
         OPT_NOTIFY_TTS: True,
         OPT_NOTIFY_ALL: [],
         OPT_NOTIFY_WARNING: [],

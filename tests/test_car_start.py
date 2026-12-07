@@ -1,6 +1,7 @@
 # ruff: noqa: F811
 """Billaderen: start uten at ovnene betaler for det, og ovner som gir plass."""
 
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -105,3 +106,48 @@ async def test_heaters_yield_to_charge_now(hass, load_entry, easee, freezer):
     await wait(hass, freezer, 20, 3000)
     assert not c.load.heat_yield
     assert lst.budget == normal
+
+
+async def test_no_raise_in_last_minutes_of_hour(hass, load_entry, easee, freezer):
+    """Siste fem minutter: bilen økes ikke, men tas ned hvis timen går over."""
+    from datetime import datetime
+
+    hass.config_entries.async_update_entry(
+        load_entry,
+        options={**load_entry.options, "hour_mode": "fixed", "hour_limit": 8.0},
+    )
+    load = load_entry.runtime_data.load
+    await wait(hass, freezer, 20, 1000, amps(easee))
+    hour = load.rotation.hour
+    load.hour_limit_used = 8.0
+    load.base_avg_w = 1000.0
+    load.charger_amps = 10
+
+    def at(minute: int, used: float) -> int:
+        now = dt_util.as_utc(
+            datetime(2026, 12, 2, 10, minute, 0, tzinfo=dt_util.get_default_time_zone())
+        )
+        hour.hour_start = now.replace(minute=0, second=0, microsecond=0)
+        hour.energy = used
+        return load._hour_amps(now, 1000.0, V, 0.0)
+
+    assert at(50, 2.0) > 10  # god plass: øker
+    assert at(56, 2.0) == 10  # for sent: holder
+    assert at(56, 7.9) < 10  # timen går over: ned likevel
+    load.charger_amps = 0
+    assert at(57, 2.0) == 0  # starter ikke
+
+
+async def test_possible_shown_without_plan(hass, load_entry, easee, freezer):
+    """«Mulig nå» viser plassen selv når planen ikke vil lade."""
+    load = load_entry.runtime_data.load
+    hass.states.async_set("binary_sensor.arbeidsdag", "on")
+    hass.config_entries.async_update_entry(
+        load_entry, options={**load_entry.options, "charge_mode": "off"}
+    )
+    await hass.async_block_till_done()
+    load = load_entry.runtime_data.load
+    await wait(hass, freezer, 20, 6000)
+    # (10350 - 6000) / 230 = 18,9 A
+    assert load.charger_possible == 18
+    assert state(hass, f"sensor.{P}_ladestrom") is not None
