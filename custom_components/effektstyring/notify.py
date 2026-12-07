@@ -286,6 +286,14 @@ class Notifier:
         self.script_fields[script] = fields
         return fields
 
+    async def _fetch_fields(self, script: str) -> None:
+        """Hent feltene i bakgrunnen. Feiler det (f.eks. en annen integrasjons
+        tjenestebeskrivelse), sendes varselet uten dem og det prøves neste gang."""
+        try:
+            await self.async_script_fields(script)
+        except Exception as err:  # noqa: BLE001 - bare et hjelpemiddel
+            _LOGGER.debug("Kunne ikke lese feltene til %s: %s", script, err)
+
     def _script_call(
         self, title: str, message: str, priority: str, group: str | None = None
     ) -> tuple[str, str, dict[str, Any]] | None:
@@ -316,7 +324,7 @@ class Notifier:
         if fields is None:
             # Feltene er ikke lest ennå: hent dem til neste gang
             self.load.entry.async_create_background_task(
-                self.hass, self.async_script_fields(script), f"{DOMAIN} skriptfelt"
+                self.hass, self._fetch_fields(script), f"{DOMAIN} skriptfelt"
             )
         chosen = (option(OPT_SCRIPT_FIELDS) or {}).get(priority) or {}
         if fields:
