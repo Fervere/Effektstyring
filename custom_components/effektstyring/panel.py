@@ -474,7 +474,7 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
             "min",
             len(f.offs),
             3,
-            note="hvor lenge gulvet står av mellom periodene; brukes til å se når det starter",
+            note="hvor lenge gulvet står av mellom periodene",
         )
         add(
             f"floor_cool:{f.entity_id}",
@@ -484,9 +484,9 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
             "°/t",
             len(f.cools),
             3,
-            note=f"bytter etter {round(f.swap_after.total_seconds() / 60)} min venting"
+            note=f"venter høyst {round(f.max_wait.total_seconds() / 60)} min på tur"
             if f.cool_rate
-            else "bytter etter 30 min venting til det er lært",
+            else "venter høyst 30 min på tur til det er lært",
         )
     vac = c.vacation
     if vac.configured:
@@ -796,8 +796,9 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "setpoint": attrs.get("temperature"),
                 "action": attrs.get("hvac_action"),
                 "vacation": entity_id in c.vacation.applied,
-                # Vanlig settpunkt mens den venter på tur (senket 2 grader)
+                # Den faste temperaturen (også mens den venter, senket 2 grader)
                 "normal": c.floor_alt.normal(entity_id),
+                "waiting": c.floor_alt.waiting(entity_id),
             }
         )
     status = load.tariff_status()

@@ -199,9 +199,9 @@ class Vacation:
             return None
 
     def _setpoint(self, entity_id: str) -> float | None:
-        waiting = self.rotation.floor_alt.normal(entity_id)
-        if waiting is not None:
-            return waiting  # gulvvarmen venter på tur: det vanlige settpunktet
+        fixed = self.rotation.floor_alt.normal(entity_id)
+        if fixed is not None:
+            return fixed  # gulvvarmen: den faste temperaturen, ikke den senkede
         heater = self.rotation.heaters.get(entity_id)
         if heater is not None and heater.managed and heater.normal is not None:
             return heater.normal  # ikke det senkede eller løftede settpunktet

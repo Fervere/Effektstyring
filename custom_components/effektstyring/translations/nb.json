@@ -296,9 +296,9 @@
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
               "alarm_delay": "Avviket må vare så lenge.",
               "fire_temp": "Måler en termostat så mye i over et minutt, slås ovnen i det rommet av og du får en alarm. Den styres igjen når rommet har vært 5 grader under grensen i 10 minutter. 0 slår av.",
-              "floor_alternate": "Hvert gulv lærer hvor lenge det varmer og står av. Ventes ett å starte mens et annet varmer, senkes settpunktet 2 grader litt før og settes tilbake når det andre er ferdig. Luften og hvor tidlig det senkes, følger hvor mye tidene pleier å variere. Starter det likevel, senkes det med en gang. Ingen venter mer enn en time, og ikke hvis gulvet er mer enn 1 grad under settpunktet. Krever effektsensor på minst to gulvvarmer.",
+              "floor_alternate": "Hvert gulv har en fast temperatur: den du velger på siden eller på termostaten. Varmer ett gulv og et annet starter, venter det siste med 2 grader under. Det settes tilbake når det første er ferdig, når det har ventet så lenge at det ventes å ha falt en halv grad (lært, 15–60 min), eller når det er kaldere enn grensen under. Den som har ventet, går først neste gang. Justerer du for hånd, gjelder det, og gulvet senkes ikke før det har varmet ferdig. Krever effektsensor på minst to gulvvarmer.",
               "vent_away": "Settes ned fra hjemme-trinnet til borte-trinnet, og tilbake når noen kommer hjem. Andre trinn røres ikke. Under ferie står den på borte-trinnet.",
-              "floor_max_drop": "Faller gulvet mer enn dette under det vanlige settpunktet mens det venter på tur, får det gå uansett.",
+              "floor_max_drop": "Faller gulvet mer enn dette under den faste temperaturen mens det venter på tur, får det gå uansett.",
               "list_budget_car_w": "Gjelder når «lad nå» er på eller ladeplanen ikke rekker frem, og bilen får mindre enn den vil ha. De varmeste ovnene tas ut først, rolig. Ovner som er under kulde-grensen, slipper inn likevel. Ovnene får plassen tilbake fem minutter etter at bilen har fått nok. 0 slår det av."
             },
             "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."

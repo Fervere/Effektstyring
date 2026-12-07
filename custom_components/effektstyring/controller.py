@@ -1205,11 +1205,14 @@ class RotationController:
 
     async def _floor_step(self, now: datetime, enabled: bool, skip: set[str]) -> None:
         self.floor_alt.cold = float(self.option(OPT_FLOOR_MAX_DROP))
-        before = {e for e in self.floor_alt.floors if self.floor_alt.normal(e)}
+
+        def snap() -> list[tuple[bool, float | None]]:
+            return [(f.waiting, f.normal) for f in self.floor_alt.floors.values()]
+
+        before = snap()
         await self.floor_alt.async_step(now, enabled, skip)
-        after = {e for e in self.floor_alt.floors if self.floor_alt.normal(e)}
-        if before != after:
-            # Senket settpunkt må ikke gå tapt ved omstart
+        if snap() != before:
+            # Fast temperatur og venting må ikke gå tapt ved omstart
             self._save()
 
     def _floor_learned(self, entity_id: str, minutes: float) -> None:
