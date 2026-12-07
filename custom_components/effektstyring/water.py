@@ -60,7 +60,6 @@ from .water_plan import (
     cheapest_hours,
     hours_between,
     profile,
-    spot_prices,
 )
 
 if TYPE_CHECKING:
@@ -479,7 +478,7 @@ class WaterHeater:
         rated_kw = self.rated / 1000
         plan: dict[str, list[str]] = {}
         reasons: dict[str, dict[str, Any]] = {}
-        prices = self._prices() if mode == "spot" else []
+        prices = self._prices(now) if mode == "spot" else []
         if prices:
             need = (
                 self.need("spot")
@@ -494,8 +493,21 @@ class WaterHeater:
                 rated_kw,
                 self.load.hour_limit_used,
             )
-            for i, (start, end) in enumerate(chosen):
+            # Sammenhengende timer blir én blokk, med snittprisen (kr/kWh, alt med)
+            price_at = {e: p for _s, e, p in prices}
+            blocks: list[list[Any]] = []
+            for start, end in chosen:
+                price = price_at.get(end)
+                if blocks and blocks[-1][1] == start:
+                    blocks[-1][1] = end
+                    blocks[-1][2].append(price)
+                else:
+                    blocks.append([start, end, [price]])
+            for i, (start, end, block_prices) in enumerate(blocks):
                 plan[f"spot{i}"] = [start.isoformat(), end.isoformat()]
+                known = [p for p in block_prices if p is not None]
+                if known:
+                    reasons[f"spot{i}"] = {"price": round(sum(known) / len(known), 3)}
         else:
             for block, (start, end) in self._windows(now).items():
                 margin = NIGHT_MARGIN if block == "night" else DAY_MARGIN
@@ -529,10 +541,34 @@ class WaterHeater:
         self.plan_reason = reasons
         self._plan_at = now
 
-    def _prices(self) -> list:
+    def _prices(self, now: datetime) -> list[tuple[datetime, datetime, float]]:
+        """Hele prisen per time (spot + nettleie dag/natt + avgifter), kjente timer.
+
+        Timesnitt av kvarterprisene, så berederen går i hele timer og ikke slås
+        av og på hvert kvarter. Uten nettleien ville en litt lavere spotpris om
+        dagen slått en mye lavere nattpris.
+        """
         source = self.load.rotation.data.get(CONF_SPOT)
-        state = self.load.hass.states.get(source) if source else None
-        return spot_prices(dict(state.attributes)) if state is not None else []
+        if not source or self.load.hass.states.get(source) is None:
+            return []
+        slots = self.load.rotation.slot_prices(
+            now, now + timedelta(hours=36), agreement="spot", known_only=True
+        )
+        hours: dict[datetime, list[tuple[datetime, datetime, float]]] = {}
+        for start, end, price in slots:
+            hours.setdefault(
+                start.replace(minute=0, second=0, microsecond=0), []
+            ).append((start, end, price))
+        out = []
+        for _hour, items in sorted(hours.items()):
+            out.append(
+                (
+                    items[0][0],
+                    items[-1][1],
+                    sum(p for *_, p in items) / len(items),
+                )
+            )
+        return out
 
     def _active_block(self, now: datetime) -> str | None:
         for name, (start, end) in self.plan.items():

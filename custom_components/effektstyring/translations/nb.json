@@ -372,6 +372,7 @@
               "car_step": "Minste endring ladestrøm",
               "cheap_start": "Billige timer fra",
               "cheap_end": "Billige timer til",
+              "plan_price_tolerance": "Like priser innenfor",
               "battery_auto": "Batterikapasitet automatisk",
               "battery_kwh": "Batterikapasitet"
             },
@@ -381,10 +382,11 @@
               "car_step": "Færre kommandoer til Easee-skyen.",
               "cheap_start": "Klokkeslett (time).",
               "cheap_end": "Klokkeslett (time).",
+              "plan_price_tolerance": "Klar til avreise: kvarter som er så mye dyrere enn det dyreste planen trenger, regnes som like billige og tas med. Høyere gir jevnere og lavere strøm (lavere timetopper), lavere gir lading i bare de aller billigste kvarterene. Med Norgespris betyr den lite.",
               "battery_kwh": "Brukes av ladeplanen når den ikke er lært, eller når automatisk er av.",
               "battery_auto": "Lærer batteristørrelsen fra ladinger der batteriet steg minst 20 %. Av: tallet under brukes."
             },
-            "description": "Ladestrømmen følger ledig kapasitet. Smart lader i billige timer, Klar til avreise fordeler ladingen jevnt over de billige timene før avreise, Lad nå lader med det som er ledig."
+            "description": "Ladestrømmen følger ledig kapasitet. Smart lader i billige timer, Klar til avreise lader i de billigste kvarterene før avreise (hele prisen med nettleie), Lad nå lader med det som er ledig."
           },
           "water": {
             "name": "Varmtvannsbereder",

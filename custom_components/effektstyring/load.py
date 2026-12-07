@@ -94,6 +94,7 @@ from .const import (
     OPT_MAX_POWER,
     OPT_MAX_TIER,
     OPT_MIN_SOC,
+    OPT_PLAN_TOLERANCE,
     OPT_RESTORE_DELAY,
     OPT_SHED_DELAY,
     OPT_STABLE_AUTO,
@@ -1305,7 +1306,8 @@ class LoadController:
         car_min = int(self.option(OPT_CAR_MIN))
         car_max = int(self.option(OPT_CAR_MAX))
         slots = self._plan_slots(now, end, voltage, car_min, car_max)
-        chosen = choose_slots(slots, need_kwh * PLAN_MARGIN)
+        tolerance = float(self.option(OPT_PLAN_TOLERANCE)) / 100
+        chosen = choose_slots(slots, need_kwh * PLAN_MARGIN, tolerance)
         if not chosen and need_kwh > 0:
             chosen = slots
         hours = sum((e - s).total_seconds() for s, e, *_ in chosen) / 3600

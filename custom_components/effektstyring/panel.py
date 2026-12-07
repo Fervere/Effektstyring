@@ -993,6 +993,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "temperature": load.water.temperature,
             "mode": load.water.option(OPT_WATER_MODE),
             "plan": load.water.plan,
+            "plan_reason": load.water.plan_reason,
             "needs": {
                 k: round(load.water.need(k).total_seconds() / 60)
                 for k in ("night", "day", "spot")

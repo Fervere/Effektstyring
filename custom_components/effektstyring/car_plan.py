@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-PRICE_TOLERANCE = 0.05  # kr/kWh: så like priser regnes som like
+PRICE_TOLERANCE = 0.05  # kr/kWh: så like priser regnes som like (innstilling)
 
 
 Slot = tuple[datetime, datetime, float, float]  # start, slutt, kr/kWh, kW bilen får

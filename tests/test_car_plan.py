@@ -132,3 +132,62 @@ async def test_attribute_only_changes_written_once_a_minute(
     for _ in range(18):  # 3 minutter, bilen lader så attributtene endres
         await tick(hass, freezer, 10, 3000, 16)
     assert 1 <= len(writes) <= 4
+
+
+async def test_water_spot_plan_counts_grid_tariff(hass, full_entry, freezer):  # noqa: F811
+    """Bereder på spot: nattens lave nettleie slår en litt lavere spotpris om dagen."""
+    freezer.move_to("2026-12-03 15:00:00+01:00")
+    now = dt_util.utcnow()
+
+    def day(start: datetime, values: dict[range, float]) -> list[dict]:
+        local = dt_util.as_local(start).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        out = []
+        for hour in range(24):
+            begin = local + timedelta(hours=hour)
+            value = next((v for r, v in values.items() if hour in r), 0.80)
+            out.append(
+                {
+                    "start": begin.isoformat(),
+                    "end": (begin + timedelta(hours=1)).isoformat(),
+                    "value": value,
+                }
+            )
+        return out
+
+    # Spot (uten mva): kl. 16-18 i dag 0,50, natt 0,55. Nettleie dag 32, natt 17 øre.
+    hass.states.async_set(
+        "sensor.nordpool",
+        "0.8",
+        {
+            "unit_of_measurement": "NOK/kWh",
+            "raw_today": day(now, {range(16, 18): 0.50, range(22, 24): 0.55}),
+            "raw_tomorrow": day(now + timedelta(days=1), {range(0, 6): 0.55}),
+        },
+    )
+    hass.config_entries.async_update_entry(
+        full_entry, data={**full_entry.data, "spot_sensor": "sensor.nordpool"}
+    )
+    await hass.config_entries.async_reload(full_entry.entry_id)
+    await hass.async_block_till_done()
+    water = full_entry.runtime_data.load.water
+    prices = water._prices(dt_util.utcnow())
+    assert prices and all(
+        (e - s) <= timedelta(hours=1) for s, e, _ in prices
+    )  # hele timer
+    by_hour = {dt_util.as_local(s).hour: p for s, _e, p in prices}
+    # Natt er billigst totalt selv om spotprisen er høyere
+    assert by_hour[23] < by_hour[16]
+    cheapest = min(by_hour, key=by_hour.get)
+    assert cheapest in (22, 23, 0, 1, 2, 3, 4, 5)
+    # Planen: sammenhengende timer blir én blokk med snittpris
+    water._make_plan(dt_util.utcnow(), "spot")
+    blocks = [v for k, v in water.plan.items() if k.startswith("spot")]
+    assert blocks
+    starts = [dt_util.as_local(dt_util.parse_datetime(b[0])).hour for b in blocks]
+    assert all(h in (22, 23, 0, 1, 2, 3, 4, 5) for h in starts)
+    assert len(blocks) == len({b[0] for b in blocks})
+    for i, (_a, b) in enumerate(sorted(blocks)[:-1]):
+        assert b != sorted(blocks)[i + 1][0]  # ingen tilstøtende blokker
+    assert all("price" in r for r in water.plan_reason.values())

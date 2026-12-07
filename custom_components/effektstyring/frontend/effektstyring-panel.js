@@ -415,6 +415,15 @@ class EffektstyringPanel extends HTMLElement {
         this._tlMore = false;
         this._schedule(true);
         break;
+      case "learn-filter":
+        this._learnFilter = data.value;
+        this._learnMore = false;
+        this._schedule(true);
+        break;
+      case "learn-more":
+        this._learnMore = true;
+        this._schedule(true);
+        break;
       case "tl-more":
         this._tlMore = true;
         this._schedule(true);
@@ -1160,7 +1169,32 @@ class EffektstyringPanel extends HTMLElement {
       icon = off ? "mdi:power-plug-off" : ready === false ? "mdi:alert" : "mdi:calendar-check";
       text = `${hours} ${when} ${verdict}`;
     }
-    return `<div class="plan ${cls}"><ha-icon icon="${icon}"></ha-icon><div>${esc(text)}</div></div>`;
+    return `<div class="plan ${cls}"><ha-icon icon="${icon}"></ha-icon><div>${esc(text)}${this._planStrip(plan)}</div></div>`;
+  }
+
+  // Stripe fra nå til avreise: periodene planen lader i
+  _planStrip(plan) {
+    const end = plan.departure ? Date.parse(plan.departure) : NaN;
+    const now = Date.now();
+    if (!plan.periods?.length || !(end > now)) return "";
+    const span = end - now;
+    const pct = (t) => Math.max(0, Math.min(100, ((t - now) / span) * 100));
+    const bars = plan.periods
+      .map(([a, b]) => {
+        const left = pct(Date.parse(a));
+        const width = pct(Date.parse(b)) - left;
+        return width > 0 ? `<i style="left:${left.toFixed(2)}%;width:${Math.max(width, 0.8).toFixed(2)}%" title="${clock(new Date(a))}–${clock(new Date(b))}"></i>` : "";
+      })
+      .join("");
+    // Merker for hver tredje hele time
+    const ticks = [];
+    const first = new Date(now);
+    first.setMinutes(0, 0, 0);
+    for (let t = first.getTime() + 3600000; t < end; t += 3600000) {
+      const h = new Date(t).getHours();
+      if (h % 3 === 0 && pct(t) < 90) ticks.push(`<small style="left:${pct(t).toFixed(2)}%">${String(h).padStart(2, "0")}</small>`);
+    }
+    return `<div class="plan-strip" aria-label="Ladeplan til avreise"><div class="ps-bar">${bars}</div><div class="ps-ticks">${ticks.join("")}<small class="end" style="left:100%">${clock(new Date(end))}</small></div></div>`;
   }
 
   _numberInput(entity, label, unit) {
@@ -2392,15 +2426,16 @@ class EffektstyringPanel extends HTMLElement {
       .filter(([, [, end]]) => new Date(end).getTime() > now)
       .sort((a, b) => new Date(a[1][0]) - new Date(b[1][0]))
       .map(([name, [start, end]]) => {
-        const label = name === "night" ? "Natt" : name === "day" ? "Dag" : "Billig time";
+        const label = name === "night" ? "Natt" : name === "day" ? "Dag" : "Billigst";
         const active = new Date(start).getTime() <= now;
-        return `<span class="wblock ${active ? "now" : ""}"><b>${label}</b> ${hm(start)}–${hm(end)}</span>`;
+        const price = w.plan_reason?.[name]?.price;
+        return `<span class="wblock ${active ? "now" : ""}"><b>${label}</b> ${hm(start)}–${hm(end)}${price !== undefined && price !== null ? ` · ${fmt(price, 2)} kr` : ""}</span>`;
       })
       .join("");
     const learned = (k) => (w.learned?.[k] ? `${dur(w.needs[k])}` : "lærer");
     const info =
       w.mode === "spot"
-        ? `Behov per døgn: ${learned("spot")}`
+        ? `Behov per døgn: ${learned("spot")} · pris med nettleie og avgifter`
         : `Lært: natt ${learned("night")} · dag ${w.learned?.day ? dur(w.needs.day) : "sjekkes"} (klar kl. ${fmt(w.day_end, 0)})`;
     return `<div class="wplan">${blocks || `<span class="muted">Ingen plan ennå</span>`}</div>
       <div class="muted small">${info}${w.last_full ? ` · sist full ${hm(w.last_full)}` : ""}</div>`;
@@ -2694,8 +2729,12 @@ class EffektstyringPanel extends HTMLElement {
       .map(([block, r]) => {
         const p = (w.plan || {})[block];
         if (!p) return "";
+        const when = `${clock(new Date(p[0]))}–${clock(new Date(p[1]))}`;
+        if (block.startsWith("spot")) {
+          return r.price !== undefined && r.price !== null ? `<li><b>Billigst ${when}</b>: snitt ${fmt(r.price, 2)} kr/kWh med nettleie og avgifter.</li>` : "";
+        }
         const name = block === "night" ? "Natt" : "Dag";
-        return `<li><b>${name} ${clock(new Date(p[0]))}–${clock(new Date(p[1]))}</b>: huset bruker ${fmt(r.at_block, 1, "kWh/t")} her, mot ${fmt(r.busiest, 1, "kWh/t")} kl. ${String(r.busiest_hour).padStart(2, "0")}.</li>`;
+        return `<li><b>${name} ${when}</b>: huset bruker ${fmt(r.at_block, 1, "kWh/t")} her, mot ${fmt(r.busiest, 1, "kWh/t")} kl. ${String(r.busiest_hour).padStart(2, "0")}.</li>`;
       })
       .join("");
     return `<section class="card">
@@ -2765,7 +2804,14 @@ class EffektstyringPanel extends HTMLElement {
 
   _learnLog(e) {
     const icon = { water: "mdi:water-boiler", heaters: "mdi:radiator", charging: "mdi:ev-station", meter: "mdi:meter-electric-outline", floors: "mdi:heating-coil", vacation: "mdi:beach" };
-    const items = (e.learning.events || []).slice(0, 60);
+    const names = { all: "Alle", water: "Bereder", heaters: "Ovner", floors: "Gulv", charging: "Lading", vacation: "Ferie", meter: "Måler" };
+    const events = e.learning.events || [];
+    const present = new Set(events.map((i) => i.area));
+    const filters = Object.entries(names).filter(([k]) => k === "all" || present.has(k));
+    const filter = present.has(this._learnFilter) ? this._learnFilter : "all";
+    const matching = events.filter((i) => filter === "all" || i.area === filter);
+    const items = matching.slice(0, this._learnMore ? 200 : 30);
+    const chips = filters.length > 2 ? `<div class="segmented small">${filters.map(([k, v]) => `<button class="${k === filter ? "on" : ""}" data-action="learn-filter" data-value="${k}">${v}</button>`).join("")}</div>` : "";
     const val = (v, unit) => (v === null || v === undefined ? "" : unit === "min" ? (v >= 60 ? `${Math.floor(v / 60)} t ${String(Math.round(v % 60)).padStart(2, "0")} min` : `${Math.round(v)} min`) : unit === "W" ? kw(v) : fmt(v, unit === "A" ? 0 : 2, unit));
     const rows = items
       .map((i) => {
@@ -2775,8 +2821,9 @@ class EffektstyringPanel extends HTMLElement {
       })
       .join("");
     return `<section class="card wide">
-      <header><ha-icon icon="mdi:history"></ha-icon><h2>Endringer</h2><span class="muted">nyest først</span></header>
+      <header><ha-icon icon="mdi:history"></ha-icon><h2>Endringer</h2><span class="muted">nyest først · ${matching.length}</span><span class="spacer"></span>${chips}</header>
       ${rows ? `<ul class="learn-log">${rows}</ul>` : `<div class="nodata">Ingen endringer ennå.</div>`}
+      ${matching.length > items.length ? `<button class="text-btn" data-action="learn-more">Vis alle ${matching.length}</button>` : ""}
     </section>`;
   }
 
@@ -3743,6 +3790,13 @@ const CSS = `
 .plan { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--es-line); font-size: 13px; }
 .plan.ok { background: color-mix(in srgb, var(--es-ok) 14%, transparent); }
 .plan.bad { background: color-mix(in srgb, var(--es-bad) 14%, transparent); }
+.plan > div { flex: 1; min-width: 0; }
+.plan-strip { margin-top: 8px; }
+.ps-bar { position: relative; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); overflow: hidden; }
+.ps-bar i { position: absolute; top: 0; bottom: 0; background: var(--es-car); border-radius: 3px; }
+.ps-ticks { position: relative; height: 14px; margin-top: 2px; }
+.ps-ticks small { position: absolute; transform: translateX(-50%); font-size: 10px; color: var(--es-muted); font-variant-numeric: tabular-nums; }
+.ps-ticks small.end { transform: translateX(-100%); font-weight: 500; color: var(--primary-text-color); }
 .plan ha-icon { --mdc-icon-size: 20px; flex: none; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 16px; }
 .controls.column { flex-direction: column; align-items: stretch; }

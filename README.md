@@ -134,7 +134,9 @@ margin). Ble den ikke full, blir blokken 30 min lengre. Tid den er koblet ut av 
 
 **Spotpris** legger det samme behovet (driftstid per døgn) i de billigste timene fra spotpris-sensorens
 `raw_today`/`raw_tomorrow` (Nord Pool fra HACS), og unngår timer der huset pluss berederen ville gått over
-timesgrensen. Uten timepriser oppfører den seg som Smart.
+timesgrensen. Prisen er hele prisen per time: spot (timesnitt av kvarterene), påslag, nettleie dag/natt,
+avgifter og strømstøtte. Da slår en lav nattleie en litt lavere spotpris om dagen. Sammenhengende timer blir én
+blokk, og panelet viser snittprisen for hver. Uten timepriser oppfører den seg som Smart.
 
 Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen og til analysen som kommer.
 ### Strømpris
@@ -390,14 +392,16 @@ Lademodus **Klar til avreise** lader til *Lad til* % innen `time.effektstyring_a
 - lader i de billigste kvarterene før avreise, regnet med hele prisen med avtalen din (spot, Norgespris eller
   fastpris) pluss nettleie dag/natt. Med Norgespris er energiprisen lik, så alle nattkvarterene koster det samme
   og ladingen spres jevnt over natten fra kl. 22. Med spotpris velges de billigste kvarterene fra Nord Pool-sensoren
-- kvarter som er innenfor 5 øre/kWh av det dyreste som trengs, tas med. Da lades det med lavere strøm over lengre
-  tid, som gir lavere timetopper (kapasitetsleddet) for noen få øre ekstra
+- kvarter som er innenfor **Like priser innenfor** (Innstillinger → Billading, standard 5 øre/kWh) av det dyreste
+  som trengs, tas med. Da lades det med lavere strøm over lengre tid, som gir lavere timetopper (kapasitetsleddet)
+  for noen få øre ekstra. 0 gir lading bare i de aller billigste kvarterene
 - med timesgrense regner planen bare med plassen grensen gir etter husets vanlige forbruk den timen
 - rekker ikke de billige kvarterene, tas de nest billigste med, så bilen blir klar til avreise
 - jevn strøm over de valgte kvarterene, med 10 % margin og minst 6 A. Et kvarter som er påbegynt, lades ferdig
 - planen endres bare når den nye verdien er minst 2 A unna, så strømmen ikke hopper opp og ned med ovnene
 
-Panelet viser periodene, snittprisen, når ladingen starter og når den blir ferdig etter planen.
+Panelet viser periodene, snittprisen, når ladingen starter, når den blir ferdig etter planen og en stripe fra nå
+til avreise med periodene planen lader i.
 
 Laststyringen kan fortsatt ta ned strømmen, men en lav og jevn plan ligger som regel godt under det som er
 ledig. Uten kjent batterinivå lader den som i Smart-modus.

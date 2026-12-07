@@ -372,6 +372,7 @@
               "car_step": "Minimum current change",
               "cheap_start": "Cheap hours from",
               "cheap_end": "Cheap hours until",
+              "plan_price_tolerance": "Equal prices within",
               "battery_auto": "Battery capacity automatic",
               "battery_kwh": "Battery capacity"
             },
@@ -381,6 +382,7 @@
               "car_step": "Fewer commands to the Easee cloud.",
               "cheap_start": "Hour of day.",
               "cheap_end": "Hour of day.",
+              "plan_price_tolerance": "Ready by departure: quarters this much dearer than the dearest one the plan needs count as equally cheap and are included. Higher gives a lower, steadier current (lower hourly peaks); lower charges only in the very cheapest quarters. With Norgespris it matters little.",
               "battery_kwh": "Used by the charge plan when not learned, or when automatic is off.",
               "battery_auto": "Learns the battery size from sessions where the battery rose at least 20 %. Off: the number below is used."
             },

@@ -919,15 +919,22 @@ class RotationController:
         return result
 
     def slot_prices(
-        self, start: datetime, end: datetime
+        self,
+        start: datetime,
+        end: datetime,
+        agreement: str | None = None,
+        known_only: bool = False,
     ) -> list[tuple[datetime, datetime, float]]:
         """Hele prisen (kr/kWh) per kvarter fra start til end, med avtalen din.
 
-        Spotavtale: Nord Pool-prisene for hvert kvarter (snittet der de mangler).
-        Norgespris og fastpris: lik energipris, så det er nettleien (dag/natt)
-        som skiller.
+        Spotavtale: Nord Pool-prisene for hvert kvarter (snittet der de mangler,
+        eller hoppes over med known_only). Norgespris og fastpris: lik
+        energipris, så det er nettleien (dag/natt) som skiller.
+        agreement: regn med en annen avtale enn den valgte (berederens spotmodus).
         """
         settings = self.price_settings()
+        if agreement is not None:
+            settings.agreement = agreement
         spot: list[tuple[datetime, datetime, float]] = []
         scale = 1.0
         if settings.agreement == "spot":
@@ -954,11 +961,11 @@ class RotationController:
             if settings.agreement == "spot":
                 while i < len(spot) and spot[i][1] <= moment:
                     i += 1
-                raw = (
-                    spot[i][2] * scale
-                    if i < len(spot) and spot[i][0] <= moment
-                    else fallback
-                )
+                found = i < len(spot) and spot[i][0] <= moment
+                if known_only and not found:
+                    moment = boundary
+                    continue
+                raw = spot[i][2] * scale if found else fallback
                 if raw is None:
                     total = price(settings, 0.0, night).total
                 elif total_spot:

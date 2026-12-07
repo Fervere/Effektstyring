@@ -61,6 +61,7 @@ OPT_RESTORE_DELAY = "restore_delay"
 OPT_SHED_DELAY = "shed_delay"
 OPT_CAR_MIN = "car_min_amps"
 OPT_CAR_MAX = "car_max_amps"
+OPT_PLAN_TOLERANCE = "plan_price_tolerance"  # øre/kWh: så like priser regnes som like
 OPT_CAR_STEP = "car_step"
 OPT_CHEAP_START = "cheap_start"
 OPT_CHEAP_END = "cheap_end"
@@ -106,6 +107,7 @@ DEFAULTS.update(
         OPT_SHED_DELAY: 10.0,
         OPT_CAR_MIN: 6.0,
         OPT_CAR_MAX: 32.0,
+        OPT_PLAN_TOLERANCE: 5.0,
         OPT_CAR_STEP: 1.0,
         OPT_CHEAP_START: 22.0,
         OPT_CHEAP_END: 6.0,
