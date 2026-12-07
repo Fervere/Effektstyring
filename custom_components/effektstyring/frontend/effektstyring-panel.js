@@ -2218,6 +2218,44 @@ class EffektstyringPanel extends HTMLElement {
     </section>`;
   }
 
+  // Læring: traff «Klar til avreise»? Én rad per tur
+  _planLogCard(e) {
+    const p = e.learning?.plan_log;
+    if (!p) return "";
+    const day = (iso) => new Date(iso).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" });
+    const kr = (v) => (v === null || v === undefined ? "–" : fmt(v, 2));
+    const why = { departure: "avreise", disconnected: "koblet fra", mode: "annen lademodus" };
+    const rows = (p.trips || [])
+      .slice(0, 14)
+      .map((t) => {
+        const status = t.ready
+          ? `<span class="chip ok">Klar${t.done_at ? ` ${clock(new Date(t.done_at))}` : ""}</span>`
+          : `<span class="chip bad" title="Nådde ${fmt(t.soc_end, 0, "%")} av ${fmt(t.target, 0, "%")}">Ikke klar</span>`;
+        const saved = t.saved === null || t.saved === undefined ? "" : `<small class="${t.saved >= 0 ? "ok-text" : "bad-text"}">${t.saved >= 0 ? "spart" : "dyrere"} ${fmt(Math.abs(t.saved), 0, "kr")}</small>`;
+        return `<tr><td>${esc(day(t.departure))}<small class="muted block">${esc(why[t.reason] || t.reason)} ${clock(new Date(t.end))}</small></td><td class="num">${fmt(t.soc_start, 0)} → ${fmt(t.soc_end, 0)} %<small class="muted block">mål ${fmt(t.target, 0, "%")}</small></td><td class="num">${fmt(t.kwh, 1, "kWh")}</td><td class="num">${kr(t.price)}<small class="muted block">straks ${kr(t.now_price)}</small></td><td class="num">${t.cost !== null && t.cost !== undefined ? fmt(t.cost, 0, "kr") : "–"}${saved}</td><td>${status}</td></tr>`;
+      })
+      .join("");
+    const c = p.current;
+    const current = c
+      ? `<div class="plan-now"><ha-icon icon="mdi:progress-clock"></ha-icon><span>Pågår: ${fmt(c.soc_start, 0)} → ${fmt(c.soc, 0)} % av ${fmt(c.target, 0, "%")}, ${fmt(c.kwh, 1, "kWh")} så langt, avreise ${day(c.departure)} ${clock(new Date(c.departure))}${c.done_at ? ` · ferdig ${clock(new Date(c.done_at))}` : ""}</span></div>`
+      : "";
+    const share = p.count ? Math.round((p.ready / p.count) * 100) : null;
+    return `<section class="card wide">
+      <header><ha-icon icon="mdi:calendar-check"></ha-icon><h2>Ladeplan: traff den?</h2><span class="muted">${p.count ? `siste ${p.count} turer` : ""}</span>${this._infoTip("Én rad per tur med «Klar til avreise»: fra bilen er koblet til i planmodus til avreise, til den kobles fra eller til lademodus endres. «Pris» er snittet ladingen faktisk kostet (hele prisen i hvert øyeblikk). «Straks» er snittet om bilen hadde ladet for fullt fra den ble koblet til. «Spart» er forskjellen ganget med kWh.")}</header>
+      <div class="stats">
+        <div><span>Klar til avreise</span><b>${p.count ? `${p.ready} av ${p.count}` : "–"}</b><small>${share !== null ? `${share} %` : "ingen turer ennå"}</small></div>
+        <div><span>Spart mot å lade straks</span><b>${p.saved !== null && p.saved !== undefined ? fmt(p.saved, 0, "kr") : "–"}</b><small>sum for turene</small></div>
+        <div><span>Ladet</span><b>${fmt(p.kwh, 0, "kWh")}</b><small>sum for turene</small></div>
+      </div>
+      ${current}
+      ${
+        rows
+          ? `<div class="cs-table-wrap"><table class="cs-table"><thead><tr><th>Avreise</th><th class="num">Batteri</th><th class="num">Ladet</th><th class="num">Pris kr/kWh</th><th class="num">Kostnad</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+          : `<div class="nodata">Første tur kommer når «Klar til avreise» har vært på frem til avreise.</div>`
+      }
+    </section>`;
+  }
+
   _batteryCard(e, withForget = false) {
     const b = e.learning?.charging?.battery;
     if (!b) return "";
@@ -2584,6 +2622,7 @@ class EffektstyringPanel extends HTMLElement {
       this._learnHeaters(e),
       this._coolingCard(e),
       e.learning.charging ? this._tuningCard(e, true) : "",
+      this._planLogCard(e),
       e.learning.charging ? this._batteryCard(e, true) : "",
       this._learnMeter(e),
       this._learnProfile(e),
@@ -3645,6 +3684,10 @@ const CSS = `
 .lbar .full.night, .legend .sw-full { background: var(--es-ok); }
 .lbar .full.day, .lbar .full.spot, .legend .sw-day { background: color-mix(in srgb, var(--es-ok) 55%, transparent); }
 .lbar .short, .legend .sw-short { background: var(--es-warn); }
+.plan-now { display: flex; gap: 8px; align-items: center; margin: 12px 0 4px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--es-car) 12%, transparent); font-size: 13px; --mdc-icon-size: 18px; }
+small.block { display: block; font-size: 11px; }
+.ok-text { display: block; font-size: 11px; color: var(--es-ok); }
+.bad-text { display: block; font-size: 11px; color: var(--es-bad); }
 .why { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--es-muted); }
 .why b { color: var(--primary-text-color); font-weight: 500; }
 .dev-bars { position: relative; display: flex; gap: 2px; height: 70px; margin-top: 10px; border-top: 1px dashed transparent; }

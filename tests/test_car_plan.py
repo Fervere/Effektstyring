@@ -191,3 +191,150 @@ async def test_water_spot_plan_counts_grid_tariff(hass, full_entry, freezer):  #
     for i, (_a, b) in enumerate(sorted(blocks)[:-1]):
         assert b != sorted(blocks)[i + 1][0]  # ingen tilstøtende blokker
     assert all("price" in r for r in water.plan_reason.values())
+
+
+# ------------------------------------------------------------------ traff planen?
+
+
+def test_plan_log_trip_ready_and_saved():
+    from custom_components.effektstyring.plan_log import PlanLog
+
+    log = PlanLog()
+    dep = T0 + timedelta(hours=11)
+    common = {"active": True, "connected": True, "target": 80.0, "departure": dep}
+    log.update(
+        T0,
+        soc=50.0,
+        need_kwh=26.0,
+        planned_price=0.8,
+        now_price=1.2,
+        kwh=0,
+        price=None,
+        **common,
+    )
+    # Lader 26 kWh til 0,80 kr
+    for i in range(1, 27):
+        log.update(
+            T0 + timedelta(minutes=10 * i),
+            soc=50.0 + i,
+            need_kwh=26.0 - i,
+            planned_price=0.8,
+            now_price=1.0,
+            kwh=1.0,
+            price=0.8,
+            **common,
+        )
+    assert log.trip["done_at"] is not None
+    done = log.update(
+        dep,
+        soc=80.0,
+        need_kwh=0,
+        planned_price=None,
+        now_price=None,
+        kwh=0,
+        price=None,
+        **common,
+    )
+    assert done["ready"] and done["reason"] == "departure"
+    assert done["kwh"] == pytest.approx(26.0)
+    assert done["price"] == pytest.approx(0.8)
+    assert done["now_price"] == 1.2  # fra starten
+    assert done["saved"] == pytest.approx(0.4 * 26)
+    # Rett etter avreise: planen peker fortsatt på samme avreise, ingen ny tur
+    log.update(
+        dep + timedelta(seconds=10),
+        soc=80.0,
+        need_kwh=0,
+        planned_price=None,
+        now_price=None,
+        kwh=0,
+        price=None,
+        **common,
+    )
+    assert log.trip is None
+    s = log.summary()
+    assert s["count"] == 1 and s["ready"] == 1 and s["saved"] == pytest.approx(10.4)
+
+
+def test_plan_log_disconnected_early_not_ready():
+    from custom_components.effektstyring.plan_log import PlanLog
+
+    log = PlanLog()
+    dep = T0 + timedelta(hours=11)
+    args = {
+        "target": 80.0,
+        "departure": dep,
+        "planned_price": None,
+        "now_price": None,
+        "price": 1.0,
+    }
+    log.update(T0, active=True, connected=True, soc=40.0, need_kwh=30.0, kwh=0, **args)
+    log.update(
+        T0 + timedelta(hours=1),
+        active=True,
+        connected=True,
+        soc=50.0,
+        need_kwh=22.0,
+        kwh=8.0,
+        **args,
+    )
+    done = log.update(
+        T0 + timedelta(hours=2),
+        active=True,
+        connected=False,
+        soc=50.0,
+        need_kwh=22.0,
+        kwh=0,
+        **args,
+    )
+    assert done["reason"] == "disconnected" and not done["ready"]
+    assert done["cost"] == pytest.approx(8.0)
+    assert done["saved"] is None
+
+
+def test_plan_log_nothing_to_do_is_not_a_trip():
+    from custom_components.effektstyring.plan_log import PlanLog
+
+    log = PlanLog()
+    dep = T0 + timedelta(hours=11)
+    args = {
+        "target": 80.0,
+        "departure": dep,
+        "planned_price": None,
+        "now_price": None,
+        "price": None,
+    }
+    log.update(T0, active=True, connected=True, soc=80.0, need_kwh=0.0, kwh=0, **args)
+    assert (
+        log.update(
+            dep, active=True, connected=True, soc=80.0, need_kwh=0, kwh=0, **args
+        )
+        is None
+    )
+    assert log.trips == []
+
+
+async def test_plan_log_records_trip(hass, full_entry, easee, freezer):  # noqa: F811
+    """Planmodus fra kveld til avreise gir én rad i loggen."""
+    freezer.move_to("2026-12-03 21:00:00+01:00")
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "charge_mode": "plan", "target_soc": 60},
+    )
+    await hass.async_block_till_done()
+    load = full_entry.runtime_data.load
+    await tick(hass, freezer)
+    await tick(hass, freezer, 10, 3000, 16)
+    assert load.plan_log.trip is not None
+    assert load.plan_log.trip["now_price"] is not None
+    hass.states.async_set("sensor.soc", "60", {"unit_of_measurement": "%"})
+    freezer.move_to("2026-12-04 07:00:05+01:00")
+    await tick(hass, freezer)
+    await tick(hass, freezer)
+    assert len(load.plan_log.trips) == 1
+    trip = load.plan_log.trips[0]
+    assert trip["ready"] and trip["reason"] == "departure"
+    assert (
+        load.plan_log.trip is None
+        or load.plan_log.trip["departure"] > trip["departure"]
+    )

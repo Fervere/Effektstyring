@@ -403,6 +403,12 @@ Lademodus **Klar til avreise** lader til *Lad til* % innen `time.effektstyring_a
 Panelet viser periodene, snittprisen, når ladingen starter, når den blir ferdig etter planen og en stripe fra nå
 til avreise med periodene planen lader i.
 
+**Traff planen?** Læring-fanen har en tabell med én rad per tur med *Klar til avreise* (fra bilen er koblet til i
+planmodus til avreise, til den kobles fra eller til lademodus endres): batterinivå før og etter mot målet, kWh, snittprisen
+ladingen faktisk kostet, snittprisen om den hadde ladet for fullt med en gang («straks»), kostnad, hva planen sparte og
+om bilen var klar (med klokkeslett den ble ferdig). Øverst står hvor mange turer som var klare, og sum spart. De siste 30
+turene lagres, og tidslinjen får en linje ved hver avreise.
+
 Laststyringen kan fortsatt ta ned strømmen, men en lav og jevn plan ligger som regel godt under det som er
 ledig. Uten kjent batterinivå lader den som i Smart-modus.
 

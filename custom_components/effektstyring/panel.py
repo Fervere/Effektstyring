@@ -668,6 +668,7 @@ def _learning_info(c: Any) -> dict[str, Any]:
             "enabled": bool(c.option(OPT_FLOOR_ALTERNATE)),
         },
         "events": events[:200],
+        "plan_log": load.plan_log.summary() if load.charger else None,
         "days": c.learn.days,
         "meter_days": {
             d: [round(v[0], 2), round(v[1], 2)] for d, v in c.learn.meter_days.items()

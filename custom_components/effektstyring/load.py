@@ -110,6 +110,7 @@ from .cost import CostTracker
 from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
 from .notify import Notifier
+from .plan_log import PlanLog
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import (
     TariffStatus,
@@ -197,6 +198,20 @@ REASONS = [
 ]
 
 
+def _straight_price(slots: list[Slot], need_kwh: float) -> float | None:
+    """Snittpris om bilen ladet for fullt fra nå til den var ferdig."""
+    if need_kwh <= 0 or not slots:
+        return None
+    energy = cost = 0.0
+    for start, end, price, kw in slots:
+        add = min((end - start).total_seconds() / 3600 * kw, need_kwh - energy)
+        energy += add
+        cost += add * price
+        if energy >= need_kwh:
+            break
+    return round(cost / energy, 3) if energy > 0 else None
+
+
 def _times(values: Any) -> list[datetime]:
     """ISO-tider fra lagring; ugyldige hoppes over."""
     out = []
@@ -281,6 +296,8 @@ class LoadController:
         self.plan: dict[str, Any] = {}
         self._plan_amps: int | None = None
         self._plan_slot: Slot | None = None  # kvarteret planen lader i nå
+        self._plan_now_price: float | None = None  # snitt om den ladet med en gang
+        self.plan_log = PlanLog()
         self._tier: int | None = None
         self._tier_month: str | None = None
         self._warned_hour: str | None = None
@@ -362,6 +379,7 @@ class LoadController:
             self.stats.restore(stored.get("stats", {}))
             self.session_kwh = stored.get("session_kwh", 0.0)
             self.battery.restore(stored.get("battery"))
+            self.plan_log.restore(stored.get("plan_log"))
             self._tier = stored.get("tier")
             self._tier_month = stored.get("tier_month")
             self.comfort.restore(stored.get("comfort", {}))
@@ -519,6 +537,7 @@ class LoadController:
             "stats": self.stats.as_dict(),
             "session_kwh": self.session_kwh,
             "battery": self.battery.as_dict(),
+            "plan_log": self.plan_log.as_dict(),
             "tier": self._tier,
             "order_first": self._order_first,
             "tier_month": self._tier_month,
@@ -1308,6 +1327,7 @@ class LoadController:
         slots = self._plan_slots(now, end, voltage, car_min, car_max)
         tolerance = float(self.option(OPT_PLAN_TOLERANCE)) / 100
         chosen = choose_slots(slots, need_kwh * PLAN_MARGIN, tolerance)
+        self._plan_now_price = _straight_price(slots, need_kwh)
         if not chosen and need_kwh > 0:
             chosen = slots
         hours = sum((e - s).total_seconds() for s, e, *_ in chosen) / 3600
@@ -2346,11 +2366,14 @@ class LoadController:
         seconds = (now - last).total_seconds()
         if not 0 < seconds <= 300:
             return
+        kwh = 0.0
         if car_w > CAR_CHARGING_W:
             self._hour_charge_s += seconds
             kwh = car_w * seconds / 3_600_000
             self.session_kwh += kwh
             self.stats.add("car_kwh", kwh)
+        if self.charger and self.soc_source:
+            self._track_plan(now, kwh)
         if self.water.configured and self.water.running:
             self.stats.add("water_hours", seconds / 3600)
         for heater in self.rotation.heaters.values():
@@ -2362,6 +2385,34 @@ class LoadController:
                 and heater.power >= heater.max_power * STRUGGLE_SHARE
             ):
                 self.stats.struggle(heater.entity_id, seconds)
+
+    def _track_plan(self, now: datetime, kwh: float) -> None:
+        """Før loggen over hvordan ladeplanen traff (Læring-fanen)."""
+        departure = self.plan.get("departure")
+        finished = self.plan_log.update(
+            now,
+            active=self.option(OPT_CHARGE_MODE) == "plan",
+            connected=self.car_connected,
+            soc=self.soc,
+            target=float(self.option(OPT_TARGET_SOC)),
+            departure=dt_util.parse_datetime(departure) if departure else None,
+            need_kwh=self.plan.get("need_kwh"),
+            planned_price=self.plan.get("price"),
+            now_price=self._plan_now_price,
+            kwh=kwh,
+            price=self.price if kwh > 0 else None,
+        )
+        if finished is None:
+            return
+        soc = finished["soc_end"]
+        at = f" ({soc:.0f} %)" if soc is not None else ""
+        text = (
+            f"Ladeplan: klar til avreise{at}"
+            if finished["ready"]
+            else f"Ladeplan: ikke klar til avreise{at}, mål {finished['target']:.0f} %"
+        )
+        self.timeline.add("charge_stop", text)
+        self._save(urgent=True)
 
     # ------------------------------------------------------------------ varsler
 
