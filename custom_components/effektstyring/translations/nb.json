@@ -80,14 +80,16 @@
           "water_power": "Berederens effekt",
           "water_temp": "Vanntemperatur",
           "comfort_entity": "Varmepumpe (komfortplan)",
-          "setback_entities": "Nattsenk mens bilen lader"
+          "setback_entities": "Nattsenk mens bilen lader",
+          "outdoor_temp": "Utetemperatur"
         },
         "data_description": {
           "water_heater": "Bryter, water_heater eller climate. Kobles ut før ovnene.",
           "water_power": "Valgfri. Gir driftstid og lært effekt.",
           "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
           "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
-          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres."
+          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres.",
+          "outdoor_temp": "Valgfri. Brukes til å lære varmetapet. Uten den brukes uteluftsensoren til ventilasjonen."
         }
       },
       "reconfigure": {
@@ -178,14 +180,16 @@
           "water_power": "Berederens effekt",
           "water_temp": "Vanntemperatur",
           "comfort_entity": "Varmepumpe (komfortplan)",
-          "setback_entities": "Nattsenk mens bilen lader"
+          "setback_entities": "Nattsenk mens bilen lader",
+          "outdoor_temp": "Utetemperatur"
         },
         "data_description": {
           "water_heater": "Bryter, water_heater eller climate. Kobles ut før ovnene.",
           "water_power": "Valgfri. Gir driftstid og lært effekt.",
           "water_temp": "Valgfri. Uten den styres berederen etter driftstimer.",
           "comfort_entity": "Får tre temperaturer per døgn. Deaktiver din egen forvarmingsautomasjon.",
-          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres."
+          "setback_entities": "Gjerne bare varmepumpen. Noen ovner slår seg på når temperaturen endres.",
+          "outdoor_temp": "Valgfri. Brukes til å lære varmetapet. Uten den brukes uteluftsensoren til ventilasjonen."
         }
       },
       "re_safety": {

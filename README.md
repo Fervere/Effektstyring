@@ -140,7 +140,8 @@ Berederens egen termostat og legionellaprogram virker som før: integrasjonen ko
 
 **Smart** (anbefalt uten spotpris) lærer hvor lenge berederen må varme. Når termostaten bryter (effekten faller
 under «ferdig under»), er tanken full; tiden den faktisk varmet brukes neste gang (snitt av de siste 7, pluss 30 min
-margin). Ble den ikke full, blir blokken 30 min lengre. Tid den er koblet ut av laststyringen telles ikke.
+margin). Ble den ikke full, blir blokken 30 min lengre. Tid den er koblet ut av laststyringen telles ikke. Var den
+allerede varm (termostaten brøt innen ett minutt), læres ingenting av den økten.
 
 - **Natt:** én blokk i billig periode, så sent som mulig, men i timene huset ellers bruker minst (lært fra
   timeloggen, uten berederen). Lader bilen 22–02, legges berederen etter.
@@ -160,6 +161,9 @@ Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen o
 
 **Så vannet aldri blir kaldt:**
 
+- I av-perioder og travle timer (f.eks. hverdagskvelden etter dusjen) sjekkes den når den ikke har varmet på
+  5 timer. Tiden læres som sjekkrundene: kortere når den trengte varme, lengre når den var full (3–12 timer). Er
+  vannet alltid varmt da, går den mot 12 timer og sjekken faller bort av seg selv.
 - Har berederen verken varmet eller vist seg varm på 12 timer (Smart/spot med effektsensor), sjekkes den uansett: også
   i av-perioder, i travle timer og når bilen lader.
 - Er strømmåleren borte i 30 minutter, slås berederen på igjen og står på til målingen er tilbake.
@@ -281,6 +285,11 @@ Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i
 brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Læring-fanen rangerer rommene i
 **Hvor varmen forsvinner raskest**. Mister et rom varmen dobbelt så fort som snittet, kommer et tips om å sjekke dør,
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
+
+**Utetemperatur:** Med en utetemperatur lærer den også hvor fort hvert rom faller per grad forskjell inne–ute
+(målinger med under 3 °C forskjell telles ikke). Etter 5 slike målinger viser Læring hva rommet vil falle ved
+−10 °C ute. Før det gjelder det vanlige snittet. Utetemperaturen velges under **Konfigurer på nytt → Bereder,
+komfort og nattsenk**. Er ingen valgt, brukes uteluftsensoren til ventilasjonen.
 
 ### Gulvvarme
 
@@ -662,7 +671,7 @@ under **Automatisk justering** i Ladestatistikk og i tidslinjen. Sikring, maks s
 automatisk.
 
 **Steg 6 – bereder og varmepumpe (valgfritt):** berederens bryter, effektsensor og temperatursensor,
-varmepumpen for komfortplanen og enhetene som skal senkes om natten.
+varmepumpen for komfortplanen, enhetene som skal senkes om natten og utetemperaturen (valgfri).
 
 ## Ventilasjon
 

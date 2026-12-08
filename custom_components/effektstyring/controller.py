@@ -48,9 +48,11 @@ from .const import (
     CONF_METER_MODE,
     CONF_NORGES_SENSOR,
     CONF_OPENINGS,
+    CONF_OUTDOOR_TEMP,
     CONF_SMOKE,
     CONF_SPOT,
     CONF_VAC_EXTRA,
+    CONF_VENT_OUTDOOR,
     CONF_WORKDAY,
     DEFAULTS,
     DOMAIN,
@@ -123,6 +125,11 @@ PENDING_TRIES = 3  # forsøk mens ovnen står på før termostatens verdi gjelde
 COOL_SETTLE = 600  # s av før nedkjølingen måles (ovnen er fortsatt varm)
 COOL_MIN = 1800  # s korteste måling
 COOL_MAX = 3 * 3600  # s lengste måling
+# Varmetap mot utetemperaturen: grader per time per grad forskjell inne–ute.
+# Læres bare når forskjellen er stor nok til å si noe, og brukes først når
+# det finnes nok målinger; før det gjelder det vanlige snittet (cool_rate).
+LOSS_MIN_DIFF = 3.0
+LOSS_MIN_N = 5
 OPEN_PAUSE = 120  # s åpent før ovnen slås av
 CLOSED_RESUME = 60  # s lukket før den styres igjen
 OPEN_WARN = 1800  # s åpent før varsel
@@ -216,6 +223,24 @@ class Heater:
     cool_last: float | None = None
     off_since: datetime | None = None
     cool_episode: tuple[datetime, float] | None = None
+    cool_outdoor: float | None = None  # ute da målingen startet
+    # Varmetap per grad forskjell inne–ute (°/t per °C), glidende snitt
+    loss_k: float | None = None
+    loss_n: int = 0
+
+    def cool_at(
+        self, outdoor: float | None, inside: float | None = None
+    ) -> float | None:
+        """Forventet nedkjøling (°/t) ved en utetemperatur, ellers snittet."""
+        inside = self.temperature if inside is None else inside
+        if (
+            self.loss_k is not None
+            and self.loss_n >= LOSS_MIN_N
+            and outdoor is not None
+            and inside is not None
+        ):
+            return round(max(0.0, self.loss_k * (inside - outdoor)), 2)
+        return self.cool_rate
 
     def door_related(self, now: datetime) -> bool:
         """Døren er åpen, eller lukket for under en halvtime siden."""
@@ -495,6 +520,14 @@ class RotationController:
             ):
                 h = self.heaters[entity_id]
                 h.cool_rate, h.cool_n, h.cool_last = value[0], int(value[1]), value[2]
+            elif (
+                entity_id in self.heaters
+                and isinstance(value, list)
+                and len(value) == 5
+            ):
+                h = self.heaters[entity_id]
+                h.cool_rate, h.cool_n, h.cool_last = value[0], int(value[1]), value[2]
+                h.loss_k, h.loss_n = value[3], int(value[4])
         for entity_id in data.get("paused") or []:
             if entity_id in self.heaters and self.heaters[entity_id].openings:
                 self.heaters[entity_id].paused = True
@@ -582,9 +615,9 @@ class RotationController:
             },
             "hot": self._hot,
             "cooling": {
-                h.entity_id: [h.cool_rate, h.cool_n, h.cool_last]
+                h.entity_id: [h.cool_rate, h.cool_n, h.cool_last, h.loss_k, h.loss_n]
                 for h in self.heaters.values()
-                if h.cool_rate is not None
+                if h.cool_rate is not None or h.loss_k is not None
             },
             "vacation": self.vacation.as_dict(),
             "floor_alt": self.floor_alt.as_dict(),
@@ -1123,6 +1156,8 @@ class RotationController:
                     "open_minutes": round(h.open_seconds_today / 60),
                     "cool_rate": h.cool_rate,
                     "cool_n": h.cool_n,
+                    "loss_k": h.loss_k,
+                    "loss_n": h.loss_n,
                 }
                 for h in self.heaters.values()
             },
@@ -1436,6 +1471,7 @@ class RotationController:
                 values["battery"] = load.battery.learned
             if water.configured and water.checks:
                 values["water_check"] = water.check_interval
+                values["water_quiet"] = water.quiet_after
         for h in self.heaters.values():
             if h.cool_rate is not None:
                 values[f"cool:{h.entity_id}"] = h.cool_rate
@@ -2108,7 +2144,7 @@ class RotationController:
             or self.vacation.away_now(now)
         )
         if temp is None or not heater.available or disturbed:
-            heater.off_since = heater.cool_episode = None
+            heater.off_since = heater.cool_episode = heater.cool_outdoor = None
             return
         if self._heating(heater):
             self._finish_cooling(heater, now, temp)
@@ -2118,13 +2154,16 @@ class RotationController:
         if heater.cool_episode is None:
             if (now - heater.off_since).total_seconds() >= COOL_SETTLE:
                 heater.cool_episode = (now, temp)
+                heater.cool_outdoor = self.outdoor_temp
             return
         if (now - heater.cool_episode[0]).total_seconds() >= COOL_MAX:
             self._finish_cooling(heater, now, temp)
             heater.cool_episode = (now, temp)
+            heater.cool_outdoor = self.outdoor_temp
 
     def _finish_cooling(self, heater: Heater, now: datetime, temp: float) -> None:
         episode, heater.cool_episode = heater.cool_episode, None
+        outdoor_start, heater.cool_outdoor = heater.cool_outdoor, None
         if episode is None:
             return
         hours = (now - episode[0]).total_seconds() / 3600
@@ -2137,6 +2176,7 @@ class RotationController:
             rate if heater.cool_rate is None else 0.7 * heater.cool_rate + 0.3 * rate, 3
         )
         heater.cool_n += 1
+        self._learn_loss(heater, rate, episode[1], temp, outdoor_start)
         self.learn.track(
             "heaters",
             f"cool:{heater.entity_id}",
@@ -2144,6 +2184,49 @@ class RotationController:
             heater.cool_rate,
             "°/t",
             f"falt {drop:.1f}° på {hours:.1f} t med ovnen av",
+        )
+
+    @property
+    def outdoor_source(self) -> str | None:
+        """Utetemperaturen som er valgt, ellers ventilasjonens uteluftsensor."""
+        return self.data.get(CONF_OUTDOOR_TEMP) or self.data.get(CONF_VENT_OUTDOOR)
+
+    @property
+    def outdoor_temp(self) -> float | None:
+        """Utetemperatur nå (°C), eller None uten sensor."""
+        source = self.outdoor_source
+        state = self.hass.states.get(source) if source else None
+        if state is None or state.state in _MISSING:
+            return None
+        value = _number(state.state)
+        return value if value is not None and -60 < value < 60 else None
+
+    def _learn_loss(
+        self,
+        heater: Heater,
+        rate: float,
+        start: float,
+        end: float,
+        outdoor_start: float | None,
+    ) -> None:
+        """Varmetap per grad forskjell inne–ute, fra én nedkjøling."""
+        outdoor_end = self.outdoor_temp
+        if outdoor_start is None or outdoor_end is None:
+            return
+        diff = (start + end) / 2 - (outdoor_start + outdoor_end) / 2
+        if diff < LOSS_MIN_DIFF:
+            return  # for liten forskjell: målingen sier lite om tapet
+        k = rate / diff
+        before = heater.loss_k
+        heater.loss_k = round(k if before is None else 0.7 * before + 0.3 * k, 4)
+        heater.loss_n += 1
+        self.learn.track(
+            "heaters",
+            f"loss:{heater.entity_id}",
+            f"{self.load.name(heater.entity_id) if self.load else heater.entity_id}: varmetap",
+            heater.loss_k,
+            "°/t per °C",
+            f"falt {rate:.1f}°/t med {diff:.0f} °C forskjell inne–ute",
         )
 
     def _heating(self, heater: Heater) -> bool:

@@ -555,3 +555,56 @@ async def test_start_and_on_time_counters(hass, calls, freezer):
     gang.on_seconds_today = 0
     c._restore(data)
     assert gang.on_seconds_today == data["switches_today"]["climate.gang"][5]
+
+
+async def test_heat_loss_learned_against_outdoor(hass, calls, freezer):
+    from .conftest import set_heater, set_power
+
+    hass.states.async_set("sensor.ute", "1.0", {"unit_of_measurement": "°C"})
+    entry = await setup_list(hass, calls, data={"outdoor_temp": "sensor.ute"})
+    c = entry.runtime_data
+    c.heater_list.request = lambda: None
+    assert c.outdoor_temp == 1.0
+    h = c.heaters["climate.kjokken"]
+    for _ in range(5):
+        set_heater(hass, "climate.kjokken", "off", current=21.0, target=21.0)
+        set_power(hass, "sensor.kjokken_w", 0)
+        await step(hass, freezer, entry)
+        # Faller 1° på en time med 1 °C ute: snitt inne 20,5, forskjell 19,5
+        for minute in range(70):
+            temp = 21.0 if minute < 10 else 21.0 - (minute - 10) / 60
+            set_heater(
+                hass, "climate.kjokken", "off", current=round(temp, 2), target=21.0
+            )
+            await step(hass, freezer, entry, seconds=60)
+        set_heater(hass, "climate.kjokken", "heat", current=20.0, target=21.0)
+        set_power(hass, "sensor.kjokken_w", 1000)
+        await step(hass, freezer, entry)
+    assert h.loss_n == 5
+    assert h.loss_k == pytest.approx(1.0 / 19.5, rel=0.1)
+    # Ved −10 °C ute og 21 °C inne: rundt 31/19,5 ≈ 1,6°/t
+    assert h.cool_at(-10.0, inside=21.0) == pytest.approx(31 / 19.5, rel=0.1)
+    # Lagres og gjenopprettes
+    data = c._as_dict()
+    h.loss_k, h.loss_n = None, 0
+    c._restore(data)
+    assert h.loss_n == 5
+
+
+async def test_heat_loss_needs_outdoor_and_enough_difference(hass, calls):
+    entry = await setup_list(hass, calls)
+    c = entry.runtime_data
+    assert c.outdoor_temp is None  # ingen sensor valgt, ingen ventilasjon
+    h = c.heaters["climate.kjokken"]
+    h.loss_k, h.loss_n = None, 0
+    c._learn_loss(h, 1.0, 21.0, 20.0, None)
+    assert h.loss_k is None
+    # Ventilasjonens uteluftsensor brukes når ingen er valgt
+    c.data["vent_outdoor"] = "sensor.uteluft"
+    hass.states.async_set("sensor.uteluft", "19.0")
+    assert c.outdoor_temp == 19.0
+    c._learn_loss(h, 1.0, 21.0, 20.0, 19.0)  # 1,5 °C forskjell: for lite
+    assert h.loss_k is None
+    # Før nok målinger brukes det vanlige snittet
+    h.cool_rate = 0.8
+    assert h.cool_at(-10.0, inside=21.0) == 0.8

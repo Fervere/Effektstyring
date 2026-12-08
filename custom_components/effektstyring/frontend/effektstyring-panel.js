@@ -2242,10 +2242,11 @@ class EffektstyringPanel extends HTMLElement {
     const rows = list
       .map((h, i) => {
         const fast = list.length >= 3 && h.cool_rate >= 2 * mid;
-        return `<div class="cool-row"><span class="cool-rank">${i + 1}</span><span class="cool-name">${esc(h.name)}</span><div class="cool-bar"><div class="${fast ? "fast" : ""}" style="width:${((h.cool_rate / max) * 100).toFixed(1)}%"></div></div><span class="cool-val">−${fmt(h.cool_rate, 1)}°/t</span><span class="muted small">↻ ${h.on_today || 0} i dag${h.door_on_today ? ` (🚪 ${h.door_on_today})` : ""} · ${h.cool_n} målinger</span></div>`;
+        return `<div class="cool-row"><span class="cool-rank">${i + 1}</span><span class="cool-name">${esc(h.name)}</span><div class="cool-bar"><div class="${fast ? "fast" : ""}" style="width:${((h.cool_rate / max) * 100).toFixed(1)}%"></div></div><span class="cool-val">−${fmt(h.cool_rate, 1)}°/t</span><span class="muted small">↻ ${h.on_today || 0} i dag${h.door_on_today ? ` (🚪 ${h.door_on_today})` : ""} · ${h.cool_n} målinger${h.cool_cold != null ? ` · ved −10 °C ute: −${fmt(h.cool_cold, 1)}°/t` : ""}</span></div>`;
       })
       .join("");
-    return `<section class="card wide"><header><ha-icon icon="mdi:thermometer-chevron-down"></ha-icon><h2>Hvor varmen forsvinner raskest</h2>${this._infoTip("Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen (høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller brannalarm, teller ikke. Tallet er et glidende snitt. Det avhenger av utetemperaturen, så sammenlign rommene med hverandre: et rom som faller dobbelt så fort som snittet, har ofte en dør, et vindu, en ventil eller dårlig tetting.")}</header>
+    const out = e.outdoor && e.outdoor.temperature != null ? e.outdoor.temperature : null;
+    return `<section class="card wide"><header><ha-icon icon="mdi:thermometer-chevron-down"></ha-icon><h2>Hvor varmen forsvinner raskest</h2>${out != null ? `<span class="muted">ute ${fmt(out, 1)} °C</span>` : ""}${this._infoTip("Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen (høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller brannalarm, teller ikke. Tallet er et glidende snitt. Med utetemperatur lærer den også hvor fort rommet faller per grad forskjell inne–ute. Etter 5 slike målinger vises hva rommet vil falle ved −10 °C ute. Sammenlign rommene med hverandre: et rom som faller dobbelt så fort som snittet, har ofte en dør, et vindu, en ventil eller dårlig tetting.")}</header>
       <div class="cool-list">${rows}</div>
     </section>`;
   }
@@ -2774,11 +2775,11 @@ class EffektstyringPanel extends HTMLElement {
     const dots = list
       .map((c) => {
         const d = new Date(c.time);
-        return `<span class="chk ${c.needed ? "need" : "full"}" title="${esc(`${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(d)}: ${c.needed ? `trengte varme, ${c.minutes} min` : "var full"}`)}"></span>`;
+        return `<span class="chk ${c.needed ? "need" : "full"}" title="${esc(`${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(d)}${c.quiet ? " (av-tid)" : ""}: ${c.needed ? `trengte varme, ${c.minutes} min` : "var full"}`)}"></span>`;
       })
       .join("");
     const next = w.next_check ? clock(new Date(w.next_check)) : "–";
-    return `<div class="chk-row"><b>Sjekkrunder</b>${this._infoTip("Utenfor blokkene slås berederen på i inntil 5 minutter i en time med lavt forbruk. Trekker den strøm, får den varme til termostaten bryter. Trekker den ikke, var den full. Avstanden læres: kortere når den trengte varme, lengre når den var full (1–12 timer).")}<span class="muted small">hver ${fmt(w.check_interval, 1)} t · neste tidligst ${next}</span>${dots ? `<span class="chk-dots">${dots}</span>` : ""}</div>${dots ? `<div class="legend"><span><i class="sw-short"></i>Trengte varme</span><span><i class="sw-full"></i>Var full</span></div>` : ""}`;
+    return `<div class="chk-row"><b>Sjekkrunder</b>${this._infoTip("Utenfor blokkene slås berederen på i inntil 5 minutter i en time med lavt forbruk. Trekker den strøm, får den varme til termostaten bryter. Trekker den ikke, var den full. Avstanden læres: kortere når den trengte varme, lengre når den var full (1–12 timer). I av-perioder og travle timer (f.eks. hverdagskvelden) sjekkes den når den ikke har varmet på en stund. Også den tiden læres (3–12 timer).")}<span class="muted small">hver ${fmt(w.check_interval, 1)} t · i av-tid etter ${fmt(w.quiet_after, 1)} t uten varme · neste tidligst ${next}</span>${dots ? `<span class="chk-dots">${dots}</span>` : ""}</div>${dots ? `<div class="legend"><span><i class="sw-short"></i>Trengte varme</span><span><i class="sw-full"></i>Var full</span></div>` : ""}`;
   }
 
   _learnWater(e) {

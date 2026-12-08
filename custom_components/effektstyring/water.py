@@ -114,9 +114,21 @@ KEEP_CHECKS = 30
 # Har den verken varmet eller vist seg varm på så lenge, sjekkes den uansett
 # (også i av-perioder og travle timer), så vannet aldri blir kaldt av en feil
 GUARD_AFTER = timedelta(hours=12)
+# Sjekk i av-perioder og travle timer (f.eks. hverdagskvelden): når den ikke har
+# varmet på så mange timer. Læres: kortere når den trengte varme, lengre når den
+# var full. På maks (12 t) tar vakten over, så sjekken faller bort av seg selv.
+QUIET_START_H = 5.0
+QUIET_MIN_H, QUIET_MAX_H = 3.0, 12.0
+# Kortere varming enn dette i en blokk: den var allerede varm, ingenting å lære
+LEARN_MIN_S = 60
 
 
 DEFAULT_RATED_W = 2000.0  # uten effektsensor: antatt merkeeffekt
+
+
+def _real_needs(values: list[float]) -> list[float]:
+    """Uten målinger der den allerede var varm (eldre versjoner lærte 0 min)."""
+    return [v for v in values if v >= LEARN_MIN_S] or values
 
 
 class WaterHeater:
@@ -155,6 +167,7 @@ class WaterHeater:
         self.check: dict[str, Any] | None = None  # sjekkrunde som pågår
         self.checks: list[dict[str, Any]] = []  # siste sjekkrunder
         self.last_ok: datetime | None = None  # sist den varmet eller var varm
+        self.quiet_after = QUIET_START_H  # timer uten varme før sjekk i av-tid (lært)
 
     @property
     def configured(self) -> bool:
@@ -184,6 +197,7 @@ class WaterHeater:
             "next_check": self.next_check.isoformat() if self.next_check else None,
             "checks": self.checks,
             "last_ok": self.last_ok.isoformat() if self.last_ok else None,
+            "quiet_after": self.quiet_after,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -194,7 +208,9 @@ class WaterHeater:
         last = dt_util.parse_datetime(str(data.get("last_switch") or ""))
         self._last_switch = dt_util.as_utc(last) if last else None
         needs = data.get("needs") or {}
-        self.needs = {k: list(needs.get(k) or []) for k in ("night", "day", "spot")}
+        self.needs = {
+            k: _real_needs(list(needs.get(k) or [])) for k in ("night", "day", "spot")
+        }
         self.full_temp = data.get("full_temp")
         self.plan = data.get("plan") or {}
         self.session = data.get("session")
@@ -207,6 +223,7 @@ class WaterHeater:
         self.checks = list(data.get("checks") or [])
         ok = dt_util.parse_datetime(str(data.get("last_ok") or ""))
         self.last_ok = dt_util.as_utc(ok) if ok else None
+        self.quiet_after = float(data.get("quiet_after") or QUIET_START_H)
 
     def held(self, now: datetime) -> bool:
         """Byttet nylig: vent før neste bytte (skåner releet)."""
@@ -433,6 +450,7 @@ class WaterHeater:
         self.plan = {}
         self.session = None
         self.last_full = None
+        self.quiet_after = QUIET_START_H
 
     def _learn(self, block: str, seconds: float, why: str = "") -> None:
         before = self.need(block) if self.needs.get(block) else None
@@ -635,7 +653,11 @@ class WaterHeater:
                 )
         if block != "spot" and self.power_source:
             if full:
-                self._learn(block, s["heat"], "full")
+                # Var den allerede varm (termostaten brøt med en gang), sier det
+                # ingenting om hvor lenge den må varme. Bare første gang, så
+                # startverdien ikke blir stående.
+                if s["heat"] >= LEARN_MIN_S or not self.needs.get(block):
+                    self._learn(block, s["heat"], "full")
             elif s["blocked"] < 600:
                 # Ble ikke full: trenger mer neste gang
                 self._learn(block, s["heat"] + 1800, "not_full")
@@ -791,20 +813,39 @@ class WaterHeater:
 
     def _check_ok(self, now: datetime, room: float, rated: float) -> bool:
         """Kan vi sjekke nå: plass, ikke av-periode, ikke rett før en blokk, lavt forbruk."""
-        if room < rated + MARGIN_W or self.in_off_window(now):
+        return self._check_room(now, room, rated) and not self._quiet_hour(now)
+
+    def _check_room(self, now: datetime, room: float, rated: float) -> bool:
+        """Plass til berederen, og ikke rett før en blokk."""
+        if room < rated + MARGIN_W:
             return False
         for start, _end in self.plan.values():
             begin = dt_util.parse_datetime(start)
             if begin and 0 <= (begin - now).total_seconds() < CHECK_BEFORE_BLOCK:
                 return False
+        return True
+
+    def _quiet_hour(self, now: datetime) -> bool:
+        """Av-periode eller en av de travleste timene: vanlige sjekker venter."""
+        if self.in_off_window(now):
+            return True
         prof = profile(self.load.rotation.cost.hourly, now)
         if len(prof) >= 12:
             hour = dt_util.as_local(now).hour
             ordered = sorted(prof.values())
             median = ordered[len(ordered) // 2]
             if prof.get(hour, 0.0) > median:
-                return False  # en av de travleste timene: vent
-        return True
+                return True  # en av de travleste timene
+        return False
+
+    def _quiet_due(self, now: datetime, room: float, rated: float) -> bool:
+        """Sjekk i av-tid: lenge nok siden den varmet (lært), og plass."""
+        return (
+            self.last_ok is not None
+            and now - self.last_ok >= timedelta(hours=self.quiet_after)
+            and self._quiet_hour(now)
+            and self._check_room(now, room, rated)
+        )
 
     async def _check_step(
         self, now: datetime, dt: float, on: bool, held: bool, room: float, rated: float
@@ -817,17 +858,23 @@ class WaterHeater:
             if self.next_check is None:
                 self.next_check = now + timedelta(hours=self.check_interval)
             overdue = self.overdue(now)
+            quiet = False
             if overdue:
                 # Lenge siden sist: sjekk nå, bare det er plass
                 if room < rated + MARGIN_W:
                     return False
             elif now < self.next_check or not self._check_ok(now, room, rated):
-                return False
+                # Av-periode eller travel time: sjekk likevel når det er lenge
+                # nok siden den varmet (f.eks. hverdagskvelden etter dusjen)
+                if not self._quiet_due(now, room, rated):
+                    return False
+                quiet = True
             self.check = c = {
                 "start": now.isoformat(),
                 "heat": 0.0,
                 "idle": 0.0,
                 "on_s": 0.0,
+                "quiet": quiet,
             }
             self.reason = "checking"
             if not on and not held:
@@ -864,30 +911,37 @@ class WaterHeater:
     async def _end_check(self, now: datetime, needed: bool, held: bool) -> None:
         c, self.check = self.check, None
         self.last_ok = now
-        before = self.check_interval
-        self.check_interval = round(
-            min(
-                CHECK_MAX_H,
-                max(
-                    CHECK_MIN_H,
-                    self.check_interval * (CHECK_SOONER if needed else CHECK_LATER),
-                ),
-            ),
-            2,
-        )
+        quiet = bool((c or {}).get("quiet"))
+        factor = CHECK_SOONER if needed else CHECK_LATER
+        if quiet:
+            before = self.quiet_after
+            self.quiet_after = round(
+                min(QUIET_MAX_H, max(QUIET_MIN_H, self.quiet_after * factor)), 2
+            )
+            after, event = self.quiet_after, "Bereder sjekk i av-tid"
+        else:
+            before = self.check_interval
+            self.check_interval = round(
+                min(CHECK_MAX_H, max(CHECK_MIN_H, self.check_interval * factor)), 2
+            )
+            after, event = self.check_interval, "Bereder sjekkrunde"
         self.next_check = now + timedelta(hours=self.check_interval)
         minutes = round((c or {}).get("heat", 0.0) / 60)
-        self.checks = [
-            *self.checks,
-            {"time": now.isoformat(), "needed": needed, "minutes": minutes},
-        ][-KEEP_CHECKS:]
+        entry: dict[str, Any] = {
+            "time": now.isoformat(),
+            "needed": needed,
+            "minutes": minutes,
+        }
+        if quiet:
+            entry["quiet"] = True
+        self.checks = [*self.checks, entry][-KEEP_CHECKS:]
         if needed:
             self.last_full = now
         self.load.rotation.learn.note(
             "water",
-            "Bereder sjekkrunde",
+            event,
             before,
-            self.check_interval,
+            after,
             "t",
             f"trengte varme ({minutes} min)" if needed else "var full",
         )

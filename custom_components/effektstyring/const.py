@@ -355,6 +355,8 @@ CONF_VENT_POWER = "vent_power"
 CONF_VENT_HEATER = "vent_heater"  # ettervarmer (% eller W eller på/av)
 CONF_VENT_SUPPLY = "vent_supply"
 CONF_VENT_OUTDOOR = "vent_outdoor"
+# Utetemperatur for læringen (valgfri: ellers ventilasjonens uteluftsensor)
+CONF_OUTDOOR_TEMP = "outdoor_temp"
 CONF_VENT_EXTRACT = "vent_extract"
 CONF_VENT_EFFICIENCY = "vent_efficiency"
 CONF_VENT_FILTER = "vent_filter"
