@@ -19,22 +19,36 @@ eller kort fra HACS:
 - **Ovner:** listen sortert etter avvik, med temperatur, settpunkt, avvik og effekt per ovn, merket utkoblet eller avvik
 - **Komfort og bereder:** status, driftstid og komfortplanen på en tidslinje
 - **Faner etter tema** øverst: Oversikt, Strøm, Varme, Bil, Ventilasjon og Ferie (⚙ til høyre er innstillinger).
-  Det som læres og grafene ligger på fanen de hører til. Gamle lenker (`/laering`, `/grafer`, `/lading`) sendes
-  til Varme, Strøm og Bil.
-- **Tett rutenett:** kortene legges i kolonner rett under hverandre (tre på stor skjerm, to på nettbrett, én på
-  mobil), så det ikke blir tomme felt ved siden av korte kort.
+  På mobil får alle fanene plass, med ikonet over navnet.
+- **Underfaner** på Strøm, Varme og Bil, så hver visning har noen få kort i stedet for én lang side. Hver underfane
+  har sin egen adresse, så den kan bokmerkes. Gamle lenker går til underfanen de hører til: `/trinn` → Strøm ›
+  Kapasitetsledd, `/kostnad` → Strøm › Kostnad, `/grafer` → Strøm › Grafer, `/laering` → Varme › Lært, `/lading` → Bil.
+- **Grafer som kan leses:** hver graf tegnes i bredden den faktisk får, så tall og tekst har samme størrelse på
+  mobil, nettbrett og PC. Aksene har enheter (kW, kWh, kr, °, A), klokkeslettene tilpasses bredden, og søylene
+  har tallet over seg når det er plass. Hold over en graf, eller trykk og dra på mobil, for verdiene.
 - **Oversikt:** alarmer øverst, **Nå** (forbruk, strøm mot sikring, denne timen og utetemperaturen), ett kort per
-  tema med status: Strøm, Varme (med «Slå på alle ovner» når automatikken er av) og Bil (med lademodus), ukestatistikk,
-  de siste endringene i det som er lært, forbruksgrafen og siste døgn
-- **Strøm** (`/effektstyring/strom`): nøkkeltall øverst (regningen, trinnet, spart med Norgespris, denne timen),
-  **hva bruker strøm akkurat nå**, kapasitetsleddet, døgntoppene, timeforbruket, regningen, Norgespris mot spot, hva
-  hver forbruker koster, hva som kan spares, prisen nå, det som er lært om strømmen (utkobling, husprofil,
-  effektsensoren mot måleren) og grafer for effekt og utkobling
-- **Varme** (`/effektstyring/varme`): ovnene med styring per ovn, gulvvarme, komfortplanen, berederen, **Fikk
-  berederen nok?** (varmetid per natt), tips, hvor varmen forsvinner raskest (med utetemperatur), det som er lært om
-  bereder, gulv og ovner med «Glem det lærte», og grafer for av og på, bereder og ovner (med utetemperaturen)
-- **Bil** (`/effektstyring/bil`): billadingen med lademodus, avreise, «Lad til» og maks strøm, traff planen,
-  automatisk justering, det som er lært om bilen, ladestrømgrafen og ladestatistikken
+  tema som åpner fanen (Strøm, Varme med «Slå på alle ovner» når automatikken er av, og Bil med lademodus),
+  forbruksgrafen, siste døgn, ukestatistikk og de siste endringene i det som er lært
+- **Strøm** (`/effektstyring/strom`):
+  - **Nå:** nøkkeltall (regningen, trinnet, spart med Norgespris, denne timen), **hva bruker strøm akkurat nå**,
+    timeforbruket i dag og i går, prisen nå og et kort sammendrag av kapasitetsleddet
+  - **Kapasitetsledd** (`/strom/kapasitet`): trinnene, trinnet ved månedsslutt og høyeste time per døgn
+  - **Kostnad** (`/strom/kostnad`): regningen, hva hver forbruker koster, hva som kan spares, Norgespris mot spot
+    og hva hver dag kostet
+  - **Grafer** (`/strom/grafer`): effekt, strøm mot sikringen og utkoblingstrinn
+  - **Lært** (`/strom/laert`): utkobling, huset, effektsensoren mot måleren og husprofilen
+- **Varme** (`/effektstyring/varme`):
+  - **Rom:** ovnene med styring per ovn og gulvvarmen, komfortplanen og tips
+  - **Bereder** (`/varme/bereder`): status og plan, **Fikk berederen nok?** (varmetid per natt), varmetid per blokk,
+    sjekkrunder, effektgrafen og det som er lært
+  - **Grafer** (`/varme/grafer`): av og på, ovnenes effekt stablet (toppen er summen), temperatur og settpunkt per
+    rom, og utetemperaturen
+  - **Lært** (`/varme/laert`): hvor varmen forsvinner raskest, gulvvarmen, ovnenes merkeeffekt med «Glem det
+    lærte», og alle endringer
+- **Bil** (`/effektstyring/bil`):
+  - **Lading:** billadingen med lademodus, avreise, «Lad til» og planen, og ladestrømgrafen
+  - **Statistikk** (`/bil/statistikk`): traff planen, justeringer av laderen og loggen
+  - **Lært** (`/bil/laert`): det som er lært om bilen, automatisk justering og batteristørrelsen
 - **Tips** på Strøm og Varme, regnet ut fra dine egne tall (se under)
 - **Ukestatistikk** med ovner som ikke klarer settpunktet
 
@@ -695,7 +709,7 @@ Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggrega
 
 - Når alle valgte personer har vært ute en stund (15 min, ⚙ → Ovner), settes viften fra hjemme-trinnet til borte-trinnet, og tilbake når noen kommer hjem. Ukjent posisjon teller som hjemme. Under ferie står den på borte-trinnet.
 - Bare hjemme-trinnet endres. Står viften forsert (for eksempel av en dusjautomasjon) eller er satt for hånd, røres den ikke. Settes den om mens den er senket, gjelder det nye valget.
-- Kortet **Ventilasjon** på Oversikt viser trinnet, temperaturene, gjenvinneren, ettervarmeren og effekten. Ettervarmeren får egen rad i «Av og på», og forbruket kommer med i «Hva bruker mest».
+- Fanen **Ventilasjon** viser trinnet, temperaturene, gjenvinneren, ettervarmeren og effekten, med grafer for hver av dem. Ettervarmeren får egen rad i «Av og på», og forbruket kommer med i «Hva bruker mest».
 - Filteralarmen gir varsel én gang per dag.
 
 ## Kontroller i dashbordet
