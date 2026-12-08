@@ -313,6 +313,27 @@ def _descriptions(
             )
         )
         if c.data.get(CONF_SPOT):
+            items += [
+                RotationSensorDescription(
+                    # Det samme døgnet om du hadde hatt spotpris (med strømstøtte)
+                    key="cost_spot_today",
+                    object_id="stromkostnad_spot_i_dag",
+                    translation_key="cost_spot_today",
+                    device_class=SensorDeviceClass.MONETARY,
+                    native_unit_of_measurement="NOK",
+                    suggested_display_precision=2,
+                    value=lambda c: c.cost.total(dt_util.utcnow(), "today", "spot"),
+                ),
+                RotationSensorDescription(
+                    key="saved_today",
+                    object_id="spart_norgespris_i_dag",
+                    translation_key="saved_today",
+                    device_class=SensorDeviceClass.MONETARY,
+                    native_unit_of_measurement="NOK",
+                    suggested_display_precision=2,
+                    value=lambda c: c.cost.total(dt_util.utcnow(), "today", "saved"),
+                ),
+            ]
             items.append(
                 RotationSensorDescription(
                     key="saved_month",

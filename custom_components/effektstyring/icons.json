@@ -136,6 +136,12 @@
       },
       "heaters_on_time": {
         "default": "mdi:timer-outline"
+      },
+      "cost_spot_today": {
+        "default": "mdi:cash"
+      },
+      "saved_today": {
+        "default": "mdi:piggy-bank-outline"
       }
     },
     "number": {

@@ -831,6 +831,12 @@
       },
       "heaters_on_time": {
         "name": "Ovner tid på i dag"
+      },
+      "cost_spot_today": {
+        "name": "Strømkostnad med spotpris i dag"
+      },
+      "saved_today": {
+        "name": "Spart med Norgespris i dag"
       }
     },
     "binary_sensor": {

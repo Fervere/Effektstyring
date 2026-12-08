@@ -108,6 +108,11 @@ async def test_cost_from_house_meter(hass, calls, freezer):
     p = c.prices()
     per_kwh = p.spot.total - p.norgespris.total
     assert abs(today["saved"] - today["kwh"] * per_kwh) < 0.05
+    # Sensorene for i dag: med spotpris og spart med Norgespris
+    spot = float(hass.states.get("sensor.effektstyring_stromkostnad_spot_i_dag").state)
+    saved = float(hass.states.get("sensor.effektstyring_spart_norgespris_i_dag").state)
+    assert spot == pytest.approx(today["spot"], abs=0.02)
+    assert saved == pytest.approx(today["saved"], abs=0.02)
 
 
 def test_without_spot_and_consumers():

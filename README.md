@@ -189,6 +189,8 @@ forbruk minus forbrukerne. Hver forbruker får samme pris per kWh som huset hadd
 
 Sensorene `sensor.effektstyring_stromkostnad_i_dag` og `_stromkostnad_maned` har kostnad per forbruker som
 attributter, og `_spart_norgespris_maned` viser hva Norgespris har spart denne måneden (krever spotpris).
+`_stromkostnad_spot_i_dag` er hva døgnet så langt ville kostet med spotpris (med strømstøtte), og
+`_spart_norgespris_i_dag` forskjellen mot det du betaler (krever spotpris).
 ### Målerens tall i kapasitetsleddet
 
 Med **Målerens kWh-teller** valgt får hver hele time målerens kWh når HAN melder like etter timeskiftet. Døgntoppene,

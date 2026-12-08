@@ -831,6 +831,12 @@
       },
       "heaters_on_time": {
         "name": "Heater on time today"
+      },
+      "cost_spot_today": {
+        "name": "Electricity cost with spot price today"
+      },
+      "saved_today": {
+        "name": "Saved with Norgespris today"
       }
     },
     "binary_sensor": {
