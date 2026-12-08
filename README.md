@@ -197,6 +197,9 @@ måleren» eller «estimert». Kostnaden rettes også: avviket mot estimatet leg
 snittpris, under «Resten av huset». **Måleren oppdaterer** er «Hver time (HAN)» for Aidon, Kaifa og Kamstrup; velg
 «Løpende» bare hvis leseren (f.eks. AMS-leser) regner ut telleren fortløpende.
 
+Timen hver døgntopp var i, lagres også: den vises på Trinn-grafen («kl. 11–12») og i `top_days` på
+kapasitetsledd-sensoren og forrige måneds oppsummering.
+
 Integrasjonen varsler hvis telleren ikke har oppdatert seg på over to timer, og hvis effektsensoren og måleren er
 uenige med mer enn 5 % et døgn.
 

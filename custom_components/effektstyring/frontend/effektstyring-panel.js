@@ -3367,7 +3367,10 @@ class EffektstyringPanel extends HTMLElement {
       const v = values[d];
       const xPos = left + (d - 1) * step;
       const iso = `${month}-${String(d).padStart(2, "0")}`;
-      const note = v === undefined ? "" : !e.meter ? "" : (e.peak_measured || {})[iso] ? "målt av måleren" : "estimert";
+      const h = (e.peak_hours || {})[iso];
+      const at = h === undefined || h === null ? "" : `kl. ${String(h).padStart(2, "0")}–${String((h + 1) % 24).padStart(2, "0")}`;
+      const measured = v === undefined || !e.meter ? "" : (e.peak_measured || {})[iso] ? "målt av måleren" : "estimert";
+      const note = [at, measured].filter(Boolean).join(", ");
       bars.push({ label: `${d}. ${now.toLocaleDateString("nb-NO", { month: "long" })}`, value: v ?? null, top: topSet.has(d), note });
       if (v !== undefined) {
         svg += `<rect x="${(xPos + step * 0.15).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(step * 0.7).toFixed(1)}" height="${(y(0) - y(v)).toFixed(1)}" rx="2" class="dbar ${topSet.has(d) ? "top" : ""}"/>`;
@@ -3397,7 +3400,7 @@ class EffektstyringPanel extends HTMLElement {
     if (!m) return "";
     const [year, month] = m.month.split("-").map(Number);
     const name = new Date(year, month - 1, 1).toLocaleDateString("nb-NO", { month: "long", year: "numeric" });
-    const top = (m.top_days || []).map((d) => `${Number(d.date.slice(8, 10))}.: ${fmt(d.kwh, 2, "kWh")}`).join(" · ");
+    const top = (m.top_days || []).map((d) => `${Number(d.date.slice(8, 10))}.${d.hour !== null && d.hour !== undefined ? ` kl. ${String(d.hour).padStart(2, "0")}` : ""}: ${fmt(d.kwh, 2, "kWh")}`).join(" · ");
     return `<div class="last-month"><b>Forrige måned (${esc(name)})</b><span>snitt ${fmt(m.average, 2, "kWh")} · ${esc(m.tier)} · ${fmt(m.cost, 0, "kr")}</span><span class="muted">${esc(top)}</span></div>`;
   }
 

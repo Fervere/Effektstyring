@@ -970,7 +970,7 @@ async def test_last_month_and_tier_limit(hass, full_entry, freezer):
     load._close_month("2026-12")
     m = load.last_month
     assert m["month"] == "2026-11" and m["tier"] == "5–10 kWh" and m["average"] == 8.0
-    assert m["top_days"][0] == {"date": "2026-11-29", "kwh": 9.0}
+    assert m["top_days"][0] == {"date": "2026-11-29", "kwh": 9.0, "hour": None}
     freezer.move_to("2026-12-04 12:00:05+01:00")
     load.daily_peaks = {"2026-12-01": 6, "2026-12-02": 5, "2026-12-03": 4.5}
     await tick(hass, freezer)

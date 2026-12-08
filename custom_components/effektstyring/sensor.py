@@ -546,7 +546,10 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 suggested_display_precision=2,
                 value=lambda load: load.capacity,
                 attributes=lambda load: {
-                    "top_days": [{"date": d, "kwh": v} for d, v in load.top_peaks]
+                    "top_days": [
+                        {"date": d, "kwh": v, "hour": load.peak_hours.get(d)}
+                        for d, v in load.top_peaks
+                    ]
                 },
             )
         )

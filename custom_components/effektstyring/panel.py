@@ -918,6 +918,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "order": load.order,
         "daily_peaks": dict(sorted(load.daily_peaks.items())),
         "peak_measured": load.peak_measured,
+        "peak_hours": load.peak_hours,
         "tips": c.tips(),
         "forecast": c.forecast(),
         "vacation": c.vacation.summary(dt_util.utcnow()),

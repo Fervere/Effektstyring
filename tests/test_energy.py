@@ -189,6 +189,12 @@ async def test_meter_hour_replaces_estimate_in_peaks_and_cost(hass, calls, freez
     assert logged and logged[-1][0] == 7.0  # målerens 7 kWh for 12-13
     assert 7.0 in load.daily_peaks.values()
     assert any(load.peak_measured.values())
+    # Timen toppen var: 12-13 UTC i testens tidssone
+    day = next(d for d, v in load.daily_peaks.items() if v == 7.0)
+    local = dt_util.as_local(datetime(2026, 12, 2, 12, tzinfo=dt_util.UTC)).hour
+    assert load.peak_hours[day] == local
+    attrs = hass.states.get("sensor.effektstyring_kapasitetsledd").attributes
+    assert attrs["top_days"][0]["hour"] == local
     # Kostnaden er rettet med avviket mot estimatet, til timens pris (1 kr/kWh)
     month = c.cost.summary(dt_util.utcnow())["month"]
     price = c.prices().norgespris.total

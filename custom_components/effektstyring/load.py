@@ -264,6 +264,7 @@ class LoadController:
         self.allowed: float | None = None
         self.voltage = NOMINAL_VOLTAGE
         self.daily_peaks: dict[str, float] = {}
+        self.peak_hours: dict[str, int] = {}  # døgn: timen toppen var (lokal)
         # Timene i dag og i går: {dag: {"HH": [kWh, målt av måleren]}}
         self.hour_log: dict[str, dict[str, list]] = {}
         self.peak_measured: dict[str, bool] = {}  # døgnets topp er fra måleren
@@ -372,6 +373,11 @@ class LoadController:
             self.snapshot = {int(k): v for k, v in stored.get("snapshot", {}).items()}
             self.drop = {int(k): v for k, v in stored.get("drop", {}).items()}
             self.daily_peaks = stored.get("daily_peaks", {})
+            self.peak_hours = {
+                d: int(h)
+                for d, h in (stored.get("peak_hours") or {}).items()
+                if isinstance(h, int | float)
+            }
             self.hour_log = stored.get("hour_log") or {}
             self.peak_measured = stored.get("peak_measured") or {}
             self._last_completed = stored.get("last_completed")
@@ -530,6 +536,7 @@ class LoadController:
             "snapshot": {str(k): v for k, v in self.snapshot.items()},
             "drop": {str(k): v for k, v in self.drop.items()},
             "daily_peaks": self.daily_peaks,
+            "peak_hours": self.peak_hours,
             "hour_log": self.hour_log,
             "peak_measured": self.peak_measured,
             "last_completed": self._last_completed,
@@ -2009,12 +2016,16 @@ class LoadController:
         self.daily_peaks = {
             d: v for d, v in self.daily_peaks.items() if d.startswith(month)
         }
+        self.peak_hours = {
+            d: h for d, h in self.peak_hours.items() if d in self.daily_peaks
+        }
         iso = day.isoformat()
         self._log_hour(start, energy, measured=False)
         local = dt_util.as_local(start)
         logged = self.hour_log.get(iso, {}).get(f"{local.hour:02d}")
         if not (logged and logged[1]) and energy > self.daily_peaks.get(iso, 0.0):
             self.daily_peaks[iso] = round(energy, 3)
+            self.peak_hours[iso] = local.hour
             self.peak_measured[iso] = False
         self.stats.peak(energy)
         self._tune_hour(start, energy)
@@ -2037,17 +2048,23 @@ class LoadController:
         day = self._log_hour(start, energy, measured=True)
         hours = self.hour_log.get(day, {})
         values = {h: v[0] for h, v in hours.items()}
+        hour: int | None = self.peak_hours.get(day)
         if "00" in hours:
             # Hele døgnet er fulgt: toppen er høyeste time, målt eller estimert
             peak_hour = max(values, key=values.get)
             peak = values[peak_hour]
             measured = bool(hours[peak_hour][1])
+            hour = int(peak_hour)
         else:
             peak = max(self.daily_peaks.get(day, 0.0), energy)
             measured = peak == round(energy, 3)
+            if measured:
+                hour = dt_util.as_local(start).hour
         if day[:7] == dt_util.now().strftime("%Y-%m") or day in self.daily_peaks:
             self.daily_peaks[day] = round(peak, 3)
             self.peak_measured[day] = measured
+            if hour is not None:
+                self.peak_hours[day] = hour
             self.peak_measured = {
                 d: v for d, v in self.peak_measured.items() if d in self.daily_peaks
             }
@@ -2142,7 +2159,9 @@ class LoadController:
             "tier": status.label,
             "cost": status.cost,
             "days": len(peaks),
-            "top_days": [{"date": d, "kwh": v} for d, v in top],
+            "top_days": [
+                {"date": d, "kwh": v, "hour": self.peak_hours.get(d)} for d, v in top
+            ],
         }
         self._save()
         self._month_report(last, status, top)
