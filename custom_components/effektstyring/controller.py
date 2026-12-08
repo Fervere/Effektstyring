@@ -1331,7 +1331,7 @@ class RotationController:
             reasons.append("laststyringen kobler ut nå")
         return not reasons, {
             "cheap_grid": cheap_grid,
-            "room_kwh": room,
+            "room_kwh": None if room is None else round(room, 1),
             "price": round(p.agreement.total, 4) if p.agreement else None,
             "why_not": ", ".join(reasons) or None,
         }

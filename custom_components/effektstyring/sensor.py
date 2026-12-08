@@ -778,7 +778,9 @@ class HeaterSensor(RotationEntity, SensorEntity):
         h = self._heater
         return {
             "heater": h.entity_id,
-            "power_w": h.power,
+            # Hele 50 W: effektmålingen skifter litt hele tiden, og hver
+            # endring blir en rad i databasen (for alle tre sensorene per ovn)
+            "power_w": None if h.power is None else round(h.power / 50) * 50,
             "rated_w": h.max_power,
             "learned_w": h.learned_power,
             "on_today": h.on_today,

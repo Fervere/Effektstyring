@@ -135,7 +135,7 @@ class LoadActive(LoadEntity, BinarySensorEntity):
         return {
             "level": load.level,
             "charge_status": load.reason,
-            "current_a": None if load.amps is None else round(load.amps, 1),
+            "current_a": None if load.amps is None else round(load.amps),
             "fuse_a": load.fuse,
         }
 
@@ -253,5 +253,7 @@ class PeakRisk(RotationEntity, BinarySensorEntity):
         """Grense og estimat."""
         return {
             "limit_kwh": self.controller.option("hour_limit"),
-            "projected_kwh": self.controller.hour_projected,
+            "projected_kwh": None
+            if (projected := self.controller.hour_projected) is None
+            else round(projected, 1),
         }
