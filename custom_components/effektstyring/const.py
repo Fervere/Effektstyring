@@ -154,7 +154,7 @@ OPT_WATER_YIELD = "water_yield_car"
 OPT_WATER_DAY = "water_day_block"
 OPT_WATER_DAY_END = "water_day_end"
 OPT_WATER_TEMP_DROP = "water_temp_drop"
-WATER_MODES = ["auto", "schedule", "smart", "spot"]
+WATER_MODES = ["auto", "schedule", "smart", "spot", "learned"]
 WATER_ORDERS = ["last", "first"]
 
 # ------------------------------------------------------------- kapasitetsledd

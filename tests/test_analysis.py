@@ -208,3 +208,47 @@ def test_heater_losing_heat_fast():
     titles = [t["title"] for t in tips]
     assert "Gang mister varmen fort" in titles
     assert "Gang slås av og på mye" not in titles  # årsaken er nedkjølingen
+
+
+def test_heater_too_small_with_outdoor():
+    def fn(d, h):
+        return {"house": 3.0, "climate.bad": 0.6}
+
+    cool = {"cool_n": 8}
+    tips = heaters(
+        inputs(
+            hourly_for(14, fn),
+            heaters={
+                "climate.bad": {
+                    "rated": 600,
+                    "deviation": -1.2,
+                    "cool_rate": 1.0,
+                    **cool,
+                },
+                "climate.a": {"rated": 0, "cool_rate": 1.0, **cool},
+                "climate.b": {"rated": 0, "cool_rate": 1.2, **cool},
+            },
+            outdoor=-4.0,
+        )
+    )
+    small = [t for t in tips if "ovnen er trolig for liten" in t["title"]]
+    assert small and "med −4,0 °C ute" in small[0]["text"].replace("-", "−")
+    # Mister rommet varmen dobbelt så fort, er det trolig ikke ovnen
+    tips = heaters(
+        inputs(
+            hourly_for(14, fn),
+            heaters={
+                "climate.bad": {
+                    "rated": 600,
+                    "deviation": -1.2,
+                    "cool_rate": 3.0,
+                    **cool,
+                },
+                "climate.a": {"rated": 0, "cool_rate": 1.0, **cool},
+                "climate.b": {"rated": 0, "cool_rate": 1.2, **cool},
+            },
+        )
+    )
+    titles = [t["title"] for t in tips]
+    assert "Bad får ikke nok varme" in titles
+    assert not any("for liten" in t for t in titles)

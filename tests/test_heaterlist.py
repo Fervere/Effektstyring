@@ -608,3 +608,32 @@ async def test_heat_loss_needs_outdoor_and_enough_difference(hass, calls):
     # Før nok målinger brukes det vanlige snittet
     h.cool_rate = 0.8
     assert h.cool_at(-10.0, inside=21.0) == 0.8
+
+
+async def test_open_window_suspected_from_fast_cooling(hass, calls, freezer):
+    from .conftest import set_heater, set_power
+
+    hass.states.async_set("sensor.ute", "0.0", {"unit_of_measurement": "°C"})
+    entry = await setup_list(hass, calls, data={"outdoor_temp": "sensor.ute"})
+    c = entry.runtime_data
+    c.heater_list.request = lambda: None
+    sent = []
+    c.load._send = lambda *a, **k: sent.append((a, k))
+    h = c.heaters["climate.kjokken"]
+    h.cool_rate, h.cool_n = 0.8, 6  # vanlig: 0,8°/t
+    set_heater(hass, "climate.kjokken", "off", current=21.0, target=21.0)
+    set_power(hass, "sensor.kjokken_w", 0)
+    await step(hass, freezer, entry)
+    # Etter 10 min starter målingen; så faller det 1,5° på 20 min (4,5°/t)
+    for minute in range(40):
+        temp = 21.0 if minute < 10 else 21.0 - (minute - 10) * 0.075
+        set_heater(hass, "climate.kjokken", "off", current=round(temp, 2), target=21.0)
+        await step(hass, freezer, entry, seconds=60)
+    assert h.open_suspect is not None
+    doors = [a for a, k in sent if k.get("kind") == "door"]
+    assert len(doors) == 1 and "dør eller vindu" in doors[0][0]
+    # Ovnen slår seg på: målingen læres ikke, og mistanken nullstilles
+    set_heater(hass, "climate.kjokken", "heat", current=18.6, target=21.0)
+    set_power(hass, "sensor.kjokken_w", 1000)
+    await step(hass, freezer, entry)
+    assert h.cool_n == 6 and h.open_suspect is None

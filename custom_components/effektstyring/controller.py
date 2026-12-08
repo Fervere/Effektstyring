@@ -130,6 +130,12 @@ COOL_MAX = 3 * 3600  # s lengste måling
 # det finnes nok målinger; før det gjelder det vanlige snittet (cool_rate).
 LOSS_MIN_DIFF = 3.0
 LOSS_MIN_N = 5
+# Åpen dør eller vindu (rom uten dørsensor): faller rommet mye raskere enn
+# ventet ut fra utetemperaturen (eller snittet), varsles det én gang per gang.
+OPEN_AFTER = 900  # s med nedkjøling før det vurderes
+OPEN_FACTOR = 2.5  # minst så mange ganger raskere enn ventet
+OPEN_EXTRA = 1.5  # og minst så mange grader i timen mer
+OPEN_MIN_DROP = 0.6  # og falt minst så mange grader
 OPEN_PAUSE = 120  # s åpent før ovnen slås av
 CLOSED_RESUME = 60  # s lukket før den styres igjen
 OPEN_WARN = 1800  # s åpent før varsel
@@ -227,6 +233,7 @@ class Heater:
     # Varmetap per grad forskjell inne–ute (°/t per °C), glidende snitt
     loss_k: float | None = None
     loss_n: int = 0
+    open_suspect: datetime | None = None  # falt mistenkelig fort: dør eller vindu?
 
     def cool_at(
         self, outdoor: float | None, inside: float | None = None
@@ -1158,6 +1165,7 @@ class RotationController:
                     "cool_n": h.cool_n,
                     "loss_k": h.loss_k,
                     "loss_n": h.loss_n,
+                    "cool_now": h.cool_at(self.outdoor_temp),
                 }
                 for h in self.heaters.values()
             },
@@ -1174,6 +1182,7 @@ class RotationController:
             meter_deviation=self.learn.meter_deviation(),
             water_history=load.water.history,
             water_power=bool(load.water.power_source),
+            outdoor=self.outdoor_temp,
         )
         result = analyse(inp)
         self._tips = (now, result)
@@ -2134,6 +2143,45 @@ class RotationController:
                     _LOGGER.warning("Settpunkt på %s feilet: %s", heater.entity_id, err)
                 heater.lowered = False
 
+    def expected_cooling(self, heater: Heater) -> float | None:
+        """Hvor fort rommet ventes å falle nå, ut fra det som er lært."""
+        if heater.loss_n >= LOSS_MIN_N and self.outdoor_temp is not None:
+            return heater.cool_at(self.outdoor_temp)
+        if heater.cool_n >= LOSS_MIN_N:
+            return heater.cool_rate
+        return None
+
+    def _check_open(self, heater: Heater, now: datetime, temp: float) -> None:
+        """Rom uten dørsensor som faller mye raskere enn ventet: varsle én gang."""
+        episode = heater.cool_episode
+        if episode is None or heater.openings or heater.open_suspect is not None:
+            return
+        seconds = (now - episode[0]).total_seconds()
+        drop = episode[1] - temp
+        expected = self.expected_cooling(heater)
+        if seconds < OPEN_AFTER or drop < OPEN_MIN_DROP or not expected:
+            return
+        rate = drop / (seconds / 3600)
+        if rate < max(OPEN_FACTOR * expected, expected + OPEN_EXTRA):
+            return
+        heater.open_suspect = now
+        if self.load is None:
+            return
+        name = self.load.name(heater.entity_id)
+        outdoor = self.outdoor_temp
+
+        def num(value: float) -> str:
+            return f"{value:.1f}".replace(".", ",")
+
+        out = f" ved {num(outdoor)} °C ute" if outdoor is not None else ""
+        self.load._send(
+            f"🚪 {name}: dør eller vindu åpent?",
+            f"{name} har falt {num(drop)}° på {round(seconds / 60)} min "
+            f"({num(rate)}°/t). Vanlig er {num(expected)}°/t{out}.",
+            kind="door",
+            group=f"open_suspect:{heater.entity_id}",
+        )
+
     def _track_cooling(self, heater: Heater, now: datetime) -> None:
         """Hvor raskt rommet kjøles når ovnen er av (grader per time)."""
         temp = heater.temperature
@@ -2149,6 +2197,7 @@ class RotationController:
         if self._heating(heater):
             self._finish_cooling(heater, now, temp)
             heater.off_since = None
+            heater.open_suspect = None
             return
         heater.off_since = heater.off_since or now
         if heater.cool_episode is None:
@@ -2156,6 +2205,7 @@ class RotationController:
                 heater.cool_episode = (now, temp)
                 heater.cool_outdoor = self.outdoor_temp
             return
+        self._check_open(heater, now, temp)
         if (now - heater.cool_episode[0]).total_seconds() >= COOL_MAX:
             self._finish_cooling(heater, now, temp)
             heater.cool_episode = (now, temp)
@@ -2170,6 +2220,8 @@ class RotationController:
         drop = episode[1] - temp
         if hours < COOL_MIN / 3600 or drop < 0.1:
             return  # for kort, eller rommet ble varmere (peis, sol)
+        if heater.open_suspect is not None:
+            return  # trolig åpen dør eller vindu: ikke en vanlig nedkjøling
         rate = drop / hours
         heater.cool_last = round(rate, 2)
         heater.cool_rate = round(
