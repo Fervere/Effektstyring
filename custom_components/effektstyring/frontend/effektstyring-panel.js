@@ -1328,10 +1328,22 @@ class EffektstyringPanel extends HTMLElement {
 
   _floorAltStats(e) {
     const a = e.floor_alt;
-    if (!a?.possible) return "";
+    if (!a?.possible && !a?.peak_enabled) return "";
     const days = Object.entries(a.days || {}).slice(-6);
     const spark = days.map(([d, v]) => `${Number(d.slice(8, 10))}.: ${v.overlap} min`).join(" · ");
-    return `<span class="spacer"></span><span class="muted small" title="${esc(spark ? `Samtidig per døgn: ${spark}` : "Statistikken kommer etter første døgn")}">samtidig i dag ${this._dur(a.overlap_today || 0)} · ventet ${this._dur(a.waited_today || 0)}</span>`;
+    const parts = [];
+    if (a.possible) parts.push(`samtidig i dag ${this._dur(a.overlap_today || 0)}`, `ventet ${this._dur(a.waited_today || 0)}`);
+    if (a.peak_enabled && a.peak_today) parts.push(`effekttopp ${this._dur(a.peak_today)}`);
+    return `<span class="spacer"></span><span class="muted small" title="${esc(spark ? `Samtidig per døgn: ${spark}` : "Statistikken kommer etter første døgn")}">${parts.join(" · ")}</span>`;
+  }
+
+  _floorMode(a) {
+    const turns = a?.possible && a.enabled;
+    const peak = a?.peak_enabled;
+    if (turns && peak) return "gulvvarme, tar hver sin tur og venter ved effekttopp";
+    if (turns) return "gulvvarme, tar hver sin tur";
+    if (peak) return "gulvvarme, venter ved effekttopp";
+    return "gulvvarme, bare ferien rører dem";
   }
 
   _dur(minutes) {
@@ -1358,7 +1370,9 @@ class EffektstyringPanel extends HTMLElement {
         const dev = temp !== null && temp !== undefined && set !== null && set !== undefined ? temp - set : null;
         const alt = e.floor_alt?.floors?.[f.entity_id];
         const tags = [
-          f.waiting || alt?.waiting ? `<span class="tag warn" title="Venter på tur til den andre gulvvarmen er ferdig${alt?.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}, høyst ${alt?.max_wait ?? 30} min. Termostaten står på ${fmt(now, 1, "°")} så lenge, og settes tilbake til ${fmt(set, 1, "°")}.">venter</span>` : "",
+          f.waiting || alt?.waiting
+            ? `<span class="tag warn" title="${alt?.reason === "peak" ? "Venter til det er plass i timen (timesgrensen)" : "Venter på tur til den andre gulvvarmen er ferdig"}${alt?.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}, høyst ${alt?.max_wait ?? 30} min. Termostaten står på ${fmt(now, 1, "°")} så lenge, og settes tilbake til ${fmt(set, 1, "°")}.">${alt?.reason === "peak" ? "venter: effekttopp" : "venter på tur"}</span>`
+            : "",
           f.vacation ? `<span class="tag warn" title="Ferien har senket eller slått av termostaten">ferie</span>` : "",
           state === "off" ? `<span class="tag">av</span>` : "",
           state === "unavailable" ? `<span class="tag bad">borte</span>` : "",
@@ -1381,7 +1395,7 @@ class EffektstyringPanel extends HTMLElement {
       })
       .join("");
     return `<div class="group list self">
-        <div class="g-head"><b>Styrer seg selv</b><span class="muted">${e.floor_alt?.possible && e.floor_alt.enabled ? "gulvvarme, tar hver sin tur" : "gulvvarme, bare ferien rører dem"}</span>${this._floorAltStats(e)}${this._infoTip("Termostatene regulerer selv og telles ikke i listen. Prikken lyser når de varmer (fra effektsensoren, eller termostatens egen melding uten sensor). Ferien senker dem før avreise og varmer opp før hjemkomst. Legges til under Konfigurer på nytt → Ferie.")}</div>
+        <div class="g-head"><b>Styrer seg selv</b><span class="muted">${this._floorMode(e.floor_alt)}</span>${this._floorAltStats(e)}${this._infoTip("Termostatene regulerer selv og telles ikke i listen. Prikken lyser når de varmer (fra effektsensoren, eller termostatens egen melding uten sensor). Effektstyring senker dem 2 grader en stund når to vil varme samtidig, eller når timen går over timesgrensen. Ferien senker dem før avreise og varmer opp før hjemkomst. Legges til under Konfigurer på nytt → Ferie.")}</div>
         ${rows}
       </div>`;
   }
@@ -2718,15 +2732,15 @@ class EffektstyringPanel extends HTMLElement {
       })
       .join("");
     const days = Object.entries(a.days || {}).slice(-14);
-    const today = ["i dag", { overlap: a.overlap_today || 0, waited: a.waited_today || 0 }];
+    const today = ["i dag", { overlap: a.overlap_today || 0, waited: a.waited_today || 0, peak: a.peak_today || 0 }];
     const all = [...days.map(([d, v]) => [`${Number(d.slice(8, 10))}.`, v]), today];
     const top = Math.max(30, ...all.map(([, v]) => v.overlap || 0));
-    const overlap = `<div class="lbars">${all.map(([label, v]) => `<div class="lbar" title="${label}: samtidig ${v.overlap || 0} min, ventet ${v.waited || 0} min"><div class="short" style="height:${Math.max(2, ((v.overlap || 0) / top) * 100)}%"></div><small>${label === "i dag" ? "nå" : label}</small></div>`).join("")}</div>`;
+    const overlap = `<div class="lbars">${all.map(([label, v]) => `<div class="lbar" title="${label}: samtidig ${v.overlap || 0} min, ventet ${v.waited || 0} min${v.peak ? `, av det ${v.peak} min for effekttopp` : ""}"><div class="short" style="height:${Math.max(2, ((v.overlap || 0) / top) * 100)}%"></div><small>${label === "i dag" ? "nå" : label}</small></div>`).join("")}</div>`;
     return `<section class="card">
-      <header><ha-icon icon="mdi:heating-coil"></ha-icon><h2>Gulvvarme</h2><span class="muted">${a.enabled && a.possible ? "tar hver sin tur" : "veksling av"}</span><span class="spacer"></span>${this._forgetBtn("floors")}</header>
-      <p class="muted small">Varmetid og pause per gang (de siste 10). Ventes et bad å starte mens det andre varmer, senkes det 2 grader litt før og settes tilbake når det andre er ferdig. Har det ventet så lenge at gulvet ventes å ha falt en halv grad (lært nedkjøling), byttes de: det som varmer venter, og det andre får gå. Luften rundt varmetiden og hvor tidlig det senkes, følger hvor mye tidene pleier å variere. Ellers gjøres ingenting.</p>
+      <header><ha-icon icon="mdi:heating-coil"></ha-icon><h2>Gulvvarme</h2><span class="muted">${this._floorMode(a).replace("gulvvarme, ", "")}</span><span class="spacer"></span>${this._forgetBtn("floors")}</header>
+      <p class="muted small">Varmetid og pause per gang (de siste 10). Starter et gulv mens et annet varmer, senkes det siste 2 grader og settes tilbake når det første er ferdig. Ser timen ut til å gå over timesgrensen, venter gulvet som startet sist til det er plass (ofte neste time). Har det ventet så lenge at gulvet ventes å ha falt en halv grad (lært nedkjøling, 15–60 min), slipper det inn uansett og går først; blir det mer enn grensen under den faste temperaturen, slipper det inn med en gang. Varmetiden brukes også til å regne hvor mye et gulv tar av timen.</p>
       ${rows}
-      <div class="fl-sub"><b>Minutter samtidig per døgn</b><span class="muted small">i dag ${this._dur(a.overlap_today || 0)} · ventet ${this._dur(a.waited_today || 0)}</span></div>
+      <div class="fl-sub"><b>Minutter samtidig per døgn</b><span class="muted small">i dag ${this._dur(a.overlap_today || 0)} · ventet ${this._dur(a.waited_today || 0)}${a.peak_today ? ` · effekttopp ${this._dur(a.peak_today)}` : ""}</span></div>
       ${overlap}
     </section>`;
   }

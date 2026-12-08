@@ -239,3 +239,167 @@ async def test_disabled_restores(hass):
     await alt.async_step(now, False)
     assert not alt.waiting(B)
     assert log[-1] == (B, 23.0)
+
+
+# ------------------------------------------------------------------ forrang, drift, effekttopp
+
+
+async def test_stale_priority_expires(hass):
+    """Slapp inn uten å ville varme: forrangen gjelder ikke en time senere."""
+    alt, log, now = await setup(hass)
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "0")
+    hass.states.async_set(PA, "0")  # A ferdig: B slipper inn, men er varm nok
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert alt.floors[B].priority
+    now += timedelta(minutes=60)
+    await alt.async_step(now, True)
+    assert not alt.floors[B].priority
+    # Natten etter: B starter først, A etterpå, så får A (sist) vente
+    hass.states.async_set(PB, "850")
+    await alt.async_step(now, True)
+    hass.states.async_set(PA, "750")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert alt.waiting(A) and not alt.waiting(B)
+
+
+async def test_two_with_priority_newest_wins(hass):
+    """Begge har forrang: den som slapp inn sist går, den andre venter."""
+    alt, log, now = await setup(hass)
+    a, b = alt.floors[A], alt.floors[B]
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    a.priority, a.priority_at = True, now
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    b.priority, b.priority_at = True, now
+    b.waiting_since = None
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert alt.waiting(A) and not alt.waiting(B)
+
+
+async def test_three_floors_only_one_heats(hass):
+    alt, log, now = await setup(hass)
+    C, PC = "climate.bad_c", "sensor.c_w"
+    floor(hass, C, 22.0, temp=22.0)
+    hass.states.async_set(PC, "0")
+    alt = FloorAlternator(hass, {A: PA, B: PB, C: PC})
+    await alt.async_step(now, True)
+    for power in (PA, PB, PC):
+        hass.states.async_set(power, "800")
+        now += timedelta(minutes=1)
+        await alt.async_step(now, True)
+    assert not alt.waiting(A)
+    assert alt.waiting(B) and alt.waiting(C)
+
+
+async def test_own_lowered_setpoint_never_becomes_fixed(hass):
+    """Tilbakesettingen kom ikke fram: 21 skal ikke bli den nye faste."""
+    alt, log, now = await setup(hass, echo=False)
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    floor(hass, B, 21.0, temp=23.0)  # senkingen kom fram
+    hass.states.async_set(PA, "0")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)  # slipper inn, men termostaten står på 21
+    for _ in range(4):
+        now += timedelta(minutes=10)
+        await alt.async_step(now, True)
+    assert alt.normal(B) == 23.0
+    assert log.count((B, 23.0)) >= 2  # prøvd igjen
+    # Etter omstart uten lagret venting: samme
+    again = FloorAlternator(hass, {A: PA, B: PB})
+    again.restore({"floors": {B: {"normal": 23.0}}})
+    now += timedelta(minutes=10)
+    await again.async_step(now, True)
+    assert again.normal(B) == 23.0
+
+
+async def test_lowering_respects_min_temp(hass):
+    alt, log, now = await setup(hass)
+    hass.states.async_set(
+        B, "heat", {"temperature": 23.0, "current_temperature": 23.0, "min_temp": 22.0}
+    )
+    hass.states.async_set(PA, "750")
+    await alt.async_step(now, True)
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert log[-1] == (B, 22.0)
+    hass.states.async_set(
+        B, "heat", {"temperature": 22.0, "current_temperature": 23.0, "min_temp": 22.0}
+    )
+    now += timedelta(minutes=1)
+    await alt.async_step(now, True)
+    assert alt.normal(B) == 23.0 and alt.waiting(B)
+
+
+def _peak(now, projected, limit=9.0, minutes_left=40):
+    from custom_components.effektstyring.floors import Peak
+
+    return Peak(limit, projected, now + timedelta(minutes=minutes_left))
+
+
+async def test_peak_holds_floor_until_room(hass):
+    """Timen går over grensen: gulvet venter til det er plass (neste time)."""
+    alt, log, now = await setup(hass)
+    hass.states.async_set(PB, "850")
+    await alt.async_step(now, False, peak=_peak(now, 8.5))
+    assert not alt.waiting(B)  # 8,5 kWh med gulvet: under 9
+    now += timedelta(minutes=1)
+    await alt.async_step(now, False, peak=_peak(now, 9.6))
+    assert alt.waiting(B) and alt.floors[B].reason == "peak"
+    assert log[-1] == (B, 21.0)
+    # Gulvet stopper; resten av timen ser 9,0 ut uten det: ikke plass
+    hass.states.async_set(PB, "0")
+    for _ in range(3):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, False, peak=_peak(now, 9.0, minutes_left=30))
+        assert alt.waiting(B)
+    # Ny time: god plass, gulvet slipper inn
+    now += timedelta(minutes=1)
+    await alt.async_step(now, False, peak=_peak(now, 5.0, minutes_left=59))
+    assert not alt.waiting(B)
+    assert log[-1] == (B, 23.0)
+    assert alt.peak_waited_today > 0
+
+
+async def test_peak_does_not_flap_and_respects_max_wait(hass):
+    alt, log, now = await setup(hass)
+    hass.states.async_set(PB, "850")
+    await alt.async_step(now, False, peak=_peak(now, 9.5))
+    assert alt.waiting(B)
+    hass.states.async_set(PB, "0")
+    # Uten gulvet: 9,5 - 0,85*40/60 = 8,93; med gulvet 50 min igjen: over igjen
+    for _ in range(10):
+        now += timedelta(minutes=1)
+        await alt.async_step(now, False, peak=_peak(now, 8.93, minutes_left=39))
+    assert alt.waiting(B)
+    assert len(log) == 1
+    # Ventet lenge nok: slipper inn og senkes ikke igjen i samme topp
+    now += timedelta(minutes=30)
+    await alt.async_step(now, False, peak=_peak(now, 8.93, minutes_left=9))
+    assert not alt.waiting(B)
+    hass.states.async_set(PB, "850")
+    now += timedelta(minutes=1)
+    await alt.async_step(now, False, peak=_peak(now, 9.8, minutes_left=8))
+    assert not alt.waiting(B)
+
+
+async def test_cold_floor_never_waits_for_peak(hass):
+    alt, log, now = await setup(hass)
+    temp(hass, B, 21.5)  # 1,5 under fast 23
+    hass.states.async_set(PB, "850")
+    await alt.async_step(now, False, peak=_peak(now, 9.6))
+    assert not alt.waiting(B)

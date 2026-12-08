@@ -282,6 +282,7 @@
               "vent_away": "Ventilation: lower level when everyone is out",
               "vent_away_delay": "Ventilation: minutes away before lower level",
               "floor_max_drop": "Floor heating: largest drop while waiting",
+              "floor_peak": "Floor heating: wait at peak",
               "list_budget_car_w": "Heater power limit when the car needs the room"
             },
             "data_description": {
@@ -299,6 +300,7 @@
               "floor_alternate": "Each floor has a fixed temperature: the one you choose on the page or on the thermostat. When one floor is heating and another starts, the latter waits 2 degrees lower. It is set back when the first is done, when it has waited long enough to be expected to drop half a degree (learned, 15–60 min), or when it is colder than the limit below. The one that waited goes first next time. A manual adjustment applies, and the floor is not lowered until it has finished heating. Requires a power sensor on at least two floor heaters.",
               "vent_away": "Turned down from the home level to the away level, and back when someone comes home. Other levels are left alone. During vacation it stays on the away level.",
               "floor_max_drop": "If the floor drops more than this below its fixed temperature while waiting, it is let in anyway.",
+              "floor_peak": "When the hour looks set to exceed the hourly limit (the same one load control uses), the floor heating that started last waits with a setpoint 2 degrees lower. It is let in when there is room in the hour (often the next hour), after the same learned waiting time as when taking turns (15–60 min), or if it gets too cold. The floor holds its heat, so it is rarely noticed. Works with a single floor too.",
               "list_budget_car_w": "Applies when “charge now” is on or the charge plan won't make it, and the car gets less than it wants. The warmest heaters are taken out first, calmly. Heaters below the too-cold limit are let in anyway. The heaters get the room back five minutes after the car has enough. 0 turns it off."
             },
             "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."

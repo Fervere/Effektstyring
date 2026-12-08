@@ -22,6 +22,7 @@ OPT_WARM_LIMIT = "warm_limit"
 OPT_FIRE_TEMP = "fire_temp"  # romtemperatur som gir brannalarm, 0 = av
 OPT_FLOOR_ALTERNATE = "floor_alternate"  # gulvvarmen tar hver sin tur
 OPT_FLOOR_MAX_DROP = "floor_max_drop"  # grader under vanlig settpunkt før den får gå
+OPT_FLOOR_PEAK = "floor_peak"  # gulvvarmen venter når timen går over timesgrensen
 OPT_VENT_AWAY = "vent_away"  # lavere viftetrinn når alle er ute
 OPT_VENT_DELAY = "vent_away_delay"  # minutter
 OPT_ALARM_DELAY = "alarm_delay"
@@ -32,6 +33,7 @@ DEFAULTS = {
     OPT_FIRE_TEMP: 40.0,
     OPT_FLOOR_ALTERNATE: True,
     OPT_FLOOR_MAX_DROP: 1.0,
+    OPT_FLOOR_PEAK: True,
     OPT_VENT_AWAY: True,
     OPT_VENT_DELAY: 15,
     OPT_WARM_LIMIT: 3.0,

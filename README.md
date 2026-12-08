@@ -251,6 +251,29 @@ brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og L�
 **Hvor varmen forsvinner raskest**. Mister et rom varmen dobbelt så fort som snittet, kommer et tips om å sjekke dør,
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
 
+### Gulvvarme
+
+Gulvvarme på badene (termostater lagt inn under Konfigurer på nytt → **Ferie**, med effektsensor) regulerer seg
+selv. Effektstyring har én fast temperatur per gulv: den du velger på siden eller på termostaten. Når et gulv skal
+vente, senkes termostaten 2 grader (ikke under termostatens minste), og den settes tilbake til den faste temperaturen
+etterpå. Vårt eget senkede settpunkt blir aldri den nye faste temperaturen, også om tilbakesettingen ikke kom fram
+eller Home Assistant startet på nytt midt i.
+
+- **Hver sin tur** (minst to gulv): varmer ett gulv og et annet starter, venter det siste. Med tre eller flere varmer
+  bare ett om gangen. Den som har ventet, går først neste gang; har flere ventet, går den som slapp inn sist.
+  Forrangen gjelder bare om gulvet faktisk vil varme innen 10 minutter etter at det slapp inn.
+- **Vent ved effekttopp** (også med ett gulv): ser timen ut til å gå over timesgrensen (den laststyringen bruker),
+  venter gulvet som startet sist. Billadingen telles ikke med, fordi laststyringen struper bilen når huset trenger
+  plassen; gulvet venter bare på resten av huset. Det regnes med gulvets lærte varmetid, så et gulv som bare trenger 20 minutter,
+  ikke teller hele timen. Det slipper inn når det er plass (ofte neste time), med 0,1 kWh margin så det ikke går av
+  og på.
+- Begge slipper inn når gulvet har ventet så lenge at det ventes å ha falt en halv grad (lært nedkjøling, 15–60 min),
+  eller når det er mer enn **største fall** under den faste temperaturen. Justerer du for hånd, gjelder det, og
+  gulvet senkes ikke før det har varmet ferdig.
+
+Varmetid, pause og nedkjøling per gulv, minutter samtidig og minutter ventet (også for effekttopp) vises på
+Læring-siden.
+
 ### Ferie
 
 Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hjemme.

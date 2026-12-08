@@ -68,6 +68,7 @@ from .const import (
     OPT_FIXED_PRICE,
     OPT_FLOOR_ALTERNATE,
     OPT_FLOOR_MAX_DROP,
+    OPT_FLOOR_PEAK,
     OPT_GRID_DAY,
     OPT_GRID_NIGHT,
     OPT_GRID_VAT,
@@ -92,7 +93,7 @@ from .const import (
 )
 from .cost import CostTracker
 from .energy import EnergyCounter
-from .floors import FloorAlternator
+from .floors import FloorAlternator, Peak
 from .forecast import (
     day_peaks,
     day_totals,
@@ -1275,10 +1276,28 @@ class RotationController:
             return [(f.waiting, f.normal) for f in self.floor_alt.floors.values()]
 
         before = snap()
-        await self.floor_alt.async_step(now, enabled, skip)
+        await self.floor_alt.async_step(now, enabled, skip, self._floor_peak(now))
         if snap() != before:
             # Fast temperatur og venting må ikke gå tapt ved omstart
             self._save()
+
+    def _floor_peak(self, now: datetime) -> Peak | None:
+        """Timen og grensen, når gulvene skal vente ved effekttopp."""
+        if not self.option(OPT_FLOOR_PEAK) or not self.enabled:
+            return None
+        # Samme grense som laststyringen bruker (fast eller fra kapasitetstrinnet)
+        limit = (self.load.hour_limit_used if self.load is not None else None) or 0.0
+        projected = self.hour.projected(now)
+        if limit <= 0 or projected is None or self.hour.hour_start is None:
+            return None
+        end = self.hour.hour_start + timedelta(hours=1)
+        # Bilen strupes av laststyringen når huset trenger plassen: gulvet skal
+        # ikke vente på den, bare på resten av huset
+        car_w = self.load.car_w if self.load is not None else 0.0
+        projected -= (
+            max(car_w or 0.0, 0.0) / 1000 * max((end - now).total_seconds(), 0) / 3600
+        )
+        return Peak(limit, projected, end)
 
     def _floor_learned(self, entity_id: str, minutes: float) -> None:
         name = self.load.name(entity_id) if self.load else entity_id

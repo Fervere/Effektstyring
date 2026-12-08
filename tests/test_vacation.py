@@ -241,3 +241,11 @@ async def test_floor_heating_is_shown_and_counted(hass, calls, setpoints, freeze
     assert floor["action"] == "heating"
     assert floor["temperature"] == 22.0
     assert not floor["vacation"]
+    assert info["floor_alt"]["peak_enabled"]
+    # Timesgrensen i bruk: gulvet får timen og grensen til effekttopp
+    assert c._floor_peak(dt_util.utcnow()) is None  # ingen timesgrense ennå
+    c.load.hour_limit_used = 5.0
+    c.hour.update(dt_util.utcnow(), 6000.0)
+    peak = c._floor_peak(dt_util.utcnow())
+    assert peak is not None and peak.limit == 5.0
+    await c._floor_step(dt_util.utcnow(), True, set())  # kjører uten feil

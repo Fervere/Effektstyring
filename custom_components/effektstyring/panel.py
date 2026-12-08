@@ -39,6 +39,7 @@ from .const import (
     OPT_COMFORT_TEMPS,
     OPT_COMFORT_TIMES,
     OPT_FLOOR_ALTERNATE,
+    OPT_FLOOR_PEAK,
     OPT_GRID_DAY,
     OPT_GRID_NAME,
     OPT_GRID_NIGHT,
@@ -666,6 +667,7 @@ def _learning_info(c: Any) -> dict[str, Any]:
             **c.floor_alt.info(),
             "names": {e: load.name(e) for e in c.floor_alt.floors},
             "enabled": bool(c.option(OPT_FLOOR_ALTERNATE)),
+            "peak_enabled": bool(c.option(OPT_FLOOR_PEAK)),
         },
         "events": events[:200],
         "plan_log": load.plan_log.summary() if load.charger else None,
@@ -823,6 +825,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "floor_alt": {
             **c.floor_alt.info(),
             "enabled": bool(c.option(OPT_FLOOR_ALTERNATE)),
+            "peak_enabled": bool(c.option(OPT_FLOOR_PEAK)),
         },
         "heat": _heat_info(c),
         "ventilation": c.ventilation.info() if c.ventilation.configured else None,
