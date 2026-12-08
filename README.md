@@ -25,7 +25,11 @@ eller kort fra HACS:
   effektsensoren mot måleren og husprofilen (hverdag og fridag). Søyler for berederens siste målinger (full / ble
   ikke full), hvorfor blokkene ble lagt der de ble, og en samlet endringslogg med årsak. «Glem det lærte» starter
   læringen på nytt for bereder, ovner eller lading
-- **Tips** på Trinn, Kostnad og Læring, regnet ut fra dine egne tall (se under)
+- **Strøm-fanen** samler det som før var Trinn og Kostnad på én side: nøkkeltall øverst (regningen, trinnet, spart med
+  Norgespris, denne timen), **hva bruker strøm akkurat nå** (ovner, gulvvarme, bereder, bil og resten av huset), så
+  kapasitetsleddet, døgntoppene, timeforbruket, regningen, Norgespris mot spot, hva hver forbruker koster, hva som kan
+  spares og prisen nå
+- **Tips** på Strøm og Læring, regnet ut fra dine egne tall (se under)
 - **Trinn** (`/effektstyring/trinn`): kapasitetsleddet som en trinnstige med pris per trinn og streker for månedens
   snitt, estimatet denne timen og hva timen tåler, og månedens høyeste time per døgn (topp 3 uthevet)
 - **Kostnad** (`/effektstyring/kostnad`): estimat for strømregningen denne måneden (strøm med Norgespris og
@@ -159,7 +163,7 @@ Spotpris-sensoren skal være den rå Nord Pool-prisen (velg om den er med mva); 
 taket per måned koster spot uten strømstøtte.
 
 Sensorer: `sensor.effektstyring_strompris` (din avtale, oppdeling i attributter, kan brukes som pris i
-Energi-dashbordet), `_strompris_norgespris` og `_strompris_spot`. Kostnad-fanen viser **Pris nå** gruppert på
+Energi-dashbordet), `_strompris_norgespris` og `_strompris_spot`. Strøm-fanen viser **Pris nå** gruppert på
 strømselskap, nettselskap og staten, og estimatet for strømregningen tar med alt, også kapasitetsledd, fastledd og
 fast beløp.
 
@@ -167,7 +171,7 @@ fast beløp.
 
 Velg en spotpris-sensor (kr/kWh eller øre/kWh, f.eks. fra Nord Pool) under **Konfigurer på nytt**. Hvert minutt
 regnes forbruket fra husets effektsensor med Norgespris og med spotprisen akkurat da, så 15-minutterspriser blir
-riktige. Kostnad-siden viser i dag, denne og forrige måned, hva du har spart (eller tapt) per døgn, og prisen nå.
+riktige. Strøm-fanen viser i dag, denne og forrige måned, hva du har spart (eller tapt) per døgn, og prisen nå.
 
 | Innstilling (⚙ → Kapasitetsledd) | Standard |
 |---|---|
@@ -182,7 +186,7 @@ nettleien** (kr/mnd) under ⚙ → Kapasitetsledd for resten. Statistikken start
 
 ### Hva bruker mest
 
-Kostnad-fanen viser kWh og kr per forbruker i dag, denne og forrige måned, sortert etter kr eller kWh. Ovner
+Strøm-fanen viser kWh og kr per forbruker i dag, denne og forrige måned, sortert etter kr eller kWh. Ovner
 (med effektsensor), bereder og billader tas med automatisk; flere apparater velges under Konfigurer på nytt →
 **Forbrukere å følge** (effektsensorer i W, f.eks. en smartplugg på vaskemaskinen). «Resten av huset» er husets
 forbruk minus forbrukerne. Hver forbruker får samme pris per kWh som huset hadde det minuttet.
@@ -194,12 +198,12 @@ attributter, og `_spart_norgespris_maned` viser hva Norgespris har spart denne m
 ### Målerens tall i kapasitetsleddet
 
 Med **Målerens kWh-teller** valgt får hver hele time målerens kWh når HAN melder like etter timeskiftet. Døgntoppene,
-snittet og trinnet blir da det samme som på fakturaen, og på Trinn-grafen står det om døgnets topp er «målt av
+snittet og trinnet blir da det samme som på fakturaen, og på døgntopp-grafen (Strøm-fanen) står det om døgnets topp er «målt av
 måleren» eller «estimert». Kostnaden rettes også: avviket mot estimatet legges i riktig time og døgn, til timens
 snittpris, under «Resten av huset». **Måleren oppdaterer** er «Hver time (HAN)» for Aidon, Kaifa og Kamstrup; velg
 «Løpende» bare hvis leseren (f.eks. AMS-leser) regner ut telleren fortløpende.
 
-Timen hver døgntopp var i, lagres også: den vises på Trinn-grafen («kl. 11–12») og i `top_days` på
+Timen hver døgntopp var i, lagres også: den vises på døgntopp-grafen («kl. 11–12») og i `top_days` på
 kapasitetsledd-sensoren og forrige måneds oppsummering.
 
 Integrasjonen varsler hvis telleren ikke har oppdatert seg på over to timer, og hvis effektsensoren og måleren er
@@ -219,7 +223,7 @@ kWh-sensorer under Individuelle enheter.
 
 **Kostnad:** velg `sensor.effektstyring_stromkostnad_total` som «entitet som sporer totalkostnad» for Strømnett. Den
 teller kroner med prisen du faktisk har (strøm, påslag, energiledd, avgifter og mva), og rettes etter måleren som
-forbruket. Kapasitetsleddet og månedsbeløpene er ikke med, fordi dashbordet regner per kWh; de står på Kostnad-fanen.
+forbruket. Kapasitetsleddet og månedsbeløpene er ikke med, fordi dashbordet regner per kWh; de står på Strøm-fanen.
 
 ### Av og på
 
@@ -396,17 +400,17 @@ hver for seg):
 
 | Hvor | Hva |
 |---|---|
-| Trinn-fanen og Nå-kortet | **Trinnet ved månedsslutt** med sannsynlighet, f.eks. «2–5 kWh 72 % · 5–10 kWh 28 %». Resten av måneden simuleres 2000 ganger med døgntopper fra de siste 31 døgnene. |
+| Strøm-fanen og Nå-kortet | **Trinnet ved månedsslutt** med sannsynlighet, f.eks. «2–5 kWh 72 % · 5–10 kWh 28 %». Resten av måneden simuleres 2000 ganger med døgntopper fra de siste 31 døgnene. |
 | Timeforbruk | **Resten av dagen** som svake søyler og forventet topp, f.eks. «forventet topp 3,8 kWh kl. 17». Knappen **Prognose** skjuler den. |
-| Kostnad-fanen | **Strømregningen for hele måneden**: forbruket så langt pluss resten av måneden time for time, med prisen du har hatt samme klokkeslett. Kapasitetsleddet er veid etter sannsynligheten for hvert trinn, og spennet viser hva det trolig ender på. |
-| Kostnad-fanen | **Norgespris-taket**: hvor mange kWh måneden ligger an til mot taket. |
+| Strøm-fanen | **Strømregningen for hele måneden**: forbruket så langt pluss resten av måneden time for time, med prisen du har hatt samme klokkeslett. Kapasitetsleddet er veid etter sannsynligheten for hvert trinn, og spennet viser hva det trolig ender på. |
+| Strøm-fanen | **Norgespris-taket**: hvor mange kWh måneden ligger an til mot taket. |
 | Nå-kortet (spotavtale) | **I morgen**: de billigste tre timene og den dyreste timen. |
 
 Toppene i historikken er allerede styrt av automatikken, så prognosen regner med at den holder som før.
 Med arbeidsdag-sensor fra Workday-integrasjonen hentes arbeidsdag og fridag for hver dato (også helligdager som
 25. og 26. desember) med `workday.check_date`. Uten den regnes mandag–fredag som arbeidsdager.
 
-Trinn-fanen viser også **Timeforbruk** for i dag og i går: hver time som søyle, døgnets topp (den som teller),
+Strøm-fanen viser også **Timeforbruk** for i dag og i går: hver time som søyle, døgnets topp (den som teller),
 timen nå som estimat og streken for det timen tåler. De første tre døgnene i måneden viser kortet og Nå-kortet
 hvilket trinn du **ligger an til** (snittet av døgnene så langt), i tillegg til trinnet så langt.
 
@@ -530,7 +534,7 @@ Integrasjonen erstatter disse. **Deaktiver dem samme dag**, ellers styrer to tin
 - nettleie- og kapasitetsledd-maler som bruker `sensor.average_peak_hour_energy`; bruk
   `sensor.effektstyring_kapasitetsledd`, `_kapasitetstrinn` og `_kapasitetsledd_kostnad`
 - Node-RED-flyter som teller kWh og kostnad per minutt (f.eks. fanene «Strøm» og «Vaskemaskin»): kostnad per
-  forbruker ligger i `sensor.effektstyring_stromkostnad_i_dag` / `_maned` (attributter) og på Kostnad-fanen
+  forbruker ligger i `sensor.effektstyring_stromkostnad_i_dag` / `_maned` (attributter) og på Strøm-fanen
 - Integral-hjelperen for husets kWh: bruk `sensor.effektstyring_husets_energi` som Strømnett i Energi-dashbordet,
   og `sensor.effektstyring_strompris` som pris
 

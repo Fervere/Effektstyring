@@ -43,6 +43,13 @@ async def test_ws_info(hass, full_entry, freezer):  # noqa: F811
     assert entry["water"]["reason"]
     assert entry["comfort"]["points"][0]["time"] == "05:00"
     assert entry["tariff"]["label"]
+    # Hva bruker strøm nå: grupper og resten av huset
+    now = entry["power_now"]
+    assert now["house"] > 0
+    assert now["rest"] is not None and now["rest"] >= 0
+    keys = {g["key"] for g in now["groups"]}
+    assert "charger" in keys
+    assert sum(g["w"] for g in now["groups"]) + now["rest"] >= now["house"] - 1
     if path := os.environ.get("PANEL_FIXTURE"):
         states = {
             s.entity_id: {"state": s.state, "attributes": dict(s.attributes)}

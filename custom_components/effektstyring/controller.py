@@ -1037,6 +1037,41 @@ class RotationController:
                 out.append((name, watts))
         return sorted(out, key=lambda x: -x[1])[:limit]
 
+    def power_now(self) -> dict[str, Any]:
+        """Hva bruker strøm akkurat nå (W), gruppert: ovner, gulv, bereder, bil …
+
+        Resten av huset er husets effekt minus det som måles for seg.
+        """
+        groups: dict[str, dict[str, Any]] = {}
+
+        def add(key: str, name: str, watts: float) -> None:
+            group = groups.setdefault(key, {"key": key, "name": name, "w": 0.0})
+            group["w"] += watts
+
+        for key, (source, name) in self.consumers().items():
+            watts = self._power_of(source)
+            if watts is None or watts <= 0:
+                continue
+            if key in self.heaters:
+                add("heaters", "Ovner", watts)
+            elif key in self.floors:
+                add("floors", "Gulvvarme", watts)
+            else:
+                add(key, name, watts)
+        load = self.load
+        if load is not None and "charger" not in groups and (load.car_w or 0) > 0:
+            add("charger", "Billader", float(load.car_w))
+        house = load.house if load is not None else None
+        measured = sum(g["w"] for g in groups.values())
+        items = sorted(groups.values(), key=lambda g: -g["w"])
+        for item in items:
+            item["w"] = round(item["w"])
+        return {
+            "house": round(house) if house is not None else None,
+            "groups": items,
+            "rest": round(max(house - measured, 0.0)) if house is not None else None,
+        }
+
     def top_text(self, exclude: tuple[str, ...] = ()) -> str:
         """«varmepumpe 2,1 kW, bereder 2,0 kW», eller tom."""
         return ", ".join(
