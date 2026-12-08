@@ -55,6 +55,8 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     EVENT_DEVIATION,
+    GROUP_NAMES,
+    GROUPS,
     HEATER_CONTROLS,
     HEATER_MODES,
     OPT_AGREEMENT,
@@ -350,7 +352,8 @@ class RotationController:
         self.floor_alt = FloorAlternator(hass, self.floors)
         self.ventilation = Ventilation(self, entry.data)
         self.floor_alt.on_learn = self._floor_learned
-        self.enabled = True
+        # Automatikk per gruppe: ovner, gulvvarme, bereder, billader, laststyring
+        self.groups: dict[str, bool] = dict.fromkeys(GROUPS, True)
         self.energy_today = 0.0  # kWh for alle ovner
         self.command_failures: list[str] = []
         self.hour = HourMeter()
@@ -456,7 +459,11 @@ class RotationController:
         await self._store.async_remove()
 
     def _restore(self, data: dict[str, Any]) -> None:
-        self.enabled = data.get("enabled", True)
+        stored = data.get("groups") or {}
+        for group in GROUPS:
+            # Før gruppene gjaldt «Automatikk» bare ovnene
+            old = data.get("enabled", True) if group == "heaters" else True
+            self.groups[group] = bool(stored.get(group, old))
         self.fire = bool(data.get("fire"))
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
@@ -530,7 +537,7 @@ class RotationController:
 
     def _as_dict(self) -> dict[str, Any]:
         return {
-            "enabled": self.enabled,
+            "groups": self.groups,
             "day": self._day,
             "switches_today": {
                 h.entity_id: [
@@ -1295,7 +1302,11 @@ class RotationController:
             skip |= set(self.floors)
         self.entry.async_create_background_task(
             self.hass,
-            self._floor_step(now, bool(self.option(OPT_FLOOR_ALTERNATE)), skip),
+            self._floor_step(
+                now,
+                bool(self.option(OPT_FLOOR_ALTERNATE)) and self.auto("floors"),
+                skip,
+            ),
             f"{DOMAIN} gulvvarme",
         )
 
@@ -1318,7 +1329,7 @@ class RotationController:
 
     def _floor_peak(self, now: datetime) -> Peak | None:
         """Timen og grensen, når gulvene skal vente ved effekttopp."""
-        if not self.option(OPT_FLOOR_PEAK) or not self.enabled:
+        if not self.option(OPT_FLOOR_PEAK) or not self.auto("floors"):
             return None
         # Samme grense som laststyringen bruker (fast eller fra kapasitetstrinnet)
         limit = (self.load.hour_limit_used if self.load is not None else None) or 0.0
@@ -2184,7 +2195,10 @@ class RotationController:
     @property
     def status(self) -> str:
         """Overordnet status."""
-        return "running" if self.enabled else "disabled"
+        on = [self.groups[g] for g in self.present_groups]
+        if on and all(on):
+            return "running"
+        return "partial" if any(on) else "disabled"
 
     async def async_command(
         self,
@@ -2279,16 +2293,57 @@ class RotationController:
         self.heater_list.request()
         await self._store.async_save(self._as_dict())
 
+    @property
+    def enabled(self) -> bool:
+        """Automatikken står på for minst én gruppe."""
+        return any(self.groups[g] for g in self.present_groups)
+
+    @property
+    def present_groups(self) -> list[str]:
+        """Gruppene som finnes i dette oppsettet."""
+        load = self.load
+        have = {
+            "heaters": bool(self.heaters),
+            "floors": bool(self.floors),
+            "water": load is not None and load.water.configured,
+            "charger": load is not None and bool(load.charger),
+            "shed": load is not None and load.active,
+        }
+        return [g for g in GROUPS if have[g]]
+
+    def auto(self, group: str) -> bool:
+        """Styrer integrasjonen denne gruppen."""
+        return self.groups.get(group, True)
+
     async def async_set_enabled(self, enabled: bool) -> None:
-        """Slå automatisk styring av eller på."""
-        self.enabled = enabled
+        """Alle grupper av eller på."""
+        for group in GROUPS:
+            await self.async_set_group(group, enabled)
+
+    async def async_set_group(self, group: str, enabled: bool) -> None:
+        """Automatikk for én gruppe av eller på. Av: enhetene styrer seg selv igjen."""
+        if group not in GROUPS:
+            raise ValueError(group)
+        if self.groups[group] == enabled:
+            return
+        self.groups[group] = enabled
+        if self.load is not None:
+            self.load.timeline.add(
+                "auto",
+                f"Automatikk {GROUP_NAMES[group].lower()}: {'på' if enabled else 'av'}",
+            )
+        if group == "heaters":
+            if enabled:
+                self.heater_list.request()
+            else:
+                # Termostatene styrer selv igjen: vanlige settpunkter tilbake
+                async with self._lock:
+                    await self.async_restore_setpoints()
+        elif group == "floors":
+            self._schedule_floors(dt_util.utcnow())
+        elif self.load is not None:
+            await self.load.async_group_changed(group, enabled)
         self.refresh()
-        if enabled:
-            self.heater_list.request()
-        else:
-            # Termostatene styrer selv igjen: vanlige settpunkter tilbake
-            async with self._lock:
-                await self.async_restore_setpoints()
         await self._store.async_save(self._as_dict())
 
     @callback

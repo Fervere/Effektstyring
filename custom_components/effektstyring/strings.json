@@ -656,7 +656,8 @@
         "name": "Status",
         "state": {
           "running": "Running",
-          "disabled": "Disabled"
+          "disabled": "Disabled",
+          "partial": "Partly on"
         }
       },
       "deviation_count": {
@@ -716,7 +717,8 @@
           "emergency": "Emergency stop",
           "full": "Charged",
           "planned": "Charging to plan",
-          "fire": "Fire alarm"
+          "fire": "Fire alarm",
+          "manual": "Not controlled"
         }
       },
       "capacity_tier": {
@@ -751,7 +753,8 @@
           "vacation": "Vacation (off)",
           "vacation_boost": "Filling before return",
           "extending": "Finishing after the block",
-          "checking": "Checking if it needs heat"
+          "checking": "Checking if it needs heat",
+          "manual": "Not controlled (thermostat)"
         }
       },
       "water_hours": {
@@ -883,6 +886,21 @@
       },
       "vacation": {
         "name": "Vacation"
+      },
+      "auto_heaters": {
+        "name": "Automatic control heaters"
+      },
+      "auto_floors": {
+        "name": "Automatic control floor heating"
+      },
+      "auto_water": {
+        "name": "Automatic control water heater"
+      },
+      "auto_charger": {
+        "name": "Automatic control charger"
+      },
+      "auto_shed": {
+        "name": "Automatic control load shedding"
       }
     },
     "select": {

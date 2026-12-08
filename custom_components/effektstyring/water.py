@@ -91,6 +91,7 @@ REASONS = [
     "vacation_boost",
     "extending",
     "checking",
+    "manual",
 ]
 MODES = ["auto", "schedule", "smart", "spot"]
 DAY_WINDOW_START = 10  # dagblokken legges mellom kl. 10 og «ferdig til»

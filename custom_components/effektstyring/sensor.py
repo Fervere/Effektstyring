@@ -87,7 +87,7 @@ def _descriptions(
             object_id="status",
             translation_key="status",
             device_class=SensorDeviceClass.ENUM,
-            options=["running", "disabled"],
+            options=["running", "partial", "disabled"],
             value=lambda c: c.status,
             attributes=lambda c: {
                 "command_failures": c.command_failures,

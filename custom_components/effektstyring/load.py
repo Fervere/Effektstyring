@@ -195,6 +195,7 @@ REASONS = [
     "sensor_fault",
     "emergency",
     "fire",
+    "manual",
 ]
 
 
@@ -829,12 +830,14 @@ class LoadController:
                         "Strømmåleren svarer ikke. Billadingen er stoppet.",
                         kind="meter",
                     )
-                self.reason = "sensor_fault" if self.charger else self.reason
-                await self._set_charger(0, force=True)
+                if self.rotation.auto("charger"):
+                    self.reason = "sensor_fault" if self.charger else self.reason
+                    await self._set_charger(0, force=True)
                 # Uten måling: berederen av, så varmen kan komme tilbake trygt
                 # Ikke akutt: vent til termostaten har brutt (skåner releet)
                 if (
                     self.water.configured
+                    and self.rotation.auto("water")
                     and self.water.is_on
                     and await self.water._soft_off(now)
                 ):
@@ -909,6 +912,9 @@ class LoadController:
             else (now - self._total_over_since).total_seconds()
         )
         car_ignored = (over_fuse and total_wait >= FUSE_HOLD) or total_wait >= CAR_GRACE
+        if not self.rotation.auto("shed"):
+            # Laststyringen er slått av: ingen trinn kobles ut (nødstopp gjelder)
+            over_load = car_ignored = False
         if over_load or car_ignored:
             self._under_since = None
             self._over_since = self._over_since or now
@@ -983,7 +989,11 @@ class LoadController:
 
         restored_now = self.level < level_before
         await self._enforce(now)
-        if self.water.configured and not restored_now:
+        if self.water.configured and not self.rotation.auto("water"):
+            # Termostaten i berederen styrer selv: bare tell driftstiden
+            self.water.sample(now)
+            self.water.reason = "manual"
+        elif self.water.configured and not restored_now:
             wanted, _ = self._rules()
             await self.water.async_step(now, base, allowed, wanted * voltage)
         self._check_tariff(now)
@@ -994,7 +1004,10 @@ class LoadController:
         target = self._car_target(base, allowed, voltage, reserve, now)
         # Over sikringen går bilen ned straks; økninger venter som vanlig
         decrease = target < (self.charger_amps or 0)
-        await self._set_charger(target, force=over_fuse and decrease)
+        if self.rotation.auto("charger"):
+            await self._set_charger(target, force=over_fuse and decrease)
+        elif self.charger:
+            self.reason = "manual"  # laderen lader som den selv vil
         if self.comfort.configured:
             await self.comfort.async_step(now, car_w)
         self._notify()
@@ -1201,21 +1214,44 @@ class LoadController:
             if heater is None or heater.mode == "on":
                 continue
             if heater.mode == "off" or (
-                rotation.enabled
+                rotation.auto("heaters")
                 and heater.deviation is not None
                 and heater.deviation >= WARM_ABOVE
             ):
                 # Alltid av, eller varm nok: listen slår den på når den trenger varme
                 entities.discard(entity_id)
         self.level = level - 1
-        # Berederen bestemmer selv når den skal på (tidsplan, releet)
-        entities.discard(self.water.entity_id)
+        # Berederen bestemmer selv når den skal på (tidsplan, releet), så
+        # lenge automatikken styrer den
+        if rotation.auto("water"):
+            entities.discard(self.water.entity_id)
         still_blocked = self.blocked_entities
         on = sorted(e for e in entities if e not in still_blocked)
         if on:
             await self._switch(SERVICE_TURN_ON, on)
             self.note_switch_on()
         self._event("restore", level=level, entities=on)
+
+    async def async_group_changed(self, group: str, enabled: bool) -> None:
+        """Automatikken for en gruppe er slått av eller på."""
+        now = dt_util.utcnow()
+        if not enabled:
+            if group == "shed":
+                # Alt som er koblet ut, inn igjen
+                while self.level > 0:
+                    await self._restore(self.level)
+                self._over_since = self._under_since = self._room_since = None
+            elif group == "water" and self.water.configured:
+                # Berederen på, så termostaten i den holder vannet varmt
+                self.water.reason = "manual"
+                if not self.water.is_on:
+                    await self.water._set(True, now)
+            elif group == "charger" and self.charger:
+                # Laderen tilbake til full strøm: den lader som uten integrasjonen
+                self.reason = "manual"
+                await self._set_charger(int(self.option(OPT_CAR_MAX)), force=True)
+        self._save()
+        self.request()
 
     async def async_restore_all(self) -> None:
         """Koble inn alle trinn nå (manuell nullstilling)."""

@@ -47,6 +47,7 @@ const REASONS = {
   sensor_fault: "Målefeil – stoppet",
   emergency: "Nødstopp",
   fire: "Brannalarm – stoppet",
+  manual: "Styres ikke",
 };
 const WATER = {
   off: "Av",
@@ -67,6 +68,7 @@ const WATER = {
   checking: "Sjekker om den trenger varme",
   vacation: "Ferie (av)",
   vacation_boost: "Fyller før hjemkomst",
+  manual: "Styres ikke (termostaten)",
 };
 const ORDER_NAMES = { low: "lav", medium: "medium", water: "bereder" };
 const MODES = [
@@ -80,6 +82,7 @@ const STATUS = {
   switching: "Bytter",
   blocked: "Sperret",
   disabled: "Avslått",
+  partial: "Delvis på",
 };
 
 const COLORS = {
@@ -867,7 +870,7 @@ class EffektstyringPanel extends HTMLElement {
     const status = e ? this._str(e.entities.status) : null;
     const problem = e ? this._str(e.entities.problem) === "on" : false;
     const chips = e
-      ? `<span class="chip ${status === "running" ? "ok" : status === "blocked" ? "warn" : ""}">${esc(STATUS[status] || status || "–")}</span>${
+      ? `<span class="chip ${status === "running" ? "ok" : status === "blocked" || status === "partial" ? "warn" : ""}">${esc(STATUS[status] || status || "–")}</span>${
           problem ? `<button class="chip bad chip-btn2" data-action="problems" data-hold="${esc(e.entities.problem)}" title="Trykk: hva er galt. Hold inne: sensoren">Problem</button>` : ""
         }${e.measured.fault ? `<span class="chip bad">Målefeil</span>` : ""}${
           (e.health || []).length ? `<span class="chip bad">Sensoralarm</span>` : ""
@@ -1209,6 +1212,23 @@ class EffektstyringPanel extends HTMLElement {
     return `<button class="toggle ${on ? "on" : ""}" data-action="toggle" data-entity="${esc(entity)}" role="switch" aria-checked="${on}"><span class="knob"></span>${esc(label)}</button>`;
   }
 
+  // Automatikk per gruppe: av = enhetene styrer seg selv
+  _autoGroups(e) {
+    const groups = [
+      ["auto_heaters", "Ovner", "Listen og settpunktene. Av: termostatene får vanlige settpunkter og styrer selv."],
+      ["auto_floors", "Gulvvarme", "Bytter på og venter ved effekttopp. Av: gulvene varmer når de vil."],
+      ["auto_water", "Bereder", "Plan og billige timer. Av: står på, og termostaten i berederen styrer."],
+      ["auto_charger", "Billader", "Ladestrøm og ladeplan. Av: laderen får full strøm og lader som den vil."],
+      ["auto_shed", "Laststyring", "Kobler ut trinn når timen eller sikringen blir for høy. Av: ingenting kobles ut."],
+    ].filter(([key]) => e.entities[key]);
+    if (!groups.length) return this._toggle(e.entities.enabled, "Automatisk styring");
+    return `<div class="set-sub"><b>Automatikk</b><small class="muted">Slå av alt og slå på bare de gruppene du vil at integrasjonen skal styre. Brannalarm og nødstopp over sikringen virker alltid.</small></div>
+      <div class="auto-groups">
+        <div class="auto-row">${this._toggle(e.entities.enabled, "Alle")}<small class="muted">På når minst én gruppe står på. Slår alle av eller på.</small></div>
+        ${groups.map(([key, name, text]) => `<div class="auto-row">${this._toggle(e.entities[key], name)}<small class="muted">${esc(text)}</small></div>`).join("")}
+      </div>`;
+  }
+
   _button(entity, label, icon) {
     if (!entity) return "";
     return `<button class="btn" data-action="press" data-entity="${esc(entity)}"><ha-icon icon="${icon}"></ha-icon>${esc(label)}</button>`;
@@ -1288,10 +1308,10 @@ class EffektstyringPanel extends HTMLElement {
       </div>${floors}</div>
       ${hint}
       <div class="controls">
-        ${this._toggle(e.entities.enabled, "Automatikk")}
+        ${this._toggle(e.entities.auto_heaters || e.entities.enabled, "Automatikk")}
         <button class="btn ${this._tempEdit ? "active" : ""}" data-action="temp-edit" title="Still temperaturen på ovnene"><ha-icon icon="mdi:thermometer"></ha-icon>Temp</button>
         <span class="spacer"></span>
-        ${this._str(e.entities.enabled) === "off" ? this._button(e.entities.all_on, "Alle på", "mdi:radiator") : ""}
+        ${this._str(e.entities.auto_heaters || e.entities.enabled) === "off" ? this._button(e.entities.all_on, "Alle på", "mdi:radiator") : ""}
       </div>
     </section>`;
   }
@@ -1518,7 +1538,7 @@ class EffektstyringPanel extends HTMLElement {
     // Brytere og valg som er egne entiteter, i seksjonen de hører til
     const extras = {
       rotation: [
-        this._toggle(e.entities.enabled, "Automatisk styring"),
+        this._autoGroups(e),
         `<div class="set-sub"><b>Merkeeffekt per ovn</b><small class="muted">0 = lær fra effektsensoren. Brukes av listen og laststyringen.</small></div>`,
         ...e.heaters.map((h) =>
           this._numberInput(e.entities[`${h.entity_id}_rated`], `${h.name}${h.learned_power ? ` (lært ${Math.round(h.learned_power)} W)` : ""}`, "W")
@@ -4162,6 +4182,10 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .cs-table tr.up td:nth-child(2) b { color: var(--es-ok); }
 .set-sub { display: grid; gap: 2px; margin-top: 6px; font-size: 14px; }
 .set-sub small { font-size: 12px; }
+.auto-groups { display: grid; gap: 8px; margin: 8px 0 4px; }
+.auto-row { display: grid; grid-template-columns: 170px 1fr; gap: 12px; align-items: center; }
+.auto-row small { font-size: 12px; }
+@media (max-width: 600px) { .auto-row { grid-template-columns: 1fr; gap: 2px; } }
 .tier-controls { align-items: center; }
 .last-month { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--es-line); font-size: 13px; }
 .tl-card header { flex-wrap: wrap; }

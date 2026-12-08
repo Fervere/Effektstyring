@@ -95,6 +95,20 @@ En ovn som alltid er på teller ikke med i grensen, så de andre får like mye p
 **«Alltid på» teller med i grensen** hvis du vil at den skal ta plass fra de andre. Laststyringen kan likevel koble
 den ut hvis den har etiketten lav eller medium. En ovn som alltid er av, slås av igjen hvis noe annet slår den på.
 
+### Automatikk per gruppe
+
+Under ⚙ → Ovner kan automatikken slås av og på for hver gruppe for seg: **Ovner**, **Gulvvarme**, **Bereder**,
+**Billader** og **Laststyring** (bare gruppene du har satt opp vises). **Alle** slår alle av eller på, så du kan slå
+av alt og bare slå på det du vil at integrasjonen skal styre. En gruppe som er av, styrer seg selv:
+
+- Ovner: termostatene får vanlige settpunkter tilbake.
+- Gulvvarme: gulvene som venter slippes inn, og de bytter ikke lenger på.
+- Bereder: slås på og står på, så termostaten i berederen holder vannet varmt.
+- Billader: laderen får full strøm (maks ladestrøm), og integrasjonen sender ikke nye grenser.
+- Laststyring: alt som er koblet ut kobles inn igjen, og ingenting kobles ut.
+
+Brannalarm og nødstopp over sikringen virker alltid. Statusen viser «Delvis på» når noen grupper er av.
+
 Bryteren **Automatikk** nederst i Ovner-kortet slår listen av og på. Når den er av, vises **Alle på**, som slår på
 alle ovner unntatt de som er alltid av eller utkoblet av laststyringen.
 
@@ -668,7 +682,12 @@ Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggrega
 | `number.effektstyring_lade_til` | Stopper ved dette batterinivået, starter igjen 2 % under |
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
-| `switch.effektstyring_automatikk` | Automatisk styring av ovnene av/på |
+| `switch.effektstyring_automatikk` | Automatikk for alle grupper: på når minst én står på, slår alle av eller på |
+| `switch.effektstyring_automatikk_ovner` | Automatikk for ovnene (listen og settpunktene) |
+| `switch.effektstyring_automatikk_gulvvarme` | Automatikk for gulvvarmen (bytte på, vente ved effekttopp) |
+| `switch.effektstyring_automatikk_bereder` | Automatikk for berederen. Av: står på, termostaten styrer |
+| `switch.effektstyring_automatikk_billader` | Automatikk for laderen. Av: full strøm, integrasjonen sender ingen nye grenser |
+| `switch.effektstyring_automatikk_laststyring` | Laststyringen. Av: ingen trinn kobles ut |
 | `button.effektstyring_alle_pa` | Slå på alle ovnene (unntatt alltid av) |
 | `select.effektstyring_<ovn>_styring` | Auto / Alltid på / Alltid av per ovn |
 

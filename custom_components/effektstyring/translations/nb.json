@@ -656,7 +656,8 @@
         "name": "Status",
         "state": {
           "running": "Går",
-          "disabled": "Avslått"
+          "disabled": "Avslått",
+          "partial": "Delvis på"
         }
       },
       "deviation_count": {
@@ -716,7 +717,8 @@
           "emergency": "Nødstopp",
           "full": "Ferdig ladet",
           "planned": "Lader etter plan",
-          "fire": "Brannalarm"
+          "fire": "Brannalarm",
+          "manual": "Styres ikke"
         }
       },
       "capacity_tier": {
@@ -751,7 +753,8 @@
           "vacation": "Ferie (av)",
           "vacation_boost": "Fyller før hjemkomst",
           "extending": "Varmer ferdig etter blokken",
-          "checking": "Sjekker om den trenger varme"
+          "checking": "Sjekker om den trenger varme",
+          "manual": "Styres ikke (termostaten)"
         }
       },
       "water_hours": {
@@ -883,6 +886,21 @@
       },
       "vacation": {
         "name": "Ferie"
+      },
+      "auto_heaters": {
+        "name": "Automatikk ovner"
+      },
+      "auto_floors": {
+        "name": "Automatikk gulvvarme"
+      },
+      "auto_water": {
+        "name": "Automatikk bereder"
+      },
+      "auto_charger": {
+        "name": "Automatikk billader"
+      },
+      "auto_shed": {
+        "name": "Automatikk laststyring"
       }
     },
     "select": {

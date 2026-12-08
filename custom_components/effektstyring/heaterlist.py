@@ -199,7 +199,11 @@ class HeaterList:
     def request(self) -> None:
         """Vurder på nytt (kalles hvert minutt og når noe endres)."""
         r = self.rotation
-        if not r.enabled and not r.fire and not any(h.hot for h in r.heaters.values()):
+        if (
+            not r.auto("heaters")
+            and not r.fire
+            and not any(h.hot for h in r.heaters.values())
+        ):
             return
         if self._task is not None and not self._task.done():
             return
@@ -237,7 +241,7 @@ class HeaterList:
         if hot:
             await self._set(hot, False, now, "brannfare", hard=True)
             return
-        if not r.enabled:
+        if not r.auto("heaters"):
             return
         blocked = r.load.blocked_entities if r.load is not None else set()
         heaters = r.heaters

@@ -11,6 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
 from .const import (
+    GROUPS,
     OPT_COMFORT,
     OPT_SCRIPT_ENABLED,
     OPT_SETBACK,
@@ -34,6 +35,8 @@ async def async_setup_entry(
             controller, "notify_script", "bruk_varslingsskript", OPT_SCRIPT_ENABLED
         ),
     ]
+    present = controller.present_groups
+    entities.extend(GroupSwitch(controller, g) for g in GROUPS if g in present)
     load = controller.load
     if load.comfort.entity:
         entities.append(OptionSwitch(controller, "comfort", "komfortplan", OPT_COMFORT))
@@ -85,7 +88,7 @@ class OptionSwitch(RotationEntity, SwitchEntity):
 
 
 class RotationSwitch(RotationEntity, SwitchEntity):
-    """Automatisk styring av ovnene av/på."""
+    """Automatikk for alle grupper: på når minst én står på."""
 
     _attr_translation_key = "enabled"
     _attr_icon = "mdi:autorenew"
@@ -104,8 +107,50 @@ class RotationSwitch(RotationEntity, SwitchEntity):
         await self.controller.async_set_enabled(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Deaktiver. Ovnene blir stående som de er."""
+        """Alle grupper av. Enhetene styrer seg selv igjen."""
         await self.controller.async_set_enabled(False)
+
+
+GROUP_IDS = {
+    "heaters": "ovner",
+    "floors": "gulvvarme",
+    "water": "bereder",
+    "charger": "billader",
+    "shed": "laststyring",
+}
+GROUP_ICONS = {
+    "heaters": "mdi:radiator",
+    "floors": "mdi:heating-coil",
+    "water": "mdi:water-boiler",
+    "charger": "mdi:ev-station",
+    "shed": "mdi:transmission-tower-off",
+}
+
+
+class GroupSwitch(RotationEntity, SwitchEntity):
+    """Automatikk for én gruppe. Av: enhetene styrer seg selv."""
+
+    def __init__(self, controller: RotationController, group: str) -> None:
+        """Opprett."""
+        super().__init__(
+            controller, "switch", f"auto_{group}", f"automatikk_{GROUP_IDS[group]}"
+        )
+        self._attr_translation_key = f"auto_{group}"
+        self._attr_icon = GROUP_ICONS[group]
+        self._group = group
+
+    @property
+    def is_on(self) -> bool:
+        """Automatikken styrer gruppen."""
+        return self.controller.auto(self._group)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """På."""
+        await self.controller.async_set_group(self._group, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Av."""
+        await self.controller.async_set_group(self._group, False)
 
 
 class VacationSwitch(RotationEntity, SwitchEntity):

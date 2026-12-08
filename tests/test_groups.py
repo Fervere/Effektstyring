@@ -1,0 +1,101 @@
+"""Automatikk per gruppe: ovner, gulvvarme, bereder, billader, laststyring."""
+
+from datetime import timedelta
+
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from .test_extras import full_entry, tick  # noqa: F401
+from .test_load import amps, load_entry, state, wait  # noqa: F401
+
+P = "effektstyring"
+
+
+async def turn(hass, entity_id, on):
+    await hass.services.async_call(
+        "switch",
+        "turn_on" if on else "turn_off",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def test_group_switches_and_master(hass, load_entry):  # noqa: F811
+    c = load_entry.runtime_data
+    # Bare gruppene som finnes i oppsettet (ingen bereder eller gulvvarme her)
+    assert c.present_groups == ["heaters", "charger", "shed"]
+    for name in ("ovner", "billader", "laststyring"):
+        assert state(hass, f"switch.{P}_automatikk_{name}") == "on"
+    assert hass.states.get(f"switch.{P}_automatikk_bereder") is None
+    assert state(hass, f"sensor.{P}_status") == "running"
+    # Alt av, så bare ovnene på igjen
+    await turn(hass, f"switch.{P}_automatikk", False)
+    assert state(hass, f"switch.{P}_automatikk_laststyring") == "off"
+    assert state(hass, f"sensor.{P}_status") == "disabled"
+    await turn(hass, f"switch.{P}_automatikk_ovner", True)
+    assert state(hass, f"switch.{P}_automatikk") == "on"
+    assert state(hass, f"sensor.{P}_status") == "partial"
+    assert c.auto("heaters") and not c.auto("charger") and not c.auto("shed")
+
+
+async def test_shed_off_restores_and_stops_shedding(hass, load_entry, freezer):  # noqa: F811
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 20, 11000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    await turn(hass, f"switch.{P}_automatikk_laststyring", False)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    # Fortsatt over grensen: ingenting kobles ut
+    await wait(hass, freezer, 60, 11000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+    # På igjen: styrer som før
+    await turn(hass, f"switch.{P}_automatikk_laststyring", True)
+    await wait(hass, freezer, 20, 11000)
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+
+
+async def test_charger_off_gets_full_current(hass, load_entry, easee, freezer):  # noqa: F811
+    assert amps(easee) == 31
+    await turn(hass, f"switch.{P}_automatikk_billader", False)
+    await wait(hass, freezer, 10, 3000, 31)
+    assert amps(easee) == 32
+    assert state(hass, f"sensor.{P}_ladestatus") == "manual"
+    sent = len(easee)
+    # Mer i huset: integrasjonen rører ikke laderen
+    await wait(hass, freezer, 60, 4500, 32)
+    assert len(easee) == sent
+    await turn(hass, f"switch.{P}_automatikk_billader", True)
+    await wait(hass, freezer, 10, 4500, 32)
+    assert amps(easee) < 32
+
+
+async def test_water_off_stays_on_with_thermostat(hass, full_entry, freezer):  # noqa: F811
+    hass.states.async_set("input_boolean.bereder", "off")
+    await hass.async_block_till_done()
+    await turn(hass, f"switch.{P}_automatikk_bereder", False)
+    assert state(hass, "input_boolean.bereder") == "on"
+    for _ in range(12):
+        await tick(hass, freezer, 30)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "manual"
+    # Uten måling slår ikke integrasjonen den av heller
+    for entity_id in ("sensor.hus", "sensor.l1"):
+        hass.states.async_set(entity_id, "unavailable")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert state(hass, "input_boolean.bereder") == "on"
+
+
+async def test_old_switch_only_meant_heaters(hass, load_entry):  # noqa: F811
+    c = load_entry.runtime_data
+    c._restore({"enabled": False})
+    assert c.groups == {
+        "heaters": False,
+        "floors": True,
+        "water": True,
+        "charger": True,
+        "shed": True,
+    }
+    c._restore({"groups": {"water": False}})
+    assert c.auto("heaters") and not c.auto("water")

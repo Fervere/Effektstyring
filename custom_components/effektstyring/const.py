@@ -194,6 +194,15 @@ OPT_BATTERY_AUTO = "battery_auto"  # lær batteristørrelsen fra ladingene
 CONF_COMFORT = "comfort_entity"
 CONF_SETBACK_ENTITIES = "setback_entities"
 OPT_COMFORT = "comfort_enabled"
+# Automatikk per gruppe (lagres med kontrolleren, ikke i innstillingene)
+GROUPS = ("heaters", "floors", "water", "charger", "shed")
+GROUP_NAMES = {
+    "heaters": "Ovner",
+    "floors": "Gulvvarme",
+    "water": "Bereder",
+    "charger": "Billader",
+    "shed": "Laststyring",
+}
 OPT_COMFORT_TIMES = ("comfort_1_time", "comfort_2_time", "comfort_3_time")
 OPT_COMFORT_TEMPS = ("comfort_1_temp", "comfort_2_temp", "comfort_3_temp")
 OPT_SETBACK = "setback_enabled"

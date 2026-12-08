@@ -209,7 +209,7 @@ async def test_all_on_skips_always_off(hass, calls, freezer):
     entry = await setup_list(hass, calls)
     c = entry.runtime_data
     await c.async_set_mode("climate.gang", "off")
-    await c.async_set_enabled(False)
+    await c.async_set_group("heaters", False)
     await hass.services.async_call(
         "button", "press", {"entity_id": "button.effektstyring_alle_pa"}, blocking=True
     )

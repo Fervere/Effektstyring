@@ -218,7 +218,7 @@ async def test_car_first_then_heaters_in_order(hass, load_entry, easee, freezer,
 
 async def test_restore_needs_room_for_the_load(hass, load_entry, easee, freezer):
     # Uten automatisk rotasjon kobles det inn som var på før utkoblingen
-    await load_entry.runtime_data.async_set_enabled(False)
+    await load_entry.runtime_data.async_set_group("heaters", False)
     hass.states.async_set("sensor.lader_status", "disconnected")
     await wait(hass, freezer, 20, 11000)
     await wait(hass, freezer, 20, 9000)  # trinn 1 frigjorde 2000 W
