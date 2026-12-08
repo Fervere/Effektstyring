@@ -21,9 +21,11 @@ eller kort fra HACS:
 - **Faner etter tema** øverst: Oversikt, Strøm, Varme, Bil, Ventilasjon og Ferie (⚙ til høyre er innstillinger).
   Det som læres og grafene ligger på fanen de hører til. Gamle lenker (`/laering`, `/grafer`, `/lading`) sendes
   til Varme, Strøm og Bil.
+- **Tett rutenett:** kortene legges i kolonner rett under hverandre (tre på stor skjerm, to på nettbrett, én på
+  mobil), så det ikke blir tomme felt ved siden av korte kort.
 - **Oversikt:** alarmer øverst, **Nå** (forbruk, strøm mot sikring, denne timen og utetemperaturen), ett kort per
-  tema med status (i orden, avvik, ladestatus) og «Åpne», **Hurtigvalg** (lademodus, Gjenopprett laster, Slå på alle
-  ovner), siste døgn og ukestatistikk
+  tema med status: Strøm, Varme (med «Slå på alle ovner» når automatikken er av) og Bil (med lademodus), ukestatistikk,
+  de siste endringene i det som er lært, forbruksgrafen og siste døgn
 - **Strøm** (`/effektstyring/strom`): nøkkeltall øverst (regningen, trinnet, spart med Norgespris, denne timen),
   **hva bruker strøm akkurat nå**, kapasitetsleddet, døgntoppene, timeforbruket, regningen, Norgespris mot spot, hva
   hver forbruker koster, hva som kan spares, prisen nå, det som er lært om strømmen (utkobling, husprofil,
