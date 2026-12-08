@@ -2489,7 +2489,7 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _waterPlan(w) {
-    if (!["smart", "spot"].includes(w.mode)) return "";
+    if (!["smart", "spot", "learned"].includes(w.mode)) return "";
     const hm = (iso) => clock(new Date(iso));
     const dur = (m) => (m >= 60 ? `${Math.floor(m / 60)} t ${String(m % 60).padStart(2, "0")} min` : `${m} min`);
     const now = Date.now();
@@ -2497,7 +2497,7 @@ class EffektstyringPanel extends HTMLElement {
       .filter(([, [, end]]) => new Date(end).getTime() > now)
       .sort((a, b) => new Date(a[1][0]) - new Date(b[1][0]))
       .map(([name, [start, end]]) => {
-        const label = name === "night" ? "Natt" : name === "day" ? "Dag" : "Billigst";
+        const label = name === "night" ? "Natt" : name === "day" ? "Dag" : name === "morning" ? "Før kl. 06" : "Billigst";
         const active = new Date(start).getTime() <= now;
         const price = w.plan_reason?.[name]?.price;
         return `<span class="wblock ${active ? "now" : ""}"><b>${label}</b> ${hm(start)}–${hm(end)}${price !== undefined && price !== null ? ` · ${fmt(price, 2)} kr` : ""}</span>`;
@@ -2506,7 +2506,9 @@ class EffektstyringPanel extends HTMLElement {
     const learned = (k) => (w.learned?.[k] ? `${dur(w.needs[k])}` : "lærer");
     const info =
       w.mode === "spot"
-        ? `Behov per døgn: ${learned("spot")} · pris med nettleie og avgifter`
+        ? `Behov per døgn: ${learned("spot")} · hele prisen etter avtalen din`
+        : w.mode === "learned"
+        ? `Lært: natt ${learned("night")} · før kl. 06 ${learned("morning")} · av ${fmt(w.evening_off, 1)} t før kl. 22 på hverdager · sjekkes om dagen`
         : `Lært: natt ${learned("night")} · dag ${w.learned?.day ? dur(w.needs.day) : "sjekkes"} (klar kl. ${fmt(w.day_end, 0)})`;
     return `<div class="wplan">${blocks || `<span class="muted">Ingen plan ennå</span>`}</div>
       <div class="muted small">${info}${w.last_full ? ` · sist full ${hm(w.last_full)}` : ""}</div>`;
@@ -2803,7 +2805,7 @@ class EffektstyringPanel extends HTMLElement {
         if (!p) return "";
         const when = `${clock(new Date(p[0]))}–${clock(new Date(p[1]))}`;
         if (block.startsWith("spot")) {
-          return r.price !== undefined && r.price !== null ? `<li><b>Billigst ${when}</b>: snitt ${fmt(r.price, 2)} kr/kWh med nettleie og avgifter.</li>` : "";
+          return r.price !== undefined && r.price !== null ? `<li><b>Billigst ${when}</b>: snitt ${fmt(r.price, 2)} kr/kWh, hele prisen etter avtalen din.</li>` : "";
         }
         const name = block === "night" ? "Natt" : "Dag";
         return `<li><b>${name} ${when}</b>: huset bruker ${fmt(r.at_block, 1, "kWh/t")} her, mot ${fmt(r.busiest, 1, "kWh/t")} kl. ${String(r.busiest_hour).padStart(2, "0")}.</li>`;

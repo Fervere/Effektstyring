@@ -151,10 +151,16 @@ allerede varm (termostaten brøt innen ett minutt), læres ingenting av den økt
 - Med temperatursensor (gjerne en billig føler tapet på varmtvannsrøret og isolert) lærer den hva sensoren viser
   ved full tank, og varmer ekstra når den har falt **Varm når den har falt** grader under det.
 
-**Spotpris** legger det samme behovet (driftstid per døgn) i de billigste timene fra spotpris-sensorens
-`raw_today`/`raw_tomorrow` (Nord Pool fra HACS), og unngår timer der huset pluss berederen ville gått over
-timesgrensen. Prisen er hele prisen per time: spot (timesnitt av kvarterene), påslag, nettleie dag/natt,
-avgifter og strømstøtte. Da slår en lav nattleie en litt lavere spotpris om dagen. Sammenhengende timer blir én
+**Lært tidsplan** (vannet er alltid varmt): på fra kl. 22 til tanken er mettet, så av. En påfylling er ferdig
+kl. 06, så tanken er full før dagprisen. Om dagen sjekkes den med sjekkrundene og fylles på ved behov, også i
+travle timer. På hverdager står den av de siste timene før kl. 22. Hvor lenge læres fra hvor lenge den må
+varme kl. 22: over 60 min gir en halvtime kortere av-periode, under 20 min en halvtime lengre (1–8 t, start
+5 t). Releet brytes bare når berederen er mettet (under «ferdig under»), aldri mens den trekker strøm.
+
+**Spotpris** legger det samme behovet (driftstid per døgn) i de billigste timene, og unngår timer der huset
+pluss berederen ville gått over timesgrensen. Prisen er hele prisen per time etter avtalen din: energi
+(spot fra `raw_today`/`raw_tomorrow`, Norgespris eller fastpris), påslag, nettleie dag/natt, avgifter og
+strømstøtte. Med Norgespris eller fastpris er det nettleien som skiller, så natten blir billigst. Sammenhengende timer blir én
 blokk, og panelet viser snittprisen for hver. Uten timepriser oppfører den seg som Smart.
 
 Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen og til analysen som kommer.
@@ -285,6 +291,14 @@ Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i
 brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Læring-fanen rangerer rommene i
 **Hvor varmen forsvinner raskest**. Mister et rom varmen dobbelt så fort som snittet, kommer et tips om å sjekke dør,
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
+
+**Dør eller vindu åpent?** For rom uten dørsensor: faller rommet minst 2,5 ganger så fort som ventet (og
+minst 1,5°/t mer, og minst 0,6° på et kvarter), kommer et varsel (type «dør»). Ventet fall regnes fra
+utetemperaturen når varmetapet er lært, ellers fra snittet. Den målingen læres ikke.
+
+**Ovnen er trolig for liten:** Står en ovn på over 85 % av tiden en uke og rommet er under settpunktet, sier
+tipset om rommet mister varmen fort (sjekk dør, vindu, tetting) eller holder den som de andre (da er det trolig
+ovnen som ikke rekker), med utetemperaturen.
 
 **Utetemperatur:** Med en utetemperatur lærer den også hvor fort hvert rom faller per grad forskjell inne–ute
 (målinger med under 3 °C forskjell telles ikke). Etter 5 slike målinger viser Læring hva rommet vil falle ved

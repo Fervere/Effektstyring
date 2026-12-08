@@ -410,7 +410,7 @@
               "water_temp_drop": "Varm når den har falt"
             },
             "data_description": {
-              "water_mode": "Automatisk: varmer i billige timer og ellers når den må. Tidsplan: står på unntatt i av-periodene. Smart: varmer i billig periode om natten, i timene huset ellers bruker minst, og lærer hvor lenge den trenger (termostaten bryter når tanken er full). Om dagen sjekker den om vannet er varmt og fyller på før «klar kl.». Spotpris: samme behov i de billigste timene fra Nord Pool.",
+              "water_mode": "Automatisk: varmer i billige timer og ellers når den må. Tidsplan: står på unntatt i av-periodene. Smart: varmer i billig periode om natten, i timene huset ellers bruker minst, og lærer hvor lenge den trenger (termostaten bryter når tanken er full). Om dagen sjekker den om vannet er varmt og fyller på før «klar kl.». Lært tidsplan: på fra kl. 22 til tanken er mettet, påfyll så den er full kl. 06, sjekkes om dagen, og av de siste timene før kl. 22 på hverdager. Hvor lenge den kan stå av, læres fra hvor lenge den varmer kl. 22. Spotpris: hele prisen etter avtalen din, med nettleie og avgifter.",
               "water_order": "Ved overlast: etter ovnene (varmt vann er viktigst) eller før.",
               "water_yield_car": "Berederen tar pause når bilen ikke får nok strøm i «Klar til avreise» eller «Lad nå», til bilen er ferdig. Kaldt vann går likevel foran.",
               "water_off_windows": "F.eks. 03:00-05:00,17:00-22:00. Fridager er den på hele døgnet.",
@@ -572,7 +572,8 @@
         "auto": "Automatisk",
         "schedule": "Tidsplan",
         "smart": "Smart (lærer, natt og dag)",
-        "spot": "Spotpris (billigste timer)"
+        "spot": "Spotpris (billigste timer)",
+        "learned": "Lært tidsplan (alltid varmt)"
       }
     },
     "notify_priority": {

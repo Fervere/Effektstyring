@@ -360,10 +360,17 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
     water = load.water
     if water.configured:
         mode = water.option(OPT_WATER_MODE)
-        names = {"night": "natt", "day": "dagpåfylling", "spot": "behov per døgn"}
-        blocks = (
-            ["spot"] if mode == "spot" else ["night", "day"] if mode == "smart" else []
-        )
+        names = {
+            "night": "natt",
+            "day": "dagpåfylling",
+            "spot": "behov per døgn",
+            "morning": "påfylling før kl. 06",
+        }
+        blocks = {
+            "spot": ["spot"],
+            "smart": ["night", "day"],
+            "learned": ["night", "morning"],
+        }.get(mode, [])
         for block in blocks:
             n = len(water.needs.get(block) or [])
             add(
@@ -408,19 +415,33 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
                 note="hvor ofte den trenger varme utenfor blokkene",
                 spark="water_check",
             )
-            add(
-                "water_quiet",
-                "water",
-                "Bereder: sjekk i av-tid",
-                water.quiet_after,
-                "t",
-                sum(1 for c in water.checks if c.get("quiet")),
-                3,
-                event="Bereder sjekk i av-tid",
-                start=5.0,
-                note="timer uten varme før den sjekkes i av-perioder og travle timer",
-                spark="water_quiet",
-            )
+            if mode == "learned":
+                add(
+                    "water_evening",
+                    "water",
+                    "Bereder: av før kl. 22",
+                    water.evening_off,
+                    "t",
+                    len(water.needs.get("night") or []),
+                    3,
+                    event="Bereder av før kl. 22",
+                    start=5.0,
+                    note="hverdager; kortere når den må varme lenge kl. 22",
+                )
+            else:
+                add(
+                    "water_quiet",
+                    "water",
+                    "Bereder: sjekk i av-tid",
+                    water.quiet_after,
+                    "t",
+                    sum(1 for c in water.checks if c.get("quiet")),
+                    3,
+                    event="Bereder sjekk i av-tid",
+                    start=5.0,
+                    note="timer uten varme før den sjekkes i av-perioder og travle timer",
+                    spark="water_quiet",
+                )
         if water.full_temp is not None:
             add(
                 "water_full_temp",
@@ -726,7 +747,7 @@ def _learning_info(c: Any) -> dict[str, Any]:
             "power": round(water.learned_power) if water.learned_power else None,
             "needs": {
                 k: round(water.need(k).total_seconds() / 60)
-                for k in ("night", "day", "spot")
+                for k in ("night", "day", "spot", "morning")
             },
             "counts": {k: len(v) for k, v in water.needs.items()},
             "history": water.history,
@@ -736,6 +757,7 @@ def _learning_info(c: Any) -> dict[str, Any]:
             "start_hours": float(water.option(OPT_WATER_HOURS)),
             "check_interval": water.check_interval,
             "quiet_after": water.quiet_after,
+            "evening_off": water.evening_off,
             "next_check": water.next_check.isoformat() if water.next_check else None,
             "checks": water.checks[-14:],
             "checks_on": bool(water.power_source)
@@ -802,6 +824,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "cool_n": heater.cool_n,
                 "loss_k": heater.loss_k,
                 "loss_n": heater.loss_n,
+                "open_suspect": heater.open_suspect is not None,
                 "cool_now": heater.cool_at(c.outdoor_temp),
                 "cool_cold": heater.cool_at(-10.0)
                 if heater.loss_n >= LOSS_MIN_N
@@ -1041,7 +1064,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "plan_reason": load.water.plan_reason,
             "needs": {
                 k: round(load.water.need(k).total_seconds() / 60)
-                for k in ("night", "day", "spot")
+                for k in ("night", "day", "spot", "morning")
             },
             "learned": {k: len(v) for k, v in load.water.needs.items()},
             "last_full": load.water.last_full.isoformat()
@@ -1049,6 +1072,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             else None,
             "full_temp": load.water.full_temp,
             "day_end": float(load.water.option(OPT_WATER_DAY_END)),
+            "evening_off": load.water.evening_off,
         }
         if load.water.configured
         else None,

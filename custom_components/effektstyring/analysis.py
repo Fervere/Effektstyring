@@ -42,6 +42,7 @@ class Inputs:
     meter_deviation: float | None = None
     water_history: list[dict[str, Any]] = field(default_factory=list)
     water_power: bool = False
+    outdoor: float | None = None  # utetemperatur nå
 
 
 def tip(
@@ -242,7 +243,7 @@ def evening_overlap(inp: Inputs) -> list[dict[str, Any]]:
     advice = {
         "water": (
             "Smart for berederen legger varmingen utenom kveldstimene.",
-            inp.water_mode not in ("smart", "spot"),
+            inp.water_mode not in ("smart", "spot", "learned"),
         ),
         "charger": (
             "Smart lading venter til billig periode.",
@@ -291,14 +292,39 @@ def heaters(inp: Inputs) -> list[dict[str, Any]]:
             duty = kwh / (rated * count)
             deviation = info.get("deviation")
             if duty >= 0.85 and deviation is not None and deviation <= -0.5:
+                cool = info.get("cool_rate")
+                known = (
+                    cool is not None
+                    and median_cool is not None
+                    and (info.get("cool_n") or 0) >= 5
+                )
+                out_txt = (
+                    f" med {_num(inp.outdoor)} °C ute"
+                    if inp.outdoor is not None
+                    else ""
+                )
+                if known and cool >= 2 * median_cool:
+                    title = f"{name} får ikke nok varme"
+                    why = (
+                        "Rommet mister også varmen dobbelt så fort som snittet, så sjekk "
+                        "dør, vindu, ventil eller tetting først."
+                    )
+                elif known:
+                    title = f"{name}: ovnen er trolig for liten"
+                    why = (
+                        "Rommet holder varmen omtrent som de andre, så det er trolig "
+                        "ovnen som ikke rekker. Blir det kaldere ute, blir avviket større."
+                    )
+                else:
+                    title = f"{name} får ikke nok varme"
+                    why = "Sjekk settpunkt og vindu, eller om ovnen er for liten for rommet."
                 out.append(
                     tip(
                         "heaters",
                         "warn",
-                        f"{name} får ikke nok varme",
+                        title,
                         f"{name} har stått på {duty * 100:.0f} % av tiden siste uke og er "
-                        f"{_num(abs(deviation))}° under settpunktet. Sjekk settpunkt og vindu, "
-                        "eller om ovnen er for liten for rommet.",
+                        f"{_num(abs(deviation))}° under settpunktet{out_txt}. {why}",
                         key=f"heater_duty:{entity_id}",
                     )
                 )

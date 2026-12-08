@@ -410,7 +410,7 @@
               "water_temp_drop": "Heat when it has dropped"
             },
             "data_description": {
-              "water_mode": "Automatic: heats in cheap hours and otherwise when it must. Schedule: on except in the off periods. Smart: heats in the cheap night period, in the hours the house uses least, and learns how long it needs. Spot: the same need in the cheapest Nord Pool hours.",
+              "water_mode": "Automatic: heats in cheap hours and otherwise when it must. Schedule: on except in the off periods. Smart: heats in the cheap night period, in the hours the house uses least, and learns how long it needs. Learned schedule: on from 22 until the tank is full, topped up so it is full at 06, checked during the day, and off the last hours before 22 on workdays. How long it can be off is learned from how long it heats at 22. Spot: total price per your agreement, with grid fee and taxes.",
               "water_order": "On overload: after the heaters or before them.",
               "water_yield_car": "The water heater pauses while the car is limited in plan or charge-now mode.",
               "water_off_windows": "E.g. 03:00-05:00,17:00-22:00. On all day on days off.",
@@ -572,7 +572,8 @@
         "auto": "Automatic",
         "schedule": "Schedule",
         "smart": "Smart (learns, night and day)",
-        "spot": "Spot price (cheapest hours)"
+        "spot": "Spot price (cheapest hours)",
+        "learned": "Learned schedule (always warm)"
       }
     },
     "notify_priority": {

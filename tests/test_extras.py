@@ -1417,3 +1417,65 @@ async def test_new_sensors_and_stale_check(hass, full_entry, freezer):
     hass.states.async_set("sensor.stille_temp", "20.2")
     _, back = load.health.check()
     assert "sensor.stille_temp" in back
+
+
+async def test_water_learned_schedule(hass, full_entry, calls, freezer):
+    from homeassistant.util import dt as dt_util
+
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "water_mode": "learned"}
+    )
+    await hass.async_block_till_done()
+    water = full_entry.runtime_data.load.water
+    water.needs["night"] = [3600.0]
+    water.needs["morning"] = [1200.0]
+    # Onsdag kl. 21: av-perioden før kl. 22 (5 t fra start)
+    freezer.move_to("2026-12-02 21:00:05+01:00")
+    hass.states.async_set("input_boolean.bereder", "on")
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    water._plan_at = None
+    water._last_switch = None
+    water.next_check = dt_util.utcnow() - timedelta(minutes=1)
+    water.last_ok = dt_util.utcnow() - timedelta(hours=6)
+    for _ in range(3):
+        await tick(hass, freezer, 60)
+    assert water.evening_window(dt_util.utcnow())
+    assert state(hass, "input_boolean.bereder") == "off"  # ingen sjekk i av-tiden
+    night = [dt_util_local(dt_util_parse(x)) for x in water.plan["night"]]
+    assert (night[0].hour, night[0].minute) == (22, 0)
+    morning = [dt_util_local(dt_util_parse(x)) for x in water.plan["morning"]]
+    assert (morning[1].hour, morning[1].minute) == (6, 0)
+    assert morning[1] - morning[0] == timedelta(minutes=35)
+    # Kl. 22: på til den er mettet (10 min), så av
+    freezer.move_to("2026-12-02 22:00:05+01:00")
+    await tick(hass, freezer)
+    assert state(hass, "input_boolean.bereder") == "on"
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    for _ in range(10):
+        await tick(hass, freezer, 60)
+    hass.states.async_set("sensor.bereder_w", "3", {"unit_of_measurement": "W"})
+    for _ in range(5):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+    # Varmet bare 10 min kl. 22: kan stå av lenger neste kveld
+    assert water.evening_off == 5.5
+    # Ingen ny nattblokk etter at den ble mettet, men påfyllingen står
+    freezer.move_to("2026-12-02 23:30:00+01:00")
+    water._plan_at = None
+    await tick(hass, freezer)
+    assert "night" not in water.plan and "morning" in water.plan
+    # Om dagen sjekkes den også i travle timer, ikke i av-perioden før 22
+    thursday = dt_util.parse_datetime("2026-12-03T15:00:00+01:00")
+    assert not water._quiet_hour(thursday)
+    evening = dt_util.parse_datetime("2026-12-03T17:00:00+01:00")
+    assert water._quiet_hour(evening) and not water._quiet_due(evening, 9000, 2000)
+    # Varmet lenge kl. 22: kortere av-periode
+    water._learn_evening(
+        thursday, 5400, dt_util.parse_datetime("2026-12-03T22:00:30+01:00")
+    )
+    assert water.evening_off == 5.0
+    data = water.as_dict()
+    water.evening_off = 2.0
+    water.restore(data)
+    assert water.evening_off == 5.0
