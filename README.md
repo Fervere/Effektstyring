@@ -18,22 +18,22 @@ eller kort fra HACS:
   og om planen rekker avreise. Avreise, «Lad til» og maks ladestrøm kan endres direkte.
 - **Ovner:** listen sortert etter avvik, med temperatur, settpunkt, avvik og effekt per ovn, merket utkoblet eller avvik
 - **Komfort og bereder:** status, driftstid og komfortplanen på en tidslinje
-- **Grafer:** forbruk mot grense, billader og bereder de siste 6 eller 24 timene, og ovner totalt
-- **Faner** øverst: Oversikt, Trinn, Kostnad, Læring, Grafer og Lading (⚙ til høyre er innstillinger)
-- **Læring** (`/effektstyring/laering`): alt integrasjonen lærer, med nåverdi, kurve for de siste 90 døgnene og
-  status: berederens varmetid (natt, dag, spot) og effekt, merkeeffekt per ovn, bufferne for ladingen,
-  effektsensoren mot måleren og husprofilen (hverdag og fridag). Søyler for berederens siste målinger (full / ble
-  ikke full), hvorfor blokkene ble lagt der de ble, og en samlet endringslogg med årsak. «Glem det lærte» starter
-  læringen på nytt for bereder, ovner eller lading
-- **Strøm-fanen** samler det som før var Trinn og Kostnad på én side: nøkkeltall øverst (regningen, trinnet, spart med
-  Norgespris, denne timen), **hva bruker strøm akkurat nå** (ovner, gulvvarme, bereder, bil og resten av huset), så
-  kapasitetsleddet, døgntoppene, timeforbruket, regningen, Norgespris mot spot, hva hver forbruker koster, hva som kan
-  spares og prisen nå
-- **Tips** på Strøm og Læring, regnet ut fra dine egne tall (se under)
-- **Trinn** (`/effektstyring/trinn`): kapasitetsleddet som en trinnstige med pris per trinn og streker for månedens
-  snitt, estimatet denne timen og hva timen tåler, og månedens høyeste time per døgn (topp 3 uthevet)
-- **Kostnad** (`/effektstyring/kostnad`): estimat for strømregningen denne måneden (strøm med Norgespris og
-  kapasitetsledd, så langt og hele måneden) og Norgespris mot spotpris
+- **Faner etter tema** øverst: Oversikt, Strøm, Varme, Bil, Ventilasjon og Ferie (⚙ til høyre er innstillinger).
+  Det som læres og grafene ligger på fanen de hører til. Gamle lenker (`/laering`, `/grafer`, `/lading`) sendes
+  til Varme, Strøm og Bil.
+- **Oversikt:** alarmer øverst, **Nå** (forbruk, strøm mot sikring, denne timen og utetemperaturen), ett kort per
+  tema med status (i orden, avvik, ladestatus) og «Åpne», **Hurtigvalg** (lademodus, Gjenopprett laster, Slå på alle
+  ovner), siste døgn og ukestatistikk
+- **Strøm** (`/effektstyring/strom`): nøkkeltall øverst (regningen, trinnet, spart med Norgespris, denne timen),
+  **hva bruker strøm akkurat nå**, kapasitetsleddet, døgntoppene, timeforbruket, regningen, Norgespris mot spot, hva
+  hver forbruker koster, hva som kan spares, prisen nå, det som er lært om strømmen (utkobling, husprofil,
+  effektsensoren mot måleren) og grafer for effekt og utkobling
+- **Varme** (`/effektstyring/varme`): ovnene med styring per ovn, gulvvarme, komfortplanen, berederen, **Fikk
+  berederen nok?** (varmetid per natt), tips, hvor varmen forsvinner raskest (med utetemperatur), det som er lært om
+  bereder, gulv og ovner med «Glem det lærte», og grafer for av og på, bereder og ovner (med utetemperaturen)
+- **Bil** (`/effektstyring/bil`): billadingen med lademodus, avreise, «Lad til» og maks strøm, traff planen,
+  automatisk justering, det som er lært om bilen, ladestrømgrafen og ladestatistikken
+- **Tips** på Strøm og Varme, regnet ut fra dine egne tall (se under)
 - **Ukestatistikk** med ovner som ikke klarer settpunktet
 
 **Innstillinger** (tannhjulet øverst til høyre, eller `/effektstyring/innstillinger`) er en egen side med alle
@@ -259,7 +259,7 @@ forbruket. Kapasitetsleddet og månedsbeløpene er ikke med, fordi dashbordet re
 
 ### Av og på
 
-Grafer-fanen viser **Av og på**: én rad per ovn og en for berederen, med periodene de har stått på. Ovner med
+Varme-fanen viser grafen **Av og på**: én rad per ovn og en for berederen, med periodene de har stått på. Ovner med
 effektsensor regnes som på når de trekker strøm, ellers når termostaten står på. Under står hvor stor andel av tiden
 hver har vært på.
 
@@ -288,7 +288,7 @@ Gjør det før du eventuelt installerer en eldre versjon, så ingen termostat bl
 
 Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen
 (høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller
-brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Læring-fanen rangerer rommene i
+brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Varme-fanen rangerer rommene i
 **Hvor varmen forsvinner raskest**. Mister et rom varmen dobbelt så fort som snittet, kommer et tips om å sjekke dør,
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
 
@@ -301,7 +301,7 @@ tipset om rommet mister varmen fort (sjekk dør, vindu, tetting) eller holder de
 ovnen som ikke rekker), med utetemperaturen.
 
 **Utetemperatur:** Med en utetemperatur lærer den også hvor fort hvert rom faller per grad forskjell inne–ute
-(målinger med under 3 °C forskjell telles ikke). Etter 5 slike målinger viser Læring hva rommet vil falle ved
+(målinger med under 3 °C forskjell telles ikke). Etter 5 slike målinger viser Varme-fanen hva rommet vil falle ved
 −10 °C ute. Før det gjelder det vanlige snittet. Utetemperaturen velges under **Konfigurer på nytt → Bereder,
 komfort og nattsenk**. Er ingen valgt, brukes uteluftsensoren til ventilasjonen.
 
@@ -326,7 +326,7 @@ eller Home Assistant startet på nytt midt i.
   gulvet senkes ikke før det har varmet ferdig.
 
 Varmetid, pause og nedkjøling per gulv, minutter samtidig og minutter ventet (også for effekttopp) vises på
-Læring-siden.
+Varme-fanen.
 
 ### Ferie
 
@@ -480,7 +480,7 @@ Lademodus **Klar til avreise** lader til *Lad til* % innen `time.effektstyring_a
 Panelet viser periodene, snittprisen, når ladingen starter, når den blir ferdig etter planen og en stripe fra nå
 til avreise med periodene planen lader i.
 
-**Traff planen?** Læring-fanen har en tabell med én rad per tur med *Klar til avreise* (fra bilen er koblet til i
+**Traff planen?** Bil-fanen har en tabell med én rad per tur med *Klar til avreise* (fra bilen er koblet til i
 planmodus til avreise, til den kobles fra eller til lademodus endres): batterinivå før og etter mot målet, kWh, snittprisen
 ladingen faktisk kostet, snittprisen om den hadde ladet for fullt med en gang («straks»), kostnad, hva planen sparte og
 om bilen var klar (med klokkeslett den ble ferdig). Øverst står hvor mange turer som var klare, og sum spart. De siste 30
@@ -491,8 +491,8 @@ ledig. Uten kjent batterinivå lader den som i Smart-modus.
 
 **Batterikapasiteten læres** (Innstillinger → Billading → Batterikapasitet automatisk, på som standard): etter hver
 lading der batteriet steg minst 20 % regnes kWh fra nettet delt på økningen, ganget med 0,9. Batterinivået fra bilen
-kommer ofte sent, så økningen måles 10 minutter etter at ladingen stoppet. Snittet av de 5 siste brukes. Lading-fanen
-og Læring-fanen viser hver lading (dato, fra → til %, kWh, per 100 % og resultat) og hvordan verdien har endret seg.
+kommer ofte sent, så økningen måles 10 minutter etter at ladingen stoppet. Snittet av de 5 siste brukes. Bil-fanen
+viser hver lading (dato, fra → til %, kWh, per 100 % og resultat) og hvordan verdien har endret seg.
 
 **Hvem lagde toppen:** når laster kobles ut, sikringen er truet eller bilen strupes, viser varselet og ladeloggen hvem
 som brukte mest akkurat da, f.eks. «varmepumpe 2,1 kW, bereder 2,0 kW».
