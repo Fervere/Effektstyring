@@ -27,6 +27,7 @@ from .config_flow import (
 from .const import (
     CONF_METER_ENERGY,
     CONF_NORGES_SENSOR,
+    CONF_OUTDOOR_TEMP,
     CONF_SPOT,
     DEFAULTS,
     DOMAIN,
@@ -64,6 +65,7 @@ from .const import (
     VAC_ACTIONS,
     VAC_TYPES,
 )
+from .controller import LOSS_MIN_N
 from .forecast import MIN_DAYS as FORECAST_MIN_DAYS
 from .forecast import day_peaks
 from .notify import AUTO_FIELDS, notify_services
@@ -468,6 +470,18 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
             event=f"{name}: nedkjøling",
             spark=f"cool:{h.entity_id}",
         )
+        if c.outdoor_source:
+            add(
+                f"loss:{h.entity_id}",
+                "cooling",
+                f"{name}: varmetap mot ute",
+                h.loss_k,
+                "°/t per °C",
+                h.loss_n,
+                LOSS_MIN_N,
+                event=f"{name}: varmetap",
+                note="hvor fort rommet faller per grad forskjell inne–ute",
+            )
     for f in c.floor_alt.floors.values():
         name = load.name(f.entity_id)
         add(
@@ -786,6 +800,12 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "on_today": heater.on_today,
                 "cool_rate": heater.cool_rate,
                 "cool_n": heater.cool_n,
+                "loss_k": heater.loss_k,
+                "loss_n": heater.loss_n,
+                "cool_now": heater.cool_at(c.outdoor_temp),
+                "cool_cold": heater.cool_at(-10.0)
+                if heater.loss_n >= LOSS_MIN_N
+                else None,
                 "controlled_today": heater.extra_today,
                 "door": heater.paused,
                 "hot": heater.hot,
@@ -842,6 +862,11 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "peak_enabled": bool(c.option(OPT_FLOOR_PEAK)),
         },
         "heat": _heat_info(c),
+        "outdoor": {
+            "temperature": c.outdoor_temp,
+            "source": c.outdoor_source,
+            "chosen": bool(c.data.get(CONF_OUTDOOR_TEMP)),
+        },
         "ventilation": c.ventilation.info() if c.ventilation.configured else None,
         "problems": {
             "deviations": [

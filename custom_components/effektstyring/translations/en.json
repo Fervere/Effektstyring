@@ -80,14 +80,16 @@
           "water_power": "Water heater power",
           "water_temp": "Water temperature",
           "comfort_entity": "Heat pump (comfort schedule)",
-          "setback_entities": "Night setback while charging"
+          "setback_entities": "Night setback while charging",
+          "outdoor_temp": "Outdoor temperature"
         },
         "data_description": {
           "water_heater": "Switch, water_heater or climate. Shed before the heaters.",
           "water_power": "Optional.",
           "water_temp": "Optional. Without it the heater runs by hours.",
           "comfort_entity": "Gets three temperatures per day.",
-          "setback_entities": "Preferably only the heat pump."
+          "setback_entities": "Preferably only the heat pump.",
+          "outdoor_temp": "Optional. Used for learning heat loss. Without it the ventilation's outdoor sensor is used."
         }
       },
       "reconfigure": {
@@ -178,14 +180,16 @@
           "water_power": "Water heater power",
           "water_temp": "Water temperature",
           "comfort_entity": "Heat pump (comfort schedule)",
-          "setback_entities": "Night setback while charging"
+          "setback_entities": "Night setback while charging",
+          "outdoor_temp": "Outdoor temperature"
         },
         "data_description": {
           "water_heater": "Switch, water_heater or climate. Shed before the heaters.",
           "water_power": "Optional.",
           "water_temp": "Optional. Without it the heater runs by hours.",
           "comfort_entity": "Gets three temperatures per day.",
-          "setback_entities": "Preferably only the heat pump."
+          "setback_entities": "Preferably only the heat pump.",
+          "outdoor_temp": "Optional. Used for learning heat loss. Without it the ventilation's outdoor sensor is used."
         }
       },
       "re_safety": {

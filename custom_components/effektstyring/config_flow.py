@@ -36,6 +36,7 @@ from .const import (
     CONF_METER_MODE,
     CONF_NORGES_SENSOR,
     CONF_OPENINGS,
+    CONF_OUTDOOR_TEMP,
     CONF_PRICE,
     CONF_SETBACK_ENTITIES,
     CONF_SMOKE,
@@ -248,6 +249,9 @@ EXTRAS_SCHEMA = vol.Schema(
         vol.Optional(CONF_WATER_TEMP): _entities("sensor", device_class="temperature"),
         vol.Optional(CONF_COMFORT): _entities("climate"),
         vol.Optional(CONF_SETBACK_ENTITIES): _entities("climate", multiple=True),
+        vol.Optional(CONF_OUTDOOR_TEMP): _entities(
+            "sensor", device_class="temperature"
+        ),
     }
 )
 

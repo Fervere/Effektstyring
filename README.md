@@ -286,6 +286,11 @@ brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og L�
 **Hvor varmen forsvinner raskest**. Mister et rom varmen dobbelt så fort som snittet, kommer et tips om å sjekke dør,
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
 
+**Utetemperatur:** Med en utetemperatur lærer den også hvor fort hvert rom faller per grad forskjell inne–ute
+(målinger med under 3 °C forskjell telles ikke). Etter 5 slike målinger viser Læring hva rommet vil falle ved
+−10 °C ute. Før det gjelder det vanlige snittet. Utetemperaturen velges under **Konfigurer på nytt → Bereder,
+komfort og nattsenk**. Er ingen valgt, brukes uteluftsensoren til ventilasjonen.
+
 ### Gulvvarme
 
 Gulvvarme på badene (termostater lagt inn under Konfigurer på nytt → **Ferie**, med effektsensor) regulerer seg
@@ -666,7 +671,7 @@ under **Automatisk justering** i Ladestatistikk og i tidslinjen. Sikring, maks s
 automatisk.
 
 **Steg 6 – bereder og varmepumpe (valgfritt):** berederens bryter, effektsensor og temperatursensor,
-varmepumpen for komfortplanen og enhetene som skal senkes om natten.
+varmepumpen for komfortplanen, enhetene som skal senkes om natten og utetemperaturen (valgfri).
 
 ## Ventilasjon
 

@@ -2242,10 +2242,11 @@ class EffektstyringPanel extends HTMLElement {
     const rows = list
       .map((h, i) => {
         const fast = list.length >= 3 && h.cool_rate >= 2 * mid;
-        return `<div class="cool-row"><span class="cool-rank">${i + 1}</span><span class="cool-name">${esc(h.name)}</span><div class="cool-bar"><div class="${fast ? "fast" : ""}" style="width:${((h.cool_rate / max) * 100).toFixed(1)}%"></div></div><span class="cool-val">−${fmt(h.cool_rate, 1)}°/t</span><span class="muted small">↻ ${h.on_today || 0} i dag${h.door_on_today ? ` (🚪 ${h.door_on_today})` : ""} · ${h.cool_n} målinger</span></div>`;
+        return `<div class="cool-row"><span class="cool-rank">${i + 1}</span><span class="cool-name">${esc(h.name)}</span><div class="cool-bar"><div class="${fast ? "fast" : ""}" style="width:${((h.cool_rate / max) * 100).toFixed(1)}%"></div></div><span class="cool-val">−${fmt(h.cool_rate, 1)}°/t</span><span class="muted small">↻ ${h.on_today || 0} i dag${h.door_on_today ? ` (🚪 ${h.door_on_today})` : ""} · ${h.cool_n} målinger${h.cool_cold != null ? ` · ved −10 °C ute: −${fmt(h.cool_cold, 1)}°/t` : ""}</span></div>`;
       })
       .join("");
-    return `<section class="card wide"><header><ha-icon icon="mdi:thermometer-chevron-down"></ha-icon><h2>Hvor varmen forsvinner raskest</h2>${this._infoTip("Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen (høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller brannalarm, teller ikke. Tallet er et glidende snitt. Det avhenger av utetemperaturen, så sammenlign rommene med hverandre: et rom som faller dobbelt så fort som snittet, har ofte en dør, et vindu, en ventil eller dårlig tetting.")}</header>
+    const out = e.outdoor && e.outdoor.temperature != null ? e.outdoor.temperature : null;
+    return `<section class="card wide"><header><ha-icon icon="mdi:thermometer-chevron-down"></ha-icon><h2>Hvor varmen forsvinner raskest</h2>${out != null ? `<span class="muted">ute ${fmt(out, 1)} °C</span>` : ""}${this._infoTip("Når en ovn har vært av i 10 minutter, måles hvor mange grader rommet faller i timen, til ovnen slår seg på igjen (høyst 3 timer, minst 30 minutter). Perioder der rommet blir varmere (peis, sol), med åpen dør, ferie eller brannalarm, teller ikke. Tallet er et glidende snitt. Med utetemperatur lærer den også hvor fort rommet faller per grad forskjell inne–ute. Etter 5 slike målinger vises hva rommet vil falle ved −10 °C ute. Sammenlign rommene med hverandre: et rom som faller dobbelt så fort som snittet, har ofte en dør, et vindu, en ventil eller dårlig tetting.")}</header>
       <div class="cool-list">${rows}</div>
     </section>`;
   }
