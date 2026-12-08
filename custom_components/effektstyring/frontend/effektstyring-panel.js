@@ -395,6 +395,15 @@ class EffektstyringPanel extends HTMLElement {
       true
     );
     root.addEventListener("mousemove", (ev) => this._hover(ev));
+    // Forklaringene (ⓘ) åpnes mot venstre når de ellers ville gått utenfor skjermen
+    const placeTip = (ev) => {
+      const tip = ev.target?.closest?.(".info");
+      if (!tip) return;
+      const r = tip.getBoundingClientRect();
+      tip.classList.toggle("flip", r.left + 340 > document.documentElement.clientWidth);
+    };
+    root.addEventListener("pointerover", placeTip);
+    root.addEventListener("focusin", placeTip);
     this.addEventListener("mouseleave", () => this._hideTip());
   }
 
@@ -3899,8 +3908,9 @@ const CSS = `
 .chip.chip-btn2 { font: inherit; border: 0; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .info { position: relative; display: inline-flex; align-items: center; color: var(--es-muted); cursor: help; --mdc-icon-size: 16px; margin-left: 2px; outline: none; }
 .info:hover, .info:focus { color: var(--primary-color); }
-.info::after { content: attr(data-tip); position: absolute; left: -8px; top: calc(100% + 6px); width: min(320px, 80vw); padding: 10px 12px; border-radius: 8px; background: var(--es-card); color: var(--primary-text-color); border: 1px solid var(--es-line); box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: pre-line; text-align: left; z-index: 5; opacity: 0; pointer-events: none; transition: opacity .12s; }
-.info:hover::after, .info:focus::after { opacity: 1; }
+.info::after { content: attr(data-tip); position: absolute; left: -8px; top: calc(100% + 6px); width: min(320px, 80vw); padding: 10px 12px; border-radius: 8px; background: var(--es-card); color: var(--primary-text-color); border: 1px solid var(--es-line); box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: pre-line; text-align: left; z-index: 5; display: none; pointer-events: none; }
+.info:hover::after, .info:focus::after { display: block; }
+.info.flip::after { left: auto; right: -8px; }
 @media (max-width: 600px) { .info::after { position: fixed; left: 12px; right: 12px; top: 120px; width: auto; } }
 .vac-trips { list-style: none; margin: 0; padding: 0; }
 .vac-trip { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--es-line); }
