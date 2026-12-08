@@ -143,6 +143,7 @@ async def test_water_checked_when_long_since_hot(hass, full_entry, freezer):  # 
     water.plan = {}
     water.next_check = dt_util.utcnow() + timedelta(hours=5)
     water.last_ok = dt_util.utcnow() - timedelta(hours=11)
+    water.quiet_after = 12.0  # sjekk i av-tid har lært seg bort: bare vakten
     water._last_switch = None
     await tick(hass, freezer, 10)
     await tick(hass, freezer, 10)
@@ -152,3 +153,88 @@ async def test_water_checked_when_long_since_hot(hass, full_entry, freezer):  # 
     await tick(hass, freezer, 10)
     assert state(hass, "input_boolean.bereder") == "on"
     assert state(hass, f"sensor.{P}_bereder_status") == "checking"
+
+
+async def test_water_quiet_check_learns(hass, full_entry, freezer):  # noqa: F811
+    from homeassistant.util import dt as dt_util
+
+    entry = full_entry
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "water_mode": "smart"}
+    )
+    await hass.async_block_till_done()
+    # Torsdag kl. 18: av-periode på arbeidsdager, vanlig sjekk ikke tillatt
+    freezer.move_to("2026-12-03 18:00:05+01:00")
+    hass.states.async_set("input_boolean.bereder", "off")
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    water = entry.runtime_data.load.water
+    water.plan = {}
+    water._plan_at = dt_util.utcnow()
+    water.next_check = dt_util.utcnow() - timedelta(minutes=1)
+    water.last_ok = dt_util.utcnow() - timedelta(hours=4)
+    water._last_switch = None
+    await tick(hass, freezer, 10)
+    await tick(hass, freezer, 10)
+    assert state(hass, "input_boolean.bereder") == "off"
+    # 5 timer uten varme: sjekkes i av-perioden
+    water.last_ok = dt_util.utcnow() - timedelta(hours=5, minutes=1)
+    await tick(hass, freezer, 10)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "checking"
+    # Trekker strøm i 20 min: trengte varme, sjekker tidligere neste gang
+    hass.states.async_set("sensor.bereder_w", "2000", {"unit_of_measurement": "W"})
+    for _ in range(20):
+        await tick(hass, freezer, 60)
+    hass.states.async_set("sensor.bereder_w", "5", {"unit_of_measurement": "W"})
+    for _ in range(5):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert water.checks[-1]["needed"] is True and water.checks[-1]["quiet"] is True
+    assert water.quiet_after == 3.5
+    assert water.check_interval == 3.0  # vanlige sjekker uendret
+    # Neste gang var den full: venter lenger
+    freezer.tick(timedelta(minutes=10))
+    water.last_ok = dt_util.utcnow() - timedelta(hours=4)
+    water._last_switch = None
+    await tick(hass, freezer, 10)
+    assert state(hass, "input_boolean.bereder") == "on"
+    for _ in range(6):
+        await tick(hass, freezer, 60)
+    assert state(hass, "input_boolean.bereder") == "off"
+    assert water.checks[-1]["needed"] is False
+    assert water.quiet_after == 4.9
+    # Lagres og gjenopprettes
+    data = water.as_dict()
+    water.quiet_after = 5.0
+    water.restore(data)
+    assert water.quiet_after == 4.9
+
+
+async def test_water_does_not_learn_when_already_hot(hass, full_entry):  # noqa: F811
+    from homeassistant.util import dt as dt_util
+
+    entry = full_entry
+    water = entry.runtime_data.load.water
+    session = {"block": "night", "heat": 0.0, "blocked": 0.0, "done": False}
+    # Første gang læres den likevel, så startverdien ikke blir stående
+    water.needs["night"] = []
+    water.session = dict(session)
+    water._finish(dt_util.utcnow(), full=True)
+    assert water.needs["night"] == [0.0]
+    # Etterpå: var den allerede varm, læres ingenting
+    water.needs["night"] = [3600.0, 4000.0]
+    for heat in (0.0, 30.0):
+        water.session = {**session, "heat": heat}
+        water._finish(water.last_full, full=True)
+    assert water.needs["night"] == [3600.0, 4000.0]
+    assert water.last_full is not None
+    water.session = {**session, "heat": 1200.0}
+    water._finish(water.last_full, full=True)
+    assert water.needs["night"] == [3600.0, 4000.0, 1200.0]
+    # Eldre lagrede 0-målinger fjernes ved oppstart
+    data = water.as_dict()
+    data["needs"] = {"night": [0, 1020, 0, 9000, 6060, 0, 0], "day": [0, 0]}
+    water.restore(data)
+    assert water.needs["night"] == [1020, 9000, 6060]
+    assert water.needs["day"] == [0, 0]

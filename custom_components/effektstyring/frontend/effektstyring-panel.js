@@ -2774,11 +2774,11 @@ class EffektstyringPanel extends HTMLElement {
     const dots = list
       .map((c) => {
         const d = new Date(c.time);
-        return `<span class="chk ${c.needed ? "need" : "full"}" title="${esc(`${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(d)}: ${c.needed ? `trengte varme, ${c.minutes} min` : "var full"}`)}"></span>`;
+        return `<span class="chk ${c.needed ? "need" : "full"}" title="${esc(`${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${clock(d)}${c.quiet ? " (av-tid)" : ""}: ${c.needed ? `trengte varme, ${c.minutes} min` : "var full"}`)}"></span>`;
       })
       .join("");
     const next = w.next_check ? clock(new Date(w.next_check)) : "–";
-    return `<div class="chk-row"><b>Sjekkrunder</b>${this._infoTip("Utenfor blokkene slås berederen på i inntil 5 minutter i en time med lavt forbruk. Trekker den strøm, får den varme til termostaten bryter. Trekker den ikke, var den full. Avstanden læres: kortere når den trengte varme, lengre når den var full (1–12 timer).")}<span class="muted small">hver ${fmt(w.check_interval, 1)} t · neste tidligst ${next}</span>${dots ? `<span class="chk-dots">${dots}</span>` : ""}</div>${dots ? `<div class="legend"><span><i class="sw-short"></i>Trengte varme</span><span><i class="sw-full"></i>Var full</span></div>` : ""}`;
+    return `<div class="chk-row"><b>Sjekkrunder</b>${this._infoTip("Utenfor blokkene slås berederen på i inntil 5 minutter i en time med lavt forbruk. Trekker den strøm, får den varme til termostaten bryter. Trekker den ikke, var den full. Avstanden læres: kortere når den trengte varme, lengre når den var full (1–12 timer). I av-perioder og travle timer (f.eks. hverdagskvelden) sjekkes den når den ikke har varmet på en stund. Også den tiden læres (3–12 timer).")}<span class="muted small">hver ${fmt(w.check_interval, 1)} t · i av-tid etter ${fmt(w.quiet_after, 1)} t uten varme · neste tidligst ${next}</span>${dots ? `<span class="chk-dots">${dots}</span>` : ""}</div>${dots ? `<div class="legend"><span><i class="sw-short"></i>Trengte varme</span><span><i class="sw-full"></i>Var full</span></div>` : ""}`;
   }
 
   _learnWater(e) {

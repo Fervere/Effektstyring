@@ -1436,6 +1436,7 @@ class RotationController:
                 values["battery"] = load.battery.learned
             if water.configured and water.checks:
                 values["water_check"] = water.check_interval
+                values["water_quiet"] = water.quiet_after
         for h in self.heaters.values():
             if h.cool_rate is not None:
                 values[f"cool:{h.entity_id}"] = h.cool_rate

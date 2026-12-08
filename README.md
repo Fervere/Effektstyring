@@ -140,7 +140,8 @@ Berederens egen termostat og legionellaprogram virker som før: integrasjonen ko
 
 **Smart** (anbefalt uten spotpris) lærer hvor lenge berederen må varme. Når termostaten bryter (effekten faller
 under «ferdig under»), er tanken full; tiden den faktisk varmet brukes neste gang (snitt av de siste 7, pluss 30 min
-margin). Ble den ikke full, blir blokken 30 min lengre. Tid den er koblet ut av laststyringen telles ikke.
+margin). Ble den ikke full, blir blokken 30 min lengre. Tid den er koblet ut av laststyringen telles ikke. Var den
+allerede varm (termostaten brøt innen ett minutt), læres ingenting av den økten.
 
 - **Natt:** én blokk i billig periode, så sent som mulig, men i timene huset ellers bruker minst (lært fra
   timeloggen, uten berederen). Lader bilen 22–02, legges berederen etter.
@@ -160,6 +161,9 @@ Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen o
 
 **Så vannet aldri blir kaldt:**
 
+- I av-perioder og travle timer (f.eks. hverdagskvelden etter dusjen) sjekkes den når den ikke har varmet på
+  5 timer. Tiden læres som sjekkrundene: kortere når den trengte varme, lengre når den var full (3–12 timer). Er
+  vannet alltid varmt da, går den mot 12 timer og sjekken faller bort av seg selv.
 - Har berederen verken varmet eller vist seg varm på 12 timer (Smart/spot med effektsensor), sjekkes den uansett: også
   i av-perioder, i travle timer og når bilen lader.
 - Er strømmåleren borte i 30 minutter, slås berederen på igjen og står på til målingen er tilbake.
