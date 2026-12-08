@@ -7,8 +7,10 @@
 const INFO_EVERY = 20000;
 const HISTORY_EVERY = 300000;
 const RENDER_MIN_GAP = 1000;
-const VIEWS = { "/innstillinger": "settings", "/lading": "charge", "/grafer": "graphs", "/strom": "power", "/trinn": "power", "/kostnad": "power", "/laering": "learning", "/ferie": "vacation", "/ventilasjon": "vent" };
-const PATHS = { settings: "/innstillinger", charge: "/lading", graphs: "/grafer", power: "/strom", learning: "/laering", vacation: "/ferie", vent: "/ventilasjon", "": "" };
+// Faner etter tema. Gamle lenker (Lading, Grafer, Læring) sendes til temaet de hører til.
+const VIEWS = { "/innstillinger": "settings", "/varme": "heat", "/bil": "car", "/lading": "car", "/grafer": "power", "/strom": "power", "/trinn": "power", "/kostnad": "power", "/laering": "heat", "/ferie": "vacation", "/ventilasjon": "vent" };
+const PATHS = { settings: "/innstillinger", heat: "/varme", car: "/bil", power: "/strom", vacation: "/ferie", vent: "/ventilasjon", charge: "/bil", graphs: "/strom", learning: "/varme", "": "" };
+const VIEW_ALIAS = { charge: "car", graphs: "power", learning: "heat" };
 const GRAPH_COLORS = ["#2196f3", "#ff9800", "#4caf50", "#e91e63", "#9c27b0", "#00bcd4", "#795548", "#607d8b", "#cddc39", "#ff5722"];
 const CAUSES = {
   hour: "timesgrensen",
@@ -831,14 +833,12 @@ class EffektstyringPanel extends HTMLElement {
       body = `<div class="empty"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon><p>Effektstyring er ikke satt opp ennå.</p><p class="muted">Innstillinger → Enheter og tjenester → Legg til integrasjon → Effektstyring</p></div>`;
     } else if (this._settingsOpen) {
       body = this._settingsPage(e);
-    } else if (this._view === "charge") {
-      body = this._chargeStatsPage(e);
-    } else if (this._view === "graphs") {
-      body = this._graphsPage(e);
-    } else if (this._view === "power") {
+    } else if (this._themeView === "car") {
+      body = this._carPage(e);
+    } else if (this._themeView === "power") {
       body = this._powerPage(e);
-    } else if (this._view === "learning") {
-      body = this._learningPage(e);
+    } else if (this._themeView === "heat") {
+      body = this._heatPage(e);
     } else if (this._view === "vacation") {
       body = this._vacationPage(e);
     } else if (this._view === "vent") {
@@ -848,11 +848,8 @@ class EffektstyringPanel extends HTMLElement {
         this._cardFire(e),
         this._cardAlarms(e),
         this._cardNow(e),
-        this._cardCharging(e),
-        this._cardComfort(e),
-        this._cardWater(e),
-        this._cardVent(e),
-        this._cardHeaters(e),
+        this._cardThemes(e),
+        this._cardQuick(e),
         this._cardTimeline(e),
         this._cardCharts(e),
         this._cardWeek(e),
@@ -1021,6 +1018,7 @@ class EffektstyringPanel extends HTMLElement {
           <div class="muted">sikring ${fmt(e.fuse, 0, "A")} · ${levelText}</div>
           ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok", ampsMax !== null ? ampsMax / e.fuse : null, peakText(ampsMax, (v) => fmt(v, 1, "A"), ampsMax === dm.amps ? dm.amps_t : null))}
           <div class="row-split inline"><span>Spenning</span><b>${fmt(e.measured.voltage, 0, "V")}</b></div>
+          ${e.outdoor?.temperature !== null && e.outdoor?.temperature !== undefined ? `<div class="row-split inline"><span>Ute</span><b>${fmt(e.outdoor.temperature, 1, "°C")}</b></div>` : ""}
         </div>
         <div class="big">
           ${this._label("Denne timen", e.entities.hour_projected || e.entities.hour_energy)}
@@ -1258,7 +1256,7 @@ class EffektstyringPanel extends HTMLElement {
         const temp = this._val(e.entities[`${h.entity_id}_temperature`]) ?? h.temperature;
         const set = this._val(e.entities[`${h.entity_id}_setpoint`]) ?? h.setpoint;
         const power = h.power_source ? this._val(h.power_source) : h.power;
-        const on = !["off", "unavailable", "unknown", undefined].includes(this._str(h.entity_id));
+        const on = !["off", "unavailable", "unknown", null].includes(this._str(h.entity_id));
         const share = h.max_power && power !== null ? Math.min(power / h.max_power, 1) : on ? 0.15 : 0;
         const modeEntity = e.entities[`${h.entity_id}_mode`];
         const mode = (modeEntity && this._str(modeEntity)) || h.mode || "auto";
@@ -1810,6 +1808,7 @@ class EffektstyringPanel extends HTMLElement {
       e.entities.load_level,
       e.sources.water_power,
       e.sources.water_heater,
+      e.outdoor?.source,
     ];
     for (const h of e.heaters) {
       ids.push(h.entity_id, e.entities[`${h.entity_id}_temperature`], e.entities[`${h.entity_id}_setpoint`], h.power_source);
@@ -2082,7 +2081,7 @@ class EffektstyringPanel extends HTMLElement {
       <div class="legend"><span><i style="background:var(--es-house)"></i>kWh per time</span><span><i style="background:var(--es-bad)"></i>over grensen</span>${limit ? `<span><i style="background:var(--es-limit)"></i>grense</span>` : ""}</div></div>`;
   }
 
-  _graphsPage(e) {
+  _graphsPage(e, topic = "all") {
     const h = this._gRange || 24;
     this._loadGraphs(e);
     const ranges = [
@@ -2092,8 +2091,9 @@ class EffektstyringPanel extends HTMLElement {
     ]
       .map(([r, label]) => `<button class="${h === r ? "on" : ""}" data-action="graph-range" data-value="${r}">${label}</button>`)
       .join("");
+    const head = `<section class="card wide graph-head-card"><header><ha-icon icon="mdi:chart-box-outline"></ha-icon><h2>Grafer</h2><span class="spacer"></span><div class="segmented">${ranges}</div></header></section>`;
     if (!this._gh || this._gLoaded !== `${e.entry_id}:${h}`) {
-      return `<div class="settings-page"><div class="graph-head"><div class="segmented">${ranges}</div></div><div class="empty"><p>Henter historikk …</p></div></div>`;
+      return `${head}<section class="card wide"><div class="empty"><p>Henter historikk …</p></div></section>`;
     }
     const G = this._gh;
     const card = (icon, title, body, sub = "") =>
@@ -2128,6 +2128,7 @@ class EffektstyringPanel extends HTMLElement {
         const series = [
           { name: "Temperatur", color: GRAPH_COLORS[i % GRAPH_COLORS.length], points: temp },
           { name: "Settpunkt", color: "#9e9e9e", points: set, dash: true },
+          ...(e.outdoor?.source ? [{ name: "Ute", color: "#1a5fd0", points: this._series(e.outdoor.source, h, G), dash: true }] : []),
         ].filter((s) => s.points.length);
         if (!series.length) return "";
         return `<div class="graph-heater"><h3>${esc(heater.name)}<span class="muted small"> · skravert = på</span></h3>${this._lineChart(`heater_${i}`, series, h, {
@@ -2152,17 +2153,29 @@ class EffektstyringPanel extends HTMLElement {
     const heaterTotal = this._series(e.entities.heater_power, h, G);
     if (heaterTotal.length) heaterPower.unshift({ name: "Totalt", color: "#9e9e9e", points: heaterTotal, fill: true });
 
+    const topics = {
+      power: [
+        card("mdi:flash", "Effekt", this._lineChart("g_power", power, h, { unit: "W" })),
+        e.entities.hour_energy ? card("mdi:chart-bar", "Timeforbruk", this._hourBars(e, h)) : "",
+        e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", level.length && level.every((s) => s.points.every(([, v]) => !v)) ? `<div class="nodata">Ingen utkobling i perioden: trinn 0 hele tiden</div>` : this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) }), "nødbremsen: 1 = «lav» av, 2 = også «medium», 3 = alt") : "",
+      ],
+      heat: [
+        card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), `når ovnene og berederen har stått på${(e.floors || []).some((f) => f.power_source) ? ", gulvvarmen under streken" : ""}${e.heaters.some((x) => x.has_openings) ? ". Tynn mørk strek nederst: døren åpen" : ""}`),
+        water.length ? card("mdi:water-boiler", "Bereder", this._lineChart("g_water", water, h, { unit: "W", height: 150, bands: this._onBands(e.sources.water_heater, h) }), "skravert = på") : "",
+        heaterCharts ? card("mdi:radiator", "Ovner: temperatur og settpunkt", heaterCharts) : "",
+        heaterPower.length ? card("mdi:flash-outline", "Ovner: effekt", this._lineChart("g_heater_power", heaterPower, h, { unit: "W", height: 220 }), "hver ovn og totalen, stiplet = anslått fra merkeeffekt") : "",
+      ],
+      car: [
+        e.charging ? card("mdi:ev-station", "Ladestrøm", this._lineChart("g_amps", amps, h, { unit: "A", height: 160, markers, format: (val) => fmt(val, 0, "A") }), "streker nederst: justeringer (grønn opp, gul ned)") : "",
+      ],
+    };
+    // Strøm har timeforbruket som eget kort allerede
+    if (topic !== "all") return head + topics[topic].filter((_, i) => !(topic === "power" && i === 1)).join("");
     return `<div class="settings-page graphs-page">
       <div class="graph-head"><div class="segmented">${ranges}</div></div>
-      ${card("mdi:flash", "Effekt", this._lineChart("g_power", power, h, { unit: "W" }))}
-      ${e.charging ? card("mdi:ev-station", "Ladestrøm", this._lineChart("g_amps", amps, h, { unit: "A", height: 160, markers, format: (val) => fmt(val, 0, "A") }), "streker nederst: justeringer (grønn opp, gul ned)") : ""}
-      ${e.entities.hour_energy ? card("mdi:chart-bar", "Timeforbruk", this._hourBars(e, h)) : ""}
+      ${topics.power[0]}${topics.car[0]}${topics.power[1]}
       ${e.tariff ? this._cardMonth(e) : ""}
-      ${card("mdi:toggle-switch-outline", "Av og på", this._onOffChart(e, h), `når ovnene og berederen har stått på${(e.floors || []).some((f) => f.power_source) ? ", gulvvarmen under streken" : ""}${e.heaters.some((x) => x.has_openings) ? ". Tynn mørk strek nederst: døren åpen" : ""}`)}
-      ${e.entities.load_level ? card("mdi:stairs", "Utkoblingstrinn", level.length && level.every((s) => s.points.every(([, v]) => !v)) ? `<div class="nodata">Ingen utkobling i perioden: trinn 0 hele tiden</div>` : this._lineChart("g_level", level, h, { unit: "", height: 120, yMax: 3, ticks: [0, 1, 2, 3], format: (val) => fmt(val, 0) }), "nødbremsen: 1 = «lav» av, 2 = også «medium», 3 = alt") : ""}
-      ${water.length ? card("mdi:water-boiler", "Bereder", this._lineChart("g_water", water, h, { unit: "W", height: 150, bands: this._onBands(e.sources.water_heater, h) }), "skravert = på") : ""}
-      ${heaterCharts ? card("mdi:radiator", "Ovner: temperatur og settpunkt", heaterCharts) : ""}
-      ${heaterPower.length ? card("mdi:flash-outline", "Ovner: effekt", this._lineChart("g_heater_power", heaterPower, h, { unit: "W", height: 220 }), "hver ovn og totalen, stiplet = anslått fra merkeeffekt") : ""}
+      ${topics.heat[0]}${topics.power[2]}${topics.heat.slice(1).join("")}
     </div>`;
   }
 
@@ -2223,7 +2236,6 @@ class EffektstyringPanel extends HTMLElement {
         }</section>
       </div>
       ${this._batteryCard(e)}
-      ${e.tuning ? `<section class="card"><header><ha-icon icon="mdi:tune-variant"></ha-icon><h2>Automatisk justering</h2></header><p class="muted small">Bufferne for ladingen læres av hver time med lading.</p><div class="controls"><button class="text-btn" data-action="tab" data-view="learning"><ha-icon icon="mdi:school-outline"></ha-icon> Se Læring</button></div></section>` : ""}
       <section class="card"><header><ha-icon icon="mdi:format-list-bulleted"></ha-icon><h2>Logg</h2><span class="muted">${(st.log || []).length} siste</span><span class="spacer"></span><div class="segmented small">${chips}</div></header>
         ${
           rows
@@ -2686,9 +2698,9 @@ class EffektstyringPanel extends HTMLElement {
     return fmt(v, unit === "A" ? 0 : unit === "°C" ? 1 : 2, unit);
   }
 
-  _learnOverview(e) {
+  _learnOverview(e, areas = null, title = "Hva integrasjonen har lært") {
     const L = e.learning;
-    const items = L.items || [];
+    const items = (L.items || []).filter((i) => !areas || areas.includes(i.area));
     if (!items.length) return "";
     const AREAS = [
       ["water", "Bereder", "mdi:water-boiler"],
@@ -2724,10 +2736,10 @@ class EffektstyringPanel extends HTMLElement {
       return parts.length ? `<small class="muted">${esc(parts.join(" · "))}</small>` : "";
     };
     const progress = (i) => (i.phase === "first" ? `<div class="lt-prog"><div style="width:${Math.min(100, (i.n / Math.max(i.need, 1)) * 100).toFixed(0)}%"></div></div>` : "");
-    const groups = AREAS.map(([area, title, icon]) => {
+    const groups = AREAS.map(([area, areaTitle, icon]) => {
       const list = items.filter((i) => i.area === area);
       if (!list.length) return "";
-      return `<div class="lt-group"><div class="lt-head"><ha-icon icon="${icon}"></ha-icon>${title}</div>${list
+      return `<div class="lt-group"><div class="lt-head"><ha-icon icon="${icon}"></ha-icon>${areaTitle}</div>${list
         .map((i) => {
           const shown = i.phase === "first" && i.n === 0 && i.start !== null && i.start !== undefined ? i.start : i.value;
           return `<div class="lt-row"><span class="lt-name">${esc(i.name)}${sub(i)}</span><b>${this._learnVal(shown, i.unit)}</b><span class="lt-spark">${i.spark ? spark(this._learnSeries(i.spark)) : ""}</span><span>${chip(i)}${progress(i)}</span></div>`;
@@ -2735,7 +2747,7 @@ class EffektstyringPanel extends HTMLElement {
         .join("")}</div>`;
     }).join("");
     return `<section class="card wide">
-      <header><ha-icon icon="mdi:school-outline"></ha-icon><h2>Hva integrasjonen har lært</h2><span class="muted">kurven viser siste 90 døgn</span>${this._infoTip("Første læring: verdien er ikke målt nok ganger ennå, og en startverdi eller foreløpig verdi brukes. Lærer underveis: har nok data og justerer seg hele tiden, med snitt av de siste målingene. «Sist endret» viser siste endring fra Endringer nederst.")}</header>
+      <header><ha-icon icon="mdi:school-outline"></ha-icon><h2>${title}</h2><span class="muted">kurven viser siste 90 døgn</span>${this._infoTip("Første læring: verdien er ikke målt nok ganger ennå, og en startverdi eller foreløpig verdi brukes. Lærer underveis: har nok data og justerer seg hele tiden, med snitt av de siste målingene. «Sist endret» viser siste endring fra Endringer nederst.")}</header>
       ${banner}
       <div class="learn-table">${groups}</div>
     </section>`;
@@ -2914,15 +2926,14 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _tabs(e) {
-    const view = this._view || "";
+    const view = this._themeView;
     const items = [
       ["", "Oversikt", "mdi:view-dashboard-outline"],
       ["power", "Strøm", "mdi:lightning-bolt-outline"],
-      e.learning ? ["learning", "Læring", "mdi:school-outline"] : null,
-      e.vacation ? ["vacation", "Ferie", "mdi:island"] : null,
+      e.heaters.length || e.water || (e.floors || []).length ? ["heat", "Varme", "mdi:radiator"] : null,
+      e.charging ? ["car", "Bil", "mdi:car-electric-outline"] : null,
       e.ventilation ? ["vent", "Ventilasjon", "mdi:fan"] : null,
-      ["graphs", "Grafer", "mdi:chart-box-outline"],
-      e.charge_stats ? ["charge", "Lading", "mdi:ev-station"] : null,
+      e.vacation ? ["vacation", "Ferie", "mdi:island"] : null,
     ].filter(Boolean);
     return `<nav class="tabs" role="tablist">${items
       .map(
@@ -2930,6 +2941,172 @@ class EffektstyringPanel extends HTMLElement {
           `<button role="tab" class="tab ${v === view ? "active" : ""}" aria-selected="${v === view}" data-action="tab" data-view="${v}"><ha-icon icon="${icon}"></ha-icon><span>${label}</span></button>`
       )
       .join("")}</nav>`;
+  }
+
+  // Fanen som vises: gamle navn (Lading, Grafer, Læring) peker til temaet sitt
+  get _themeView() {
+    const v = this._view || "";
+    return VIEW_ALIAS[v] || v;
+  }
+
+  // Varme: styring per rom, gulv, komfort, bereder, det som er lært og grafene
+  _heatPage(e) {
+    const learned = !!e.learning;
+    const parts = [
+      this._cardHeaters(e),
+      this._cardComfort(e),
+      this._cardWater(e),
+      learned ? this._waterEnoughCard(e) : "",
+      this._cardTips(e, ["heaters", "water", "data"], "Hva kan gjøres"),
+      learned ? this._coolingCard(e) : "",
+      learned ? this._learnWater(e) : "",
+      learned ? this._learnFloors(e) : "",
+      learned ? this._learnHeaters(e) : "",
+      this._graphsPage(e, "heat"),
+    ].filter(Boolean);
+    return `<div class="grid">${parts.join("")}</div>`;
+  }
+
+  // Bil: styring og plan øverst, så traff planen, det som er lært, grafene og ladeloggen
+  _carPage(e) {
+    if (!e.charging) return `<div class="empty"><p>Ingen lader er satt opp.</p></div>`;
+    const learned = !!e.learning;
+    const parts = [
+      this._cardCharging(e),
+      learned ? this._planLogCard(e) : "",
+      learned && e.learning.charging ? this._tuningCard(e, true) : "",
+      learned ? this._learnOverview(e, ["charging"], "Lært om bilen") : "",
+      this._graphsPage(e, "car"),
+    ].filter(Boolean);
+    return `<div class="grid">${parts.join("")}</div>${e.charge_stats ? this._chargeStatsPage(e) : ""}`;
+  }
+
+  // Oversikt: ett kort per tema med status, og «Åpne»
+  _cardThemes(e) {
+    const chip = (text, cls = "") => `<span class="chip ${cls}">${esc(text)}</span>`;
+    const card = (view, icon, title, status, big, lines) =>
+      `<button class="theme-card" data-action="tab" data-view="${view}"><span class="theme-head"><ha-icon icon="${icon}"></ha-icon><b>${title}</b>${status}<span class="spacer"></span><span class="theme-open">Åpne</span></span><span class="theme-big">${big}</span><span class="muted small">${lines}</span></button>`;
+    const out = [];
+    // Strøm
+    const t = e.tariff;
+    const est = this._val(e.entities.hour_projected);
+    const level = this._val(e.entities.load_level) ?? e.level;
+    const over = t && est !== null && est > t.hour_allows;
+    const pStatus = level ? chip(`Trinn ${level}`, "warn") : over ? chip("Over timen", "warn") : chip("I orden", "ok");
+    out.push(
+      card(
+        "power",
+        "mdi:lightning-bolt-outline",
+        "Strøm",
+        pStatus,
+        t ? `${fmt(est, 1, "kWh")} <small>av ${fmt(t.hour_allows, 1, "kWh")} denne timen</small>` : kw(this._val(e.sources.house) ?? e.measured.house_w),
+        t ? `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}${t.likely_tier > t.tier ? ` · ligger an til ${esc(t.likely_label)}` : ""}` : ""
+      )
+    );
+    // Varme
+    if (e.heaters.length || e.water) {
+      const devs = e.heaters
+        .map((h) => ({ h, dev: this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation }))
+        .filter((x) => x.dev !== null && x.dev !== undefined);
+      const behind = devs.filter((x) => x.h.alarm || x.dev <= -1);
+      const worst = devs.slice().sort((a, b) => a.dev - b.dev)[0];
+      const allowed = e.heaters.filter((h) => !["off", "unavailable", "unknown", null].includes(this._str(h.entity_id))).length;
+      const drawing = e.heaters.filter((h) => h.power_source && (this._val(h.power_source) ?? 0) > 20).length;
+      const lines = [];
+      if (worst && worst.dev < -0.3) lines.push(`${esc(worst.h.name)} ${fmt(Math.abs(worst.dev), 1)}° under settpunkt`);
+      if (e.water) {
+        const wr = this._str(e.entities.water_status) || e.water.reason;
+        const next = Object.values(e.water.plan || {})
+          .map(([s]) => new Date(s))
+          .filter((d) => d.getTime() > Date.now())
+          .sort((a, b) => a - b)[0];
+        lines.push(`Bereder ${esc((WATER[wr] || wr || "").toLowerCase())}${next ? `, neste kl. ${clock(next)}` : ""}`);
+      }
+      out.push(
+        card(
+          "heat",
+          "mdi:radiator",
+          "Varme",
+          behind.length ? chip(`${behind.length} avvik`, "warn") : chip("I orden", "ok"),
+          e.heaters.length ? `${allowed} av ${e.heaters.length} <small>tillatt · ${drawing} varmer nå</small>` : "",
+          lines.join(" · ")
+        )
+      );
+    }
+    // Bil
+    if (e.charging) {
+      const c = e.charging;
+      const reason = this._str(e.entities.charge_status) || c.reason;
+      const soc = this._val(e.sources.soc) ?? c.soc;
+      const target = this._val(e.entities.target_soc) ?? e.options.target_soc;
+      const charging = ["charging", "limited", "planned"].includes(reason);
+      out.push(
+        card(
+          "car",
+          "mdi:car-electric-outline",
+          "Bil",
+          chip(REASONS[reason] || reason || "–", charging ? "ok" : ""),
+          `${fmt(soc, 0, "%")} <small>mål ${fmt(target, 0, "%")}</small>`,
+          c.kwh_left ? `trenger ${fmt(c.kwh_left, 0, "kWh")}` : ""
+        )
+      );
+    }
+    return `<section class="card wide themes">${out.join("")}</section>`;
+  }
+
+  // Oversikt: det som brukes oftest, resten ligger på Varme og Bil
+  _cardQuick(e) {
+    const parts = [];
+    if (e.charging && e.entities.charge_mode) {
+      const modeEntity = e.entities.charge_mode;
+      const mode = this._str(modeEntity) || e.options.charge_mode;
+      parts.push(
+        `<div><div class="muted small">Lademodus</div><div class="segmented">${MODES.map(
+          ([value, label]) => `<button class="${mode === value ? "on" : ""}" data-action="mode" data-entity="${esc(modeEntity)}" data-value="${value}">${label}</button>`
+        ).join("")}</div></div>`
+      );
+    }
+    const buttons = [
+      e.entities.restore_loads ? this._button(e.entities.restore_loads, "Gjenopprett laster", "mdi:restore") : "",
+      e.entities.all_on ? this._button(e.entities.all_on, "Slå på alle ovner", "mdi:radiator") : "",
+    ].filter(Boolean);
+    if (buttons.length) parts.push(`<div class="controls">${buttons.join("")}</div>`);
+    if (!parts.length) return "";
+    return `<section class="card quick"><header><ha-icon icon="mdi:gesture-tap"></ha-icon><h2>Hurtigvalg</h2><span class="muted">alt annet ligger på Varme og Bil</span></header>${parts.join("")}</section>`;
+  }
+
+  // Varme: fikk berederen nok? Varmetid per natt de siste 7 nettene
+  _waterEnoughCard(e) {
+    const w = e.learning?.water;
+    const hist = (w?.history || []).filter((h) => ["night", "morning", "spot"].includes(h.block));
+    if (!hist.length) return "";
+    const nights = {};
+    for (const h of hist) {
+      // Natten regnes til morgenen den slutter: kl. 22 i går og kl. 03 i dag er samme natt
+      const d = new Date(Date.parse(h.time) + 12 * 3600000);
+      const key = d.toISOString().slice(0, 10);
+      const n = (nights[key] = nights[key] || { minutes: 0, short: false, date: d });
+      n.minutes += h.minutes || 0;
+      if (!h.full) n.short = true;
+    }
+    const list = Object.values(nights)
+      .sort((a, b) => a.date - b.date)
+      .slice(-7);
+    const max = Math.max(60, ...list.map((n) => n.minutes));
+    const dur = (m) => (m >= 60 ? `${fmt(m / 60, 1)} t` : `${Math.round(m)} min`);
+    const bars = list
+      .map(
+        (n) =>
+          `<div class="lbar" title="${n.date.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })}: ${dur(n.minutes)}${n.short ? ", ble ikke full i blokken" : ", ble full"}"><small class="lbar-val">${dur(n.minutes)}</small><div class="${n.short ? "short" : "full"}" style="height:${Math.max(4, (n.minutes / max) * 100)}%"></div><small>${n.date.getDate()}.${n.date.getMonth() + 1}</small></div>`
+      )
+      .join("");
+    const extra = w.mode === "learned" ? ` · av ${fmt(e.water?.evening_off ?? w.evening_off, 1)} t før kl. 22 på hverdager` : "";
+    return `<section class="card">
+      <header><ha-icon icon="mdi:water-check-outline"></ha-icon><h2>Fikk berederen nok?</h2><span class="muted">varmetid per natt${extra}</span></header>
+      <div class="lbars">${bars}</div>
+      <div class="legend"><span><i class="sw-full"></i>Ble full</span><span><i class="sw-short"></i>Ikke full i blokken, fortsatte</span></div>
+      <p class="muted small">Lange netter etter en hverdagskveld betyr at mye varmt vann ble brukt. Sjekkrundene og av-perioden justerer seg etter dette.</p>
+    </section>`;
   }
 
   // Strøm: det som før var Trinn og Kostnad, på én side. Nå, måneden, spar.
@@ -2945,6 +3122,10 @@ class EffektstyringPanel extends HTMLElement {
       this._cardUses(e),
       this._cardTips(e, ["tier", "meter", "cost", "charging"], "Hva kan spares"),
       this._cardPriceNow(e),
+      e.learning ? this._learnOverview(e, ["shed", "house"], "Lært om strømmen") : "",
+      e.learning ? this._learnMeter(e) : "",
+      e.learning ? this._learnProfile(e) : "",
+      this._graphsPage(e, "power"),
     ].filter(Boolean);
     return `<div class="grid">${parts.join("")}</div>`;
   }
@@ -3968,6 +4149,15 @@ small.block { display: block; font-size: 11px; }
 .plan.ok { background: color-mix(in srgb, var(--es-ok) 14%, transparent); }
 .plan.bad { background: color-mix(in srgb, var(--es-bad) 14%, transparent); }
 .plan > div { flex: 1; min-width: 0; }
+.themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.theme-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--divider-color, #e0e0e0); background: var(--card-background-color, #fff); color: var(--primary-text-color); min-height: 44px; }
+.theme-card:hover, .theme-card:focus-visible { border-color: var(--primary-color); outline: none; }
+.theme-head { display: flex; align-items: center; gap: 8px; }
+.theme-open { color: var(--primary-color); font-size: 13px; }
+.theme-big { font-size: 22px; font-weight: 500; }
+.theme-big small { font-size: 13px; font-weight: 400; color: var(--secondary-text-color); }
+.quick .segmented { margin-top: 4px; }
+.lbar .lbar-val { font-size: 10px; color: var(--secondary-text-color); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 .kpi { display: flex; flex-direction: column; gap: 4px; padding: 4px 2px; }
 .kpi > span { font-size: 13px; color: var(--es-muted); }
