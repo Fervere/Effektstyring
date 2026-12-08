@@ -111,6 +111,9 @@ CHECK_SOONER, CHECK_LATER = 0.7, 1.4
 CHECK_BEFORE_BLOCK = 5400  # s: ingen sjekk rett før en blokk
 CHECK_RETRY = 1800  # s: prøv igjen så lenge etter når det ikke var plass
 KEEP_CHECKS = 30
+# Har den verken varmet eller vist seg varm på så lenge, sjekkes den uansett
+# (også i av-perioder og travle timer), så vannet aldri blir kaldt av en feil
+GUARD_AFTER = timedelta(hours=12)
 
 
 DEFAULT_RATED_W = 2000.0  # uten effektsensor: antatt merkeeffekt
@@ -151,6 +154,7 @@ class WaterHeater:
         self.next_check: datetime | None = None
         self.check: dict[str, Any] | None = None  # sjekkrunde som pågår
         self.checks: list[dict[str, Any]] = []  # siste sjekkrunder
+        self.last_ok: datetime | None = None  # sist den varmet eller var varm
 
     @property
     def configured(self) -> bool:
@@ -179,6 +183,7 @@ class WaterHeater:
             "check_interval": self.check_interval,
             "next_check": self.next_check.isoformat() if self.next_check else None,
             "checks": self.checks,
+            "last_ok": self.last_ok.isoformat() if self.last_ok else None,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -200,6 +205,15 @@ class WaterHeater:
         nxt = dt_util.parse_datetime(str(data.get("next_check") or ""))
         self.next_check = dt_util.as_utc(nxt) if nxt else None
         self.checks = list(data.get("checks") or [])
+        ok = dt_util.parse_datetime(str(data.get("last_ok") or ""))
+        self.last_ok = dt_util.as_utc(ok) if ok else None
+
+    def held(self, now: datetime) -> bool:
+        """Byttet nylig: vent før neste bytte (skåner releet)."""
+        return (
+            self._last_switch is not None
+            and (now - self._last_switch).total_seconds() < MIN_SWITCH
+        )
 
     @property
     def is_on(self) -> bool:
@@ -292,6 +306,8 @@ class WaterHeater:
                 self.runtime += seconds
         self._last_sample = now
         self._was_running = self.running
+        if self._was_running or self.last_ok is None:
+            self.last_ok = now
         # Høyeste målte effekt. Mye høyere må holde seg et minutt (se learn.py).
         self.learned_power = self._learner.update(self.learned_power, self.power, now)
         if self.learned_power:
@@ -607,6 +623,7 @@ class WaterHeater:
         block = "spot" if s["block"].startswith("spot") else s["block"]
         if full:
             self.last_full = now
+            self.last_ok = now
             # Nettopp full: neste sjekkrunde tidligst om en vanlig avstand
             self.next_check = now + timedelta(hours=self.check_interval)
             if self.temperature is not None:
@@ -799,9 +816,12 @@ class WaterHeater:
         if c is None:
             if self.next_check is None:
                 self.next_check = now + timedelta(hours=self.check_interval)
-            if now < self.next_check:
-                return False
-            if not self._check_ok(now, room, rated):
+            overdue = self.overdue(now)
+            if overdue:
+                # Lenge siden sist: sjekk nå, bare det er plass
+                if room < rated + MARGIN_W:
+                    return False
+            elif now < self.next_check or not self._check_ok(now, room, rated):
                 return False
             self.check = c = {
                 "start": now.isoformat(),
@@ -837,8 +857,13 @@ class WaterHeater:
         self.reason = "checking"
         return True
 
+    def overdue(self, now: datetime) -> bool:
+        """Verken varmet eller vist seg varm på lenge."""
+        return self.last_ok is not None and now - self.last_ok >= GUARD_AFTER
+
     async def _end_check(self, now: datetime, needed: bool, held: bool) -> None:
         c, self.check = self.check, None
+        self.last_ok = now
         before = self.check_interval
         self.check_interval = round(
             min(
@@ -875,6 +900,9 @@ class WaterHeater:
 
     def must_heat(self, now: datetime) -> bool:
         """Vannet trenger varme uansett (går foran bilen)."""
+        temp_known = self.temp_source is not None and self.temperature is not None
+        if self.overdue(now) and self.power_source and not temp_known:
+            return True  # lenge siden den var varm: sjekkrunden går foran bilen
         temp = self.temperature
         if self.temp_source and temp is not None:
             return temp < float(self.option(OPT_WATER_MIN_TEMP))

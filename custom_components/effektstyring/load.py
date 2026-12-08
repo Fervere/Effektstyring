@@ -834,14 +834,16 @@ class LoadController:
                     self.reason = "sensor_fault" if self.charger else self.reason
                     await self._set_charger(0, force=True)
                 # Uten måling: berederen av, så varmen kan komme tilbake trygt
-                # Ikke akutt: vent til termostaten har brutt (skåner releet)
-                if (
-                    self.water.configured
-                    and self.rotation.auto("water")
-                    and self.water.is_on
-                    and await self.water._soft_off(now)
-                ):
-                    self.water.reason = "shed"
+                # Ikke akutt: vent til termostaten har brutt (skåner releet).
+                # Borte lenge: på igjen, så vannet ikke blir kaldt.
+                long_gone = (now - self._missing_since).total_seconds() >= FAULT_RESTORE
+                if self.water.configured and self.rotation.auto("water"):
+                    if long_gone:
+                        self.water.reason = "needed"
+                        if not self.water.is_on and not self.water.held(now):
+                            await self.water._set(True, now)
+                    elif self.water.is_on and await self.water._soft_off(now):
+                        self.water.reason = "shed"
                 if self.comfort.configured:
                     await self.comfort.async_step(now, 0.0)
                 # Uten måling i lang tid: bilen står, så varmen får komme tilbake

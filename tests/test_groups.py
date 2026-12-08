@@ -99,3 +99,56 @@ async def test_old_switch_only_meant_heaters(hass, load_entry):  # noqa: F811
     }
     c._restore({"groups": {"water": False}})
     assert c.auto("heaters") and not c.auto("water")
+
+
+# ------------------------------------------------------------------ bereder: aldri kald
+
+
+async def test_water_back_on_when_meter_gone_long(hass, full_entry, freezer):  # noqa: F811
+    assert state(hass, "input_boolean.bereder") == "on"
+    for entity_id in ("sensor.hus", "sensor.l1"):
+        hass.states.async_set(entity_id, "unavailable")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert state(hass, "input_boolean.bereder") == "off"
+    # En halv time uten måler: på igjen, så termostaten holder vannet varmt
+    for _ in range(7):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert state(hass, "input_boolean.bereder") == "on"
+
+
+async def test_water_on_when_integration_unloaded(hass, full_entry):  # noqa: F811
+    hass.states.async_set("input_boolean.bereder", "off")
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(full_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, "input_boolean.bereder") == "on"
+
+
+async def test_water_checked_when_long_since_hot(hass, full_entry, freezer):  # noqa: F811
+    from homeassistant.util import dt as dt_util
+
+    entry = full_entry
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "water_mode": "smart"}
+    )
+    # Torsdag kl. 18: av-periode på arbeidsdager, ingen blokk
+    freezer.move_to("2026-12-03 18:00:05+01:00")
+    hass.states.async_set("input_boolean.bereder", "off")
+    water = entry.runtime_data.load.water
+    water.plan = {}
+    water.next_check = dt_util.utcnow() + timedelta(hours=5)
+    water.last_ok = dt_util.utcnow() - timedelta(hours=11)
+    water._last_switch = None
+    await tick(hass, freezer, 10)
+    await tick(hass, freezer, 10)
+    assert state(hass, "input_boolean.bereder") == "off"
+    # 12 timer uten varme: sjekkes selv om det er av-periode
+    water.last_ok = dt_util.utcnow() - timedelta(hours=13)
+    await tick(hass, freezer, 10)
+    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, f"sensor.{P}_bereder_status") == "checking"

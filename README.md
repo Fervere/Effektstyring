@@ -157,6 +157,14 @@ avgifter og strømstøtte. Da slår en lav nattleie en litt lavere spotpris om d
 blokk, og panelet viser snittprisen for hver. Uten timepriser oppfører den seg som Smart.
 
 Forbruket per time per forbruker lagres i 31 døgn; det brukes til husprofilen og til analysen som kommer.
+
+**Så vannet aldri blir kaldt:**
+
+- Har berederen verken varmet eller vist seg varm på 12 timer (Smart/spot med effektsensor), sjekkes den uansett: også
+  i av-perioder, i travle timer og når bilen lader.
+- Er strømmåleren borte i 30 minutter, slås berederen på igjen og står på til målingen er tilbake.
+- Slås integrasjonen av eller fjernes, slås berederen på, så termostaten i den styrer. Ved omstart av Home Assistant
+  står releet som det var.
 ### Strømpris
 
 Integrasjonen regner ut hele prisen per kWh, som på regningen:

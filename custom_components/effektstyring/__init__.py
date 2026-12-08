@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_HEATERS,
@@ -150,6 +151,11 @@ async def _async_updated(hass: HomeAssistant, entry: RotationConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> bool:
     """Stopp styringen."""
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        water = entry.runtime_data.load.water
+        if water.configured and not hass.is_stopping and not water.is_on:
+            # Slått av eller fjernet: berederen på, så termostaten holder vannet
+            # varmt. Ved omstart av HA står releet som det er.
+            await water._set(True, dt_util.utcnow())
         await entry.runtime_data.load.comfort.async_cancel()
         await entry.runtime_data.heater_list.async_stop()
         await entry.runtime_data.load.async_stop()
