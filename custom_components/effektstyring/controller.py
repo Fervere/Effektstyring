@@ -135,7 +135,11 @@ LOSS_MIN_N = 5
 OPEN_AFTER = 900  # s med nedkjøling før det vurderes
 OPEN_FACTOR = 2.5  # minst så mange ganger raskere enn ventet
 OPEN_EXTRA = 1.5  # og minst så mange grader i timen mer
-OPEN_MIN_DROP = 0.6  # og falt minst så mange grader
+OPEN_MIN_DROP = 1.0  # og falt minst så mange grader (to steg på en 0,5°-føler)
+# Termostaten i ovnen blir varm når ovnen står på, og viser for høyt en stund etter.
+# Etter en kort oppvarming måles fallet fra temperaturen før ovnen startet.
+OPEN_PREHEAT_MAX = 3 * 3600  # s: oppvarming kortere enn dette regnes som kort
+OPEN_REPEAT = 6 * 3600  # s før samme rom kan varsle igjen
 OPEN_PAUSE = 120  # s åpent før ovnen slås av
 CLOSED_RESUME = 60  # s lukket før den styres igjen
 OPEN_WARN = 1800  # s åpent før varsel
@@ -234,6 +238,8 @@ class Heater:
     loss_k: float | None = None
     loss_n: int = 0
     open_suspect: datetime | None = None  # falt mistenkelig fort: dør eller vindu?
+    open_warned: datetime | None = None  # siste varsel om dør eller vindu
+    heat_from: tuple[datetime, float] | None = None  # da ovnen sist begynte å varme
 
     def cool_at(
         self, outdoor: float | None, inside: float | None = None
@@ -2151,13 +2157,27 @@ class RotationController:
             return heater.cool_rate
         return None
 
+    def _open_reference(self, heater: Heater, start: float) -> float:
+        """Temperaturen fallet måles fra.
+
+        Termostaten i ovnen blir varmet av ovnen og viser for høyt en stund etter
+        at den slår seg av. Etter en kort oppvarming er temperaturen før ovnen
+        startet nærmere det rommet faktisk har, så den brukes når den er lavere.
+        """
+        start_heat = heater.heat_from
+        if start_heat is None or heater.off_since is None:
+            return start
+        if (heater.off_since - start_heat[0]).total_seconds() > OPEN_PREHEAT_MAX:
+            return start  # lang oppvarming: rommet ble faktisk varmere
+        return min(start, start_heat[1])
+
     def _check_open(self, heater: Heater, now: datetime, temp: float) -> None:
         """Rom uten dørsensor som faller mye raskere enn ventet: varsle én gang."""
         episode = heater.cool_episode
         if episode is None or heater.openings or heater.open_suspect is not None:
             return
         seconds = (now - episode[0]).total_seconds()
-        drop = episode[1] - temp
+        drop = self._open_reference(heater, episode[1]) - temp
         expected = self.expected_cooling(heater)
         if seconds < OPEN_AFTER or drop < OPEN_MIN_DROP or not expected:
             return
@@ -2167,6 +2187,12 @@ class RotationController:
         heater.open_suspect = now
         if self.load is None:
             return
+        if (
+            heater.open_warned is not None
+            and (now - heater.open_warned).total_seconds() < OPEN_REPEAT
+        ):
+            return  # varslet om samme rom nylig: ikke mas
+        heater.open_warned = now
         name = self.load.name(heater.entity_id)
         outdoor = self.outdoor_temp
 
@@ -2195,6 +2221,8 @@ class RotationController:
             heater.off_since = heater.cool_episode = heater.cool_outdoor = None
             return
         if self._heating(heater):
+            if heater.off_since is not None or heater.heat_from is None:
+                heater.heat_from = (now, temp)  # oppvarmingen starter
             self._finish_cooling(heater, now, temp)
             heater.off_since = None
             heater.open_suspect = None
