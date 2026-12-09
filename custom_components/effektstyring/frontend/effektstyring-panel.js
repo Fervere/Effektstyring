@@ -380,6 +380,9 @@ class EffektstyringPanel extends HTMLElement {
     root.addEventListener("click", (ev) => {
       const el = ev.target.closest("[data-action]");
       if (!el) return;
+      // Felt inni et klikkbart kort (avreise, «Lad til») skal ikke åpne fanen
+      const ctl = ev.target.closest("input, select, textarea, label");
+      if (ctl && ctl !== el && el.contains(ctl)) return;
       this._action(el.dataset.action, el.dataset, el);
     });
     root.addEventListener("change", (ev) => {
@@ -400,6 +403,9 @@ class EffektstyringPanel extends HTMLElement {
       if (ev.key === "Escape" && this._notifOpen) {
         this._notifOpen = false;
         this._markRead();
+      } else if (ev.key === "Escape" && this._problemsOpen) {
+        this._problemsOpen = false;
+        this._schedule(true);
       } else if (ev.key === "Escape" && this._view && !ev.target.matches("input, select")) {
         this._showView("");
       }
@@ -928,17 +934,17 @@ class EffektstyringPanel extends HTMLElement {
             .join("")}</select>`
         : "";
     const status = e ? this._str(e.entities.status) : null;
-    const problem = e ? this._str(e.entities.problem) === "on" : false;
+    const issues = e ? this._issues(e) : { count: 0 };
     const chips = e
       ? `<span class="chip ${status === "running" ? "ok quiet" : status === "blocked" || status === "partial" ? "warn" : ""}">${esc(STATUS[status] || status || "–")}</span>${
-          problem ? `<button class="chip bad chip-btn2" data-action="problems" data-hold="${esc(e.entities.problem)}" title="Trykk: hva er galt. Hold inne: sensoren">Problem</button>` : ""
-        }${e.measured.fault ? `<span class="chip bad">Målefeil</span>` : ""}${
-          (e.health || []).length ? `<span class="chip bad">Sensoralarm</span>` : ""
+          issues.count
+            ? `<button class="chip bad chip-btn2" data-action="problems" data-hold="${esc(issues.hold)}" aria-expanded="${!!this._problemsOpen}" title="Trykk: hva er galt. Hold inne: sensoren">${issues.label}${issues.count > 1 ? ` · ${issues.count}` : ""}</button>`
+            : ""
         }`
       : "";
     const settings = !!(e && this._view === "settings");
     const viewTitle = "Innstillinger";
-    const problemBox = e && problem && this._problemsOpen ? this._problemBox(e) : "";
+    const problemBox = e && issues.count && this._problemsOpen ? this._problemBox(e, issues) : "";
     const tabs = e && !settings ? this._tabs(e) : "";
     const subtabs = e && !settings ? this._subtabs(e) : "";
     const html = `
@@ -951,8 +957,8 @@ class EffektstyringPanel extends HTMLElement {
         ${e && !settings ? `<button class="icon-btn" data-action="open-settings" aria-label="Innstillinger" title="Innstillinger"><ha-icon icon="mdi:cog"></ha-icon></button>` : ""}
       </div>
       ${tabs}
-      ${problemBox}
       <div class="content">${subtabs}${body}</div>
+      ${problemBox}
       ${e && this._notifOpen ? this._notifications(e) : ""}`;
     // Oppdater det som er endret i stedet for å bytte ut alt: skroll, fokus og åpne lister beholdes
     let root = this.shadowRoot.getElementById("root");
@@ -987,19 +993,49 @@ class EffektstyringPanel extends HTMLElement {
 
   // ------------------------------------------------------------------ kort: alarmer
 
-  _problemBox(e) {
+  // Alt som er galt: sensorer som er borte, måleren, laderen og ovnene. Vises bak merket øverst.
+  _issues(e) {
+    const sensors = (e.health || []).map((m) => {
+      const since = m.since ? ` · borte siden ${clock(new Date(m.since))}` : "";
+      return `<li data-action="more" data-entity="${esc(m.entity_id)}"><b>${esc(m.role)}</b> <span class="muted small">${esc(m.entity_id)}${since}</span><div class="muted small">${esc(m.consequence)}</div></li>`;
+    });
+    if (e.measured.fault) sensors.unshift(`<li><b>Strømmåleren</b><div class="muted small">Ingen måling: billadingen er stoppet til målingen er tilbake.</div></li>`);
+    if (e.charger_failed) sensors.push(`<li><b>Laderen</b><div class="muted small">Easee svarer ikke. Prøver igjen.</div></li>`);
     const p = e.problems || {};
-    const rows = [];
+    const heaters = [];
     for (const d of p.deviations || []) {
       const since = d.since ? ` siden ${clock(new Date(d.since))}` : "";
       const dev = d.deviation !== null && d.deviation !== undefined ? `${d.deviation > 0 ? "+" : ""}${fmt(d.deviation, 1, "°")}` : "";
-      rows.push(`<li data-action="more" data-entity="${esc(d.entity_id)}"><b>${esc(d.name)}</b> ${d.kind === "warm" ? "for varm" : "for kald"} ${dev}${since}<div class="muted small">${d.kind === "warm" ? "Ovnen står på selv om rommet er varmt. Sjekk termostaten eller releet." : "Avviket har vart lenger enn «Forsinkelse før varsel». Sjekk vindu eller dør, settpunktet, eller om ovnen er for liten eller ikke slår seg på."}</div></li>`);
+      heaters.push(`<li data-action="more" data-entity="${esc(d.entity_id)}"><b>${esc(d.name)}</b> ${d.kind === "warm" ? "for varm" : "for kald"} ${dev}${since}<div class="muted small">${d.kind === "warm" ? "Ovnen står på selv om rommet er varmt. Sjekk termostaten eller releet." : "Avviket har vart lenger enn «Forsinkelse før varsel». Sjekk vindu eller dør, settpunktet, eller om ovnen er for liten eller ikke slår seg på."}</div></li>`);
     }
-    for (const x of p.hot || []) rows.push(`<li><b>${esc(x.name)}</b>: brannfare, ${fmt(x.temp, 0, "°C")}<div class="muted small">Ovnen der er slått av til temperaturen er 5 grader under grensen i 10 minutter.</div></li>`);
-    for (const name of p.unavailable || []) rows.push(`<li><b>${esc(name)}</b> har ingen kontakt<div class="muted small">Termostaten svarer ikke (unavailable). Sjekk batteri eller Zigbee/wifi.</div></li>`);
-    for (const name of p.failed || []) rows.push(`<li><b>${esc(name)}</b>: siste kommando feilet<div class="muted small">Av eller på gikk ikke gjennom. Prøver igjen ved neste vurdering.</div></li>`);
-    if (!rows.length) rows.push(`<li>Ingen problemer nå.</li>`);
-    return `<section class="problem-box"><header><ha-icon icon="mdi:alert-circle-outline"></ha-icon><b>Hva er galt</b><span class="spacer"></span><button class="text-btn" data-action="more" data-entity="${esc(e.entities.problem)}">Sensoren</button><button class="icon-btn" data-action="problems" aria-label="Lukk"><ha-icon icon="mdi:close"></ha-icon></button></header><ul class="alarms">${rows.join("")}</ul></section>`;
+    for (const x of p.hot || []) heaters.push(`<li><b>${esc(x.name)}</b>: brannfare, ${fmt(x.temp, 0, "°C")}<div class="muted small">Ovnen der er slått av til temperaturen er 5 grader under grensen i 10 minutter.</div></li>`);
+    for (const name of p.unavailable || []) heaters.push(`<li><b>${esc(name)}</b> har ingen kontakt<div class="muted small">Termostaten svarer ikke (unavailable). Sjekk batteri eller Zigbee/wifi.</div></li>`);
+    for (const name of p.failed || []) heaters.push(`<li><b>${esc(name)}</b>: siste kommando feilet<div class="muted small">Av eller på gikk ikke gjennom. Prøver igjen ved neste vurdering.</div></li>`);
+    const problem = this._str(e.entities.problem) === "on";
+    // Problem-sensoren kan være på før listen er hentet: tell den som én
+    const count = sensors.length + heaters.length || (problem ? 1 : 0);
+    return {
+      sensors,
+      heaters,
+      count,
+      label: e.measured.fault ? "Målefeil" : sensors.length && !heaters.length && !problem ? "Sensoralarm" : "Problem",
+      hold: problem || !e.entities.sensor_alarm ? e.entities.problem : e.entities.sensor_alarm,
+    };
+  }
+
+  _problemBox(e, issues = this._issues(e)) {
+    const part = (title, icon, rows) => (rows.length ? `<div class="pb-part"><div class="pb-head"><ha-icon icon="${icon}"></ha-icon>${title}</div><ul class="alarms">${rows.join("")}</ul></div>` : "");
+    const body = part("Sensorer og måling", "mdi:access-point-network-off", issues.sensors) + part("Ovner", "mdi:radiator", issues.heaters) || `<ul class="alarms"><li>Ingen problemer nå.</li></ul>`;
+    const links = [
+      issues.heaters.length || this._str(e.entities.problem) === "on" ? `<button class="text-btn" data-action="more" data-entity="${esc(e.entities.problem)}">Problem-sensoren</button>` : "",
+      issues.sensors.length && e.entities.sensor_alarm ? `<button class="text-btn" data-action="more" data-entity="${esc(e.entities.sensor_alarm)}">Sensoralarm</button>` : "",
+    ].join("");
+    // Som et vindu over siden, så det synes uansett hvor langt ned du har rullet
+    return `<div class="dialog-backdrop" data-action="problems"></div>
+    <div class="dialog problem-dialog" role="dialog" aria-modal="true" aria-label="Hva er galt">
+      <div class="dialog-head"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><h2>Hva er galt</h2><span class="spacer"></span><button class="icon-btn" data-action="problems" aria-label="Lukk"><ha-icon icon="mdi:close"></ha-icon></button></div>
+      <div class="dialog-body">${body}${links ? `<div class="pb-links">${links}</div>` : ""}</div>
+    </div>`;
   }
 
   _cardFire(e) {
@@ -1013,21 +1049,6 @@ class EffektstyringPanel extends HTMLElement {
       <p>Lader, ovner og bereder er slått av, og alle trinn er koblet ut. ${still}</p>
       ${f.sensors.length ? `<p class="muted small">Gjenoppretting går først når røykvarslerne er stille.</p>` : ""}
       <div class="controls">${btn}</div>
-    </section>`;
-  }
-
-  _cardAlarms(e) {
-    const list = e.health || [];
-    const rows = list.map((m) => {
-      const since = new Date(m.since);
-      return `<li data-action="more" data-entity="${esc(m.entity_id)}"><b>${esc(m.role)}</b> <span class="muted">${esc(m.entity_id)} · borte siden ${clock(since)}</span><div>${esc(m.consequence)}</div></li>`;
-    });
-    if (e.charger_failed) rows.push(`<li><b>Laderen</b><div>Easee svarer ikke. Prøver igjen.</div></li>`);
-    if (e.measured.fault) rows.unshift(`<li><b>Strømmåleren</b><div>Ingen måling: billadingen er stoppet.</div></li>`);
-    if (!rows.length) return "";
-    return `<section class="card wide alarm">
-      <header><ha-icon icon="mdi:alert"></ha-icon><h2>Sensoralarm</h2><span class="chip bad">${rows.length}</span></header>
-      <ul class="alarms">${rows.join("")}</ul>
     </section>`;
   }
 
@@ -1092,7 +1113,6 @@ class EffektstyringPanel extends HTMLElement {
           <div class="muted">sikring ${fmt(e.fuse, 0, "A")} · ${levelText}</div>
           ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok", ampsMax !== null ? ampsMax / e.fuse : null, peakText(ampsMax, (v) => fmt(v, 1, "A"), ampsMax === dm.amps ? dm.amps_t : null))}
           <div class="row-split inline"><span>Spenning</span><b>${fmt(e.measured.voltage, 0, "V")}</b></div>
-          ${e.outdoor?.temperature !== null && e.outdoor?.temperature !== undefined ? `<div class="row-split inline"><span>Ute</span><b>${fmt(e.outdoor.temperature, 1, "°C")}</b></div>` : ""}
         </div>
         <div class="big">
           ${this._label("Denne timen", e.entities.hour_projected || e.entities.hour_energy)}
@@ -1388,8 +1408,9 @@ class EffektstyringPanel extends HTMLElement {
     </section>`;
   }
 
-  // Varme nå mot mest mulig: ovner, gulvvarme og bereder i én stolpe, med snittet
-  _heatGauge(e) {
+  // Varme nå mot mest mulig: ovner, gulvvarme og bereder i én stolpe, med snittet.
+  // Kompakt: én linje over, stolpen, og én linje med fargene og snittene under.
+  _heatGauge(e, opts = {}) {
     const g = e.heat;
     if (!g) return "";
     const parts = [
@@ -1401,19 +1422,24 @@ class EffektstyringPanel extends HTMLElement {
     if (max <= 0) return "";
     const total = parts.reduce((s, [k]) => s + (g.now[k] || 0), 0);
     const pct = (v) => `${Math.min(100, (v / max) * 100).toFixed(1)}%`;
+    const has = (v) => v !== null && v !== undefined;
     const segs = parts
       .map(([k, name, color]) => ((g.now[k] || 0) > 0 ? `<div class="hg-seg" style="width:${pct(g.now[k])};background:${color}" title="${name} ${kw(g.now[k])} av ${kw(g.max[k] || 0)}"></div>` : ""))
       .join("");
     const marks = [
-      g.avg_today !== null && g.avg_today !== undefined ? `<div class="hg-mark" style="left:${pct(g.avg_today)}" title="Snitt i dag ${kw(g.avg_today)}"></div>` : "",
-      g.avg_7d !== null && g.avg_7d !== undefined ? `<div class="hg-mark week" style="left:${pct(g.avg_7d)}" title="Snitt siste ${g.days} døgn ${kw(g.avg_7d)}"></div>` : "",
+      has(g.avg_today) ? `<div class="hg-mark" style="left:${pct(g.avg_today)}" title="Snitt i dag ${kw(g.avg_today)}"></div>` : "",
+      has(g.avg_7d) ? `<div class="hg-mark week" style="left:${pct(g.avg_7d)}" title="Snitt siste ${g.days} døgn ${kw(g.avg_7d)}"></div>` : "",
     ].join("");
-    const legend = parts.map(([k, name, color]) => `<span><i style="background:${color}"></i>${name} ${kw(g.now[k] || 0)}</span>`).join("");
-    return `<div class="heat-gauge">
-      <div class="hg-top"><b>Varme nå ${kw(total)}</b><span class="muted">av ${kw(max)} mulig (${Math.round((total / max) * 100)} %)</span><span class="spacer"></span><span class="muted small">${g.avg_today !== null && g.avg_today !== undefined ? `snitt i dag ${kw(g.avg_today)}` : ""}${g.avg_7d !== null && g.avg_7d !== undefined ? ` · ${g.days} døgn ${kw(g.avg_7d)}` : ""}</span>${this._infoTip("Stolpen går fra 0 til alt som kan varme samtidig: ovnenes merkeeffekt, den høyeste effekten målt på gulvvarmen og berederen. Fargene viser hva som varmer nå. Den hele streken er snittet i dag, den stiplede snittet for de siste døgnene (opptil 7). Ovner uten effektsensor regnes med merkeeffekten når de står på.")}</div>
-      <div class="hg-bar">${segs}${marks}</div>
-      <div class="legend hg-legend">${legend}<span><i class="hg-sw"></i>Snitt i dag</span><span><i class="hg-sw week"></i>Snitt ${g.days || 7} døgn</span></div>
-    </div>`;
+    const legend = [
+      ...parts.map(([k, name, color]) => `<span class="${(g.now[k] || 0) > 0 ? "" : "off"}"><i style="background:${color}"></i>${name} <b>${kw(g.now[k] || 0)}</b></span>`),
+      has(g.avg_today) ? `<span><i class="hg-sw"></i>snitt i dag ${kw(g.avg_today)}</span>` : "",
+      has(g.avg_7d) ? `<span><i class="hg-sw week"></i>${g.days || 7} døgn ${kw(g.avg_7d)}</span>` : "",
+    ].join("");
+    const top =
+      opts.top === false
+        ? ""
+        : `<div class="hg-top"><b>Varme nå ${kw(total)}</b><span class="muted">av ${kw(max)} mulig · ${Math.round((total / max) * 100)} %</span>${opts.tip === false ? "" : `<span class="spacer"></span>${this._infoTip("Stolpen går fra 0 til alt som kan varme samtidig: ovnenes merkeeffekt, den høyeste effekten målt på gulvvarmen og berederen. Fargene viser hva som varmer nå. Den hele streken er snittet i dag, den stiplede snittet for de siste døgnene (opptil 7). Ovner uten effektsensor regnes med merkeeffekten når de står på.")}`}</div>`;
+    return `<div class="heat-gauge">${top}<div class="hg-bar">${segs}${marks}</div><div class="hg-legend">${legend}</div></div>`;
   }
 
   _floorAltStats(e) {
@@ -3035,7 +3061,6 @@ class EffektstyringPanel extends HTMLElement {
   _overviewPage(e) {
     return this._page([
       this._cardFire(e),
-      this._cardAlarms(e),
       this._cardNow(e),
       this._row([this._themeCard(e, "power"), this._themeCard(e, "heat"), this._themeCard(e, "car")], "c3 even"),
       this._cardCharts(e),
@@ -3121,12 +3146,13 @@ class EffektstyringPanel extends HTMLElement {
       const level = this._val(e.entities.load_level) ?? e.level;
       const over = t && est !== null && est > t.hour_allows;
       const status = level ? chip(`Trinn ${level}`, "warn") : over ? chip("Over timen", "warn") : chip("I orden", "ok");
+      const share = t && est !== null ? Math.min(est / Math.max(t.hour_allows, 0.01), 1.2) : null;
       return card(
         "mdi:lightning-bolt-outline",
         "Strøm",
         status,
         t ? `${fmt(est, 1, "kWh")} <small>av ${fmt(t.hour_allows, 1, "kWh")} denne timen</small>` : kw(this._val(e.sources.house) ?? e.measured.house_w),
-        t ? `${esc(t.label)} · ${fmt(t.cost, 0, "kr")}${t.likely_tier > t.tier ? ` · ligger an til ${esc(t.likely_label)}` : ""}` : ""
+        t ? `${share !== null ? meter(share, share > 1 ? "bad" : share > 0.85 ? "warn" : "ok") : ""}Trinn ${esc(t.label)} · ${fmt(t.cost, 0, "kr")}/mnd${t.likely_tier > t.tier ? ` · ligger an til ${esc(t.likely_label)}` : ""}` : ""
       );
     }
     if (which === "heat") {
@@ -3139,6 +3165,7 @@ class EffektstyringPanel extends HTMLElement {
       const allowed = e.heaters.filter((h) => !["off", "unavailable", "unknown", null].includes(this._str(h.entity_id))).length;
       const drawing = e.heaters.filter((h) => h.power_source && (this._val(h.power_source) ?? 0) > 20).length;
       const lines = [];
+      if (e.heaters.length) lines.push(`${allowed} av ${e.heaters.length} ovner tillatt · ${drawing} varmer nå`);
       if (worst && worst.dev < -0.3) lines.push(`${esc(worst.h.name)} ${fmt(Math.abs(worst.dev), 1)}° under settpunkt`);
       if (e.water) {
         const wr = this._str(e.entities.water_status) || e.water.reason;
@@ -3149,14 +3176,16 @@ class EffektstyringPanel extends HTMLElement {
         lines.push(`Bereder ${esc((WATER[wr] || wr || "").toLowerCase())}${next ? `, neste kl. ${clock(next)}` : ""}`);
       }
       const autoOff = this._str(e.entities.auto_heaters || e.entities.enabled) === "off";
-      return card(
-        "mdi:radiator",
-        "Varme",
-        behind.length ? chip(`${behind.length} avvik`, "warn") : chip("I orden", "ok"),
-        e.heaters.length ? `${allowed} av ${e.heaters.length} <small>tillatt · ${drawing} varmer nå</small>` : "",
-        lines.join(" · "),
-        autoOff && e.entities.all_on ? `<div class="controls">${this._button(e.entities.all_on, "Slå på alle ovner", "mdi:radiator")}</div>` : ""
-      );
+      const out = e.outdoor?.temperature;
+      const g = e.heat;
+      const total = g ? ["heaters", "floors", "water"].reduce((s, k) => s + (g.now[k] || 0), 0) : null;
+      const max = g ? ["heaters", "floors", "water"].reduce((s, k) => s + Math.max(g.max[k] || 0, g.now[k] || 0), 0) : 0;
+      return `<section class="card theme clickable" data-action="tab" data-view="heat" title="Åpne Varme">
+        <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Varme</h2>${behind.length ? chip(`${behind.length} avvik`, "warn") : chip("I orden", "ok")}<span class="spacer"></span>${out !== null && out !== undefined ? `<span class="theme-out" title="Utetemperatur"><ha-icon icon="mdi:thermometer"></ha-icon>ute ${fmt(out, 1, "°C")}</span>` : ""}<ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></header>
+        ${max > 0 ? `<div class="theme-big">${kw(total)} <small>varmer nå, av ${kw(max)} mulig</small></div>${this._heatGauge(e, { top: false })}` : ""}
+        <div class="muted small theme-lines">${lines.join("<br>")}</div>
+        ${autoOff && e.entities.all_on ? `<div class="controls" data-action="noop">${this._button(e.entities.all_on, "Slå på alle ovner", "mdi:radiator")}</div>` : ""}
+      </section>`;
     }
     if (which === "car") {
       if (!e.charging) return "";
@@ -3168,11 +3197,37 @@ class EffektstyringPanel extends HTMLElement {
       const charging = ["charging", "limited", "planned"].includes(reason);
       const modeEntity = e.entities.charge_mode;
       const mode = this._str(modeEntity) || e.options.charge_mode;
+      const amps = this._val(e.entities.charger_current) ?? c.amps;
+      const carW = this._val(e.sources.charger_power);
+      const plan = c.plan || {};
+      const finishState = this._str(e.entities.charge_finish);
+      const finish = finishState && !["unknown", "unavailable"].includes(finishState) ? new Date(finishState) : null;
+      const planFinish = !finish && mode === "plan" && reason !== "full" && plan.need_kwh > 0 && plan.amps ? this._planFinish(plan) : null;
+      const shown = finish || planFinish;
+      // Klokkeslett, med ukedag bare når det er mer enn et døgn frem
+      const when = (d) => (d.getTime() - Date.now() > 20 * 3600000 ? `${d.toLocaleDateString("nb-NO", { weekday: "short" })} ${clock(d)}` : clock(d));
+      // Én linje om hva som skjer nå
+      const status = [];
+      if (charging) status.push(`Lader ${fmt(amps, 0, "A")}${carW ? ` · ${kw(carW)}` : ""}`);
+      else if (mode === "plan" && plan.start && Date.parse(plan.start) > Date.now() && reason !== "disconnected") status.push(`Starter ${when(new Date(plan.start))}${plan.amps ? ` (${plan.amps} A)` : ""}`);
+      if (shown && reason !== "full") status.push(`ferdig ca. ${when(shown)}`);
+      if (mode === "plan" && c.ready_by_departure === false && reason !== "disconnected") status.push(`<b class="neg">rekker ikke avreise</b>`);
+      else if (mode === "plan" && c.ready_by_departure && reason !== "disconnected") status.push("rekker avreise");
+      if (!status.length && c.kwh_left) status.push(`trenger ${fmt(c.kwh_left, 0, "kWh")}`);
       const modes = modeEntity
         ? `<div class="segmented">${MODES.map(([value, label]) => `<button class="${mode === value ? "on" : ""}" data-action="mode" data-entity="${esc(modeEntity)}" data-value="${value}">${label}</button>`).join("")}</div>`
         : "";
-      const lines = [c.kwh_left ? `trenger ${fmt(c.kwh_left, 0, "kWh")}` : "", departure && !["unknown", "unavailable"].includes(departure) ? `avreise ${esc(departure.slice(0, 5))}` : ""].filter(Boolean).join(" · ");
-      return card("mdi:car-electric-outline", "Bil", chip(REASONS[reason] || reason || "–", charging ? "ok" : ""), `${fmt(soc, 0, "%")} <small>mål ${fmt(target, 0, "%")}</small>`, lines, modes);
+      const inputs = [
+        e.entities.departure ? `<label>Avreise<input type="time" data-change="time" data-entity="${esc(e.entities.departure)}" value="${esc((departure || "").slice(0, 5))}"></label>` : "",
+        this._numberInput(e.entities.target_soc, "Lad til", "%"),
+      ].join("");
+      return `<section class="card theme clickable" data-action="tab" data-view="car" title="Åpne Bil">
+        <header><ha-icon icon="mdi:car-electric-outline"></ha-icon><h2>Bil</h2>${chip(REASONS[reason] || reason || "–", charging ? "ok" : ["emergency", "sensor_fault", "fire"].includes(reason) ? "bad" : "")}<span class="spacer"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></header>
+        <div class="theme-big">${fmt(soc, 0, "%")} <small>batteri, mål ${fmt(target, 0, "%")}</small></div>
+        <div class="soc-bar small"><div class="soc-fill" style="width:${Math.max(0, Math.min(soc ?? 0, 100))}%"></div><div class="soc-target" style="left:${Math.min(target ?? 100, 100)}%"></div></div>
+        ${status.length ? `<div class="small theme-status">${status.join(" · ")}</div>` : ""}
+        <div class="theme-ctl" data-action="noop">${modes}${inputs ? `<div class="controls">${inputs}</div>` : ""}</div>
+      </section>`;
     }
     return "";
   }
@@ -4062,9 +4117,13 @@ const CSS = `
 .cool-bar > div.fast { background: var(--es-warn); }
 .cool-val { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { .cool-row { grid-template-columns: 18px 1fr auto; row-gap: 3px; } .cool-row .cool-rank { grid-row: 1; grid-column: 1; } .cool-row .cool-name { grid-row: 1; grid-column: 2; } .cool-row .cool-val { grid-row: 1; grid-column: 3; } .cool-row .cool-bar { grid-row: 2; grid-column: 2 / -1; } .cool-row .small { grid-row: 3; grid-column: 2 / -1; } }
-.problem-box { margin: 12px 16px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--es-bad) 45%, transparent); background: color-mix(in srgb, var(--es-bad) 8%, var(--es-card)); }
-.problem-box header { display: flex; align-items: center; gap: 8px; }
-.problem-box ul { margin: 6px 0 0; }
+.problem-dialog .dialog-head { gap: 8px; padding-left: 16px; }
+.problem-dialog .dialog-head > ha-icon { color: var(--es-bad); }
+.problem-dialog .dialog-body { padding-top: 8px; }
+.problem-dialog .alarms li { padding: 4px 0; }
+.pb-links { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--es-line); }
+.pb-part + .pb-part { margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--es-bad) 25%, transparent); }
+.pb-head { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--es-muted); --mdc-icon-size: 16px; }
 .chip.chip-btn2 { font: inherit; border: 0; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .info { position: relative; display: inline-flex; align-items: center; color: var(--es-muted); cursor: help; --mdc-icon-size: 16px; margin-left: 2px; outline: none; }
 .info:hover, .info:focus { color: var(--primary-color); }
@@ -4267,6 +4326,14 @@ small.block { display: block; font-size: 11px; }
 .card.theme .theme-big { font-size: 24px; font-weight: 500; margin: -2px 0 4px; font-variant-numeric: tabular-nums; }
 .card.theme .theme-big small { font-size: 14px; font-weight: 400; color: var(--secondary-text-color); }
 .card.theme .segmented, .card.theme .controls { margin-top: 12px; }
+.card.theme .theme-ctl { margin-top: 12px; cursor: default; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.card.theme .theme-ctl .segmented, .card.theme .theme-ctl .controls { margin-top: 0; }
+.card.theme .theme-lines { line-height: 1.55; }
+.card.theme .theme-status { margin-top: 6px; color: var(--primary-text-color); }
+.card.theme .meter { margin: 8px 0 8px; }
+.theme-out { display: inline-flex; align-items: center; gap: 3px; font-size: 14px; color: var(--primary-text-color); font-variant-numeric: tabular-nums; --mdc-icon-size: 16px; }
+.theme-out ha-icon { color: var(--es-muted); }
+.soc-bar.small { height: 10px; border-radius: 5px; margin: 6px 0 2px; }
 .grid > .card.wide { grid-column: 1 / -1; }
 
 .card header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
@@ -4433,13 +4500,17 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .vent-grid > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .vent-grid b { font-size: 16px; }
 .warn-t { color: var(--es-warn); }
-.heat-gauge { margin: 4px 0 12px; }
-.hg-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; font-size: 14px; margin-bottom: 6px; }
-.hg-bar { position: relative; height: 16px; border-radius: 8px; background: var(--es-track, rgba(127,127,127,.18)); overflow: hidden; display: flex; }
+.heat-gauge { margin: 2px 0 12px; }
+.hg-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; margin-bottom: 6px; }
+.hg-bar { position: relative; height: 12px; border-radius: 6px; background: var(--es-track, rgba(127,127,127,.18)); overflow: hidden; display: flex; }
 .hg-seg { height: 100%; }
 .hg-mark { position: absolute; top: -2px; bottom: -2px; width: 0; border-left: 2px solid var(--primary-text-color, #444); }
 .hg-mark.week { border-left-style: dashed; opacity: .7; }
-.hg-legend { margin-top: 6px; }
+.hg-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 13px; color: var(--es-muted); }
+.hg-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.hg-legend span.off { opacity: .55; }
+.hg-legend b { color: var(--primary-text-color); font-weight: 500; font-variant-numeric: tabular-nums; }
+.hg-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .hg-legend i.hg-sw { width: 2px; height: 12px; border-radius: 0; background: var(--primary-text-color, #444); }
 .hg-legend i.hg-sw.week { background: none; border-left: 2px dashed var(--primary-text-color, #444); opacity: .7; }
 .group.active { border-color: color-mix(in srgb, var(--primary-color) 50%, var(--es-line)); }

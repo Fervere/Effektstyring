@@ -26,9 +26,16 @@ eller kort fra HACS:
 - **Grafer som kan leses:** hver graf tegnes i bredden den faktisk får, så tall og tekst har samme størrelse på
   mobil, nettbrett og PC. Aksene har enheter (kW, kWh, kr, °, A), klokkeslettene tilpasses bredden, og søylene
   har tallet over seg når det er plass. Hold over en graf, eller trykk og dra på mobil, for verdiene.
-- **Oversikt:** alarmer øverst, **Nå** (forbruk, strøm mot sikring, denne timen og utetemperaturen), ett kort per
-  tema som åpner fanen (Strøm, Varme med «Slå på alle ovner» når automatikken er av, og Bil med lademodus),
-  forbruksgrafen, siste døgn, ukestatistikk og de siste endringene i det som er lært
+- **Oversikt:** brannalarm øverst når den er utløst, **Nå** (forbruk, strøm mot sikring og denne timen), og ett
+  kort per tema som åpner fanen:
+  - **Strøm:** denne timen mot det timen tåler, med stolpe, og trinnet
+  - **Varme:** utetemperaturen, varmestolpen (ovner, gulvvarme og bereder nå mot mest mulig, med snittet i dag og
+    de siste døgnene), ovner med avvik og berederen. «Slå på alle ovner» når automatikken er av.
+  - **Bil:** batteriet mot målet, hva som skjer (lader, starter kl., ferdig ca., rekker avreise), lademodus, avreise
+    og «Lad til», som kan endres rett på kortet
+  - Under: forbruksgrafen, siste døgn, ukestatistikk og de siste endringene i det som er lært
+- **Problem øverst til høyre:** ett merke samler alt som er galt: sensorer som er borte, målefeil, laderen som ikke
+  svarer, ovner med avvik, brannfare eller uten kontakt. Trykk for å se hva og hvorfor, hold inne for sensoren.
 - **Strøm** (`/effektstyring/strom`):
   - **Nå:** nøkkeltall (regningen, trinnet, spart med Norgespris, denne timen), **hva bruker strøm akkurat nå**,
     timeforbruket i dag og i går, prisen nå og et kort sammendrag av kapasitetsleddet
