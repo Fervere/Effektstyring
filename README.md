@@ -309,8 +309,11 @@ brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Va
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
 
 **Dør eller vindu åpent?** For rom uten dørsensor: faller rommet minst 2,5 ganger så fort som ventet (og
-minst 1,5°/t mer, og minst 0,6° på et kvarter), kommer et varsel (type «dør»). Ventet fall regnes fra
-utetemperaturen når varmetapet er lært, ellers fra snittet. Den målingen læres ikke.
+minst 1,5°/t mer, og minst 1° på et kvarter), kommer et varsel (type «dør»). Ventet fall regnes fra
+utetemperaturen når varmetapet er lært, ellers fra snittet. Den målingen læres ikke. Termostaten i ovnen blir
+varmet av ovnen og viser for høyt en stund etter at den slår seg av. Etter en kort oppvarming (under 3 timer)
+måles fallet derfor fra temperaturen rommet hadde før ovnen startet, så en termostat som bare kjøles ned igjen
+ikke gir varsel. Samme rom varsler høyst én gang på 6 timer.
 
 **Ovnen er trolig for liten:** Står en ovn på over 85 % av tiden en uke og rommet er under settpunktet, sier
 tipset om rommet mister varmen fort (sjekk dør, vindu, tetting) eller holder den som de andre (da er det trolig
