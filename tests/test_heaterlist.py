@@ -637,3 +637,70 @@ async def test_open_window_suspected_from_fast_cooling(hass, calls, freezer):
     set_power(hass, "sensor.kjokken_w", 1000)
     await step(hass, freezer, entry)
     assert h.cool_n == 6 and h.open_suspect is None
+
+
+async def _open_setup(hass, calls):
+    hass.states.async_set("sensor.ute", "6.0", {"unit_of_measurement": "°C"})
+    entry = await setup_list(hass, calls, data={"outdoor_temp": "sensor.ute"})
+    c = entry.runtime_data
+    c.heater_list.request = lambda: None
+    sent = []
+    c.load._send = lambda *a, **k: sent.append((a, k))
+    h = c.heaters["climate.kjokken"]
+    h.cool_rate, h.cool_n = 1.6, 80  # vanlig: 1,6°/t
+    return entry, c, h, sent
+
+
+async def _heat_then_cool(hass, freezer, entry, start, peak, after):
+    """Ovnen varmer i 14 min (termostaten fra start til peak), så av med «after» per minutt."""
+    from .conftest import set_heater, set_power
+
+    set_heater(hass, "climate.kjokken", "off", current=start, target=start + 1)
+    set_power(hass, "sensor.kjokken_w", 0)
+    await step(hass, freezer, entry, seconds=60)
+    set_power(hass, "sensor.kjokken_w", 1000)
+    for minute in range(14):
+        temp = start + (peak - start) * minute / 13
+        set_heater(
+            hass, "climate.kjokken", "heat", current=round(temp, 1), target=start + 1
+        )
+        await step(hass, freezer, entry, seconds=60)
+    set_power(hass, "sensor.kjokken_w", 0)
+    for temp in after:
+        set_heater(hass, "climate.kjokken", "off", current=temp, target=start + 1)
+        await step(hass, freezer, entry, seconds=60)
+
+
+async def test_open_window_not_suspected_when_thermostat_cools_after_short_heating(
+    hass, calls, freezer
+):
+    # Som Kjeller gjesterom natt til 9. des.: termostaten i ovnen stiger 12,8 → 14,5 på 14 min,
+    # fortsetter til 15,1, og faller tilbake til 13,3 på et kvarter. Rommet var aldri åpent.
+    entry, c, h, sent = await _open_setup(hass, calls)
+    after = (
+        [14.5, 15.1, 15.1, 15.1] + [15.1] * 6 + [14.5] * 4 + [13.9] * 4 + [13.3] * 12
+    )
+    await _heat_then_cool(hass, freezer, entry, 12.8, 14.5, after)
+    assert h.open_suspect is None
+    assert not [a for a, k in sent if k.get("kind") == "door"]
+
+
+async def test_open_window_after_short_heating_and_not_repeated(hass, calls, freezer):
+    # Faller godt under temperaturen fra før ovnen startet: varsle, men bare én gang på 6 timer
+    entry, c, h, sent = await _open_setup(hass, calls)
+    falling = [19.0] * 10 + [
+        round(18.0 - 0.1 * m, 1) for m in range(1, 21)
+    ]  # 18,0 → 16,0
+    await _heat_then_cool(hass, freezer, entry, 18.0, 19.0, falling)
+    doors = [a for a, k in sent if k.get("kind") == "door"]
+    assert h.open_suspect is not None
+    assert len(doors) == 1 and "dør eller vindu" in doors[0][0]
+    # Samme igjen en time senere: mistanken settes, men ingen nytt varsel
+    freezer.tick(3600)
+    await _heat_then_cool(hass, freezer, entry, 18.0, 19.0, falling)
+    assert h.open_suspect is not None
+    assert len([a for a, k in sent if k.get("kind") == "door"]) == 1
+    # Etter 6 timer kan det varsles igjen
+    freezer.tick(6 * 3600)
+    await _heat_then_cool(hass, freezer, entry, 18.0, 19.0, falling)
+    assert len([a for a, k in sent if k.get("kind") == "door"]) == 2
