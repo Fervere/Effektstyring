@@ -191,10 +191,10 @@
       "setback": {
         "default": "mdi:weather-night"
       },
-      "notify_script": {
-        "default": "mdi:script-text-outline",
+      "notify": {
+        "default": "mdi:bullhorn",
         "state": {
-          "off": "mdi:script-outline"
+          "off": "mdi:bullhorn-outline"
         }
       }
     },

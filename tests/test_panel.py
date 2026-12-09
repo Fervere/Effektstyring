@@ -130,14 +130,19 @@ async def test_set_option_from_page(hass, entry, hass_ws_client):
     with pytest.raises(vol.Invalid):
         _validate_option("finnes_ikke", 1)
     assert _validate_option("comfort_1_time", "6:30") == "06:30"
-    assert _validate_option("notify_all", ["notify.a", "b"]) == ["a", "b"]
-    assert _validate_option("notify_script", "") == ""
-    assert _validate_option("notify_script_enabled", False) is False
+    assert _validate_option("notify_to_info", ["notify.a", "b"]) == ["a", "b"]
+    assert _validate_option("notify_repeat", "") == ""
+    assert _validate_option("notify_enabled", False) is False
+    assert _validate_option("notify_speakers", ["advarsel"]) == ["advarsel"]
+    with pytest.raises(vol.Invalid):
+        _validate_option("notify_alarm_speakers", "tull")
 
     # Siden får seksjoner, felt og verdier
     settings = _entry_info(hass, entry)["settings"]
     names = [s["name"] for s in settings["sections"]]
     assert names[0] == "rotation" and "notify" in names
+    assert settings["tts_soner"] is False  # TTS-soner er ikke satt opp her
+    assert settings["receivers"] == []
     assert "car" not in names  # ingen lader i dette oppsettet
     limits = next(s for s in settings["sections"] if s["name"] == "limits")
     field = next(f for f in limits["fields"] if f["key"] == "max_current")
@@ -162,7 +167,28 @@ async def test_set_option_from_page(hass, entry, hass_ws_client):
     assert entry.options["water_off_windows"] == "04:00-06:00"
     assert (await send("max_current", 40))["success"]
     assert entry.runtime_data.load.option("max_current") == 40
-    assert (await send("notify_warning", ["mobile_app_x"]))["success"]
-    assert entry.options["notify_warning"] == ["mobile_app_x"]
+    assert (await send("notify_to_advarsel", ["mobile_app_x"]))["success"]
+    assert entry.options["notify_to_advarsel"] == ["mobile_app_x"]
     assert not (await send("max_current", 500))["success"]
     assert not (await send("finnes_ikke", 1))["success"]
+
+
+async def test_settings_list_tts_soner_receivers(hass, full_entry):  # noqa: F811
+    from homeassistant.config_entries import ConfigEntryState
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.effektstyring.panel import _entry_info
+
+    MockConfigEntry(
+        domain="tts_soner",
+        options={"mottakere": ["mobile_app_kjell_vegar_mobil", "mobile_app_sarah"]},
+        state=ConfigEntryState.LOADED,
+    ).add_to_hass(hass)
+    settings = _entry_info(hass, full_entry)["settings"]
+    assert settings["tts_soner"] is True
+    # Valgte som ikke lenger finnes i TTS-soner, vises fortsatt
+    assert settings["receivers"] == [
+        {"id": "mobile_app_kjell_vegar_mobil", "name": "Kjell vegar mobil"},
+        {"id": "mobile_app_sarah", "name": "Sarah"},
+        {"id": "mobile_app_test", "name": "Test"},
+    ]

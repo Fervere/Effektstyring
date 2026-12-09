@@ -16,12 +16,20 @@ from .const import (
     CONF_HEATERS,
     DOMAIN,
     LEGACY_DATA,
+    LEGACY_NOTIFY_OPTIONS,
     LEGACY_OPTIONS,
+    OPT_NOTIFY_ACK,
+    OPT_NOTIFY_ALARM_TO,
+    OPT_NOTIFY_INFO_TO,
     OPT_NOTIFY_KINDS,
+    OPT_NOTIFY_MIN,
+    OPT_NOTIFY_SPEAKERS,
+    OPT_NOTIFY_WARNING_TO,
     ORE_OPTIONS,
 )
 from .controller import RotationController
 from .load import LoadController
+from .notify import receiver_list
 from .panel import (
     async_remove_panel_if_unused,
     async_setup_panel,
@@ -74,7 +82,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Versjon 1 (to grupper) til 2 (én liste), 2.2: beløp per kWh i øre."""
+    """Versjon 1 (to grupper) til 2 (én liste), 2.2: beløp per kWh i øre,
+    2.4: varsler med TTS-soner."""
     if entry.version > 2:
         return False
     if entry.version == 1:
@@ -120,7 +129,41 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if isinstance(kinds, list) and "door" not in kinds:
             options[OPT_NOTIFY_KINDS] = [*kinds, "door"]
         hass.config_entries.async_update_entry(entry, options=options, minor_version=3)
+    if entry.version == 2 and entry.minor_version < 4:
+        options = _tts_options(dict(entry.options))
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=4)
     return True
+
+
+def _tts_options(options: dict) -> dict:
+    """Fra egne notify-tjenester, script og faste varsler til TTS-soner.
+
+    Listene «alle», «advarsel og alarm» og «bare alarm» blir mottakere per
+    prioritet. Høyttaler ved alarm og faste alarmer blir høyttalere og kvittering.
+    """
+    if any(key in options for key in LEGACY_NOTIFY_OPTIONS):
+        everyone = receiver_list(options.get("notify_all"))
+        warning = [*everyone, *receiver_list(options.get("notify_warning"))]
+        alarm = [*warning, *receiver_list(options.get("notify_alarm"))]
+        new = {
+            OPT_NOTIFY_INFO_TO: everyone,
+            OPT_NOTIFY_WARNING_TO: list(dict.fromkeys(warning)),
+            OPT_NOTIFY_ALARM_TO: list(dict.fromkeys(alarm)),
+            OPT_NOTIFY_SPEAKERS: ["alarm"]
+            if options.get("notify_tts_alarm", True)
+            else [],
+            OPT_NOTIFY_ACK: ["alarm"] if options.get("notify_sticky") else [],
+        }
+        script_used = bool(options.get("notify_script")) and options.get(
+            "notify_script_enabled", True
+        )
+        if not alarm and script_used:
+            # Bare scriptet varslet: samme laveste prioritet som det fikk
+            new[OPT_NOTIFY_MIN] = options.get("notify_script_min") or "info"
+        options.update(new)
+    for key in LEGACY_NOTIFY_OPTIONS:
+        options.pop(key, None)
+    return options
 
 
 def _remove_stale_entities(hass: HomeAssistant, entry: RotationConfigEntry) -> None:

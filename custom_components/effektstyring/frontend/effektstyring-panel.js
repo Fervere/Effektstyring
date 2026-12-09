@@ -663,25 +663,6 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   _change(kind, el) {
-    if (kind === "sf") {
-      // Valg til varslingsskriptet per nivå
-      const sf = this._sf;
-      if (!sf || !sf.fields) return;
-      const field = sf.fields.find((f) => f.name === el.dataset.field);
-      let value = el.type === "checkbox" ? el.checked : el.value;
-      if (field?.kind === "number") value = parseFloat(String(value).replace(",", "."));
-      const values = JSON.parse(JSON.stringify(sf.values || {}));
-      values[el.dataset.level] = { ...(values[el.dataset.level] || {}), [el.dataset.field]: value };
-      sf.values = values;
-      this._hass
-        .callWS({ type: "effektstyring/script_fields", entry_id: this.entry.entry_id, script: sf.script, values })
-        .then((r) => {
-          this._sf = r;
-          this._toast("Varslingsskript: lagret");
-        })
-        .catch((err) => this._toast(err?.message || "Kunne ikke lagre"));
-      return;
-    }
     if (kind === "select") {
       this._call("select", "select_option", { entity_id: el.dataset.entity, option: el.value });
     } else if (kind === "entry") {
@@ -1581,14 +1562,6 @@ class EffektstyringPanel extends HTMLElement {
       case "time":
         control = `<input type="time" data-change="opt" data-key="${key}" value="${esc(String(value || "").slice(0, 5))}">`;
         break;
-      case "entity":
-        control = `<select data-change="opt" data-key="${key}"><option value="" ${value ? "" : "selected"}>Ingen</option>${settings.scripts
-          .map((id) => {
-            const name = this._hass.states[id]?.attributes?.friendly_name || id;
-            return `<option value="${esc(id)}" ${id === value ? "selected" : ""}>${esc(name)}</option>`;
-          })
-          .join("")}</select>`;
-        break;
       case "multi": {
         stack = true;
         const chosen = new Set(value || []);
@@ -1600,12 +1573,12 @@ class EffektstyringPanel extends HTMLElement {
       case "receivers": {
         stack = true;
         const chosen = new Set(value || []);
-        const list = settings.notify_services;
+        const list = settings.receivers || [];
         control = list.length
           ? `<div class="checks">${list
-              .map((svc) => `<label class="check"><input type="checkbox" data-change="opt-list" data-key="${key}" value="${esc(svc)}" ${chosen.has(svc) ? "checked" : ""}><span>${esc(svc)}</span></label>`)
+              .map((r) => `<label class="check" title="${esc(r.id)}"><input type="checkbox" data-change="opt-list" data-key="${key}" value="${esc(r.id)}" ${chosen.has(r.id) ? "checked" : ""}><span>${esc(r.name)}</span></label>`)
               .join("")}</div>`
-          : `<span class="muted small">Fant ingen notify-tjenester.</span>`;
+          : `<span class="muted small">Fant ingen push-mottakere i TTS-soner. Velg dem under Varsling → Innstillinger.</span>`;
         break;
       }
       default:
@@ -1617,7 +1590,7 @@ class EffektstyringPanel extends HTMLElement {
 
   _settingsPage(e) {
     this._loadTranslations();
-    const settings = e.settings || { sections: [], values: {}, notify_services: [], scripts: [] };
+    const settings = e.settings || { sections: [], values: {}, receivers: [], tts_soner: true };
     const icons = {
       rotation: "mdi:radiator",
       vacation: "mdi:island",
@@ -1653,7 +1626,12 @@ class EffektstyringPanel extends HTMLElement {
         e.tuning && settings.values.car_step_auto ? `<p class="muted small set-note">Minste endring nå: ${fmt(e.tuning.step_now, 0, "A")} (automatisk)</p>` : "",
       ],
       comfort: [this._toggle(e.entities.comfort, "Komfortplan for varmepumpen"), this._toggle(e.entities.setback, "Nattsenk under lading")],
-      notify: [e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : ""],
+      notify: [
+        settings.tts_soner
+          ? ""
+          : `<p class="set-note small warn-t">TTS-soner er ikke satt opp. Varslene vises bare på denne siden til TTS-soner er installert og lastet.</p>`,
+        e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : "",
+      ],
     };
     const cards = settings.sections.map((sec) => {
       const title = this._t(`options.step.init.sections.${sec.name}.name`, sec.name);
@@ -1672,11 +1650,13 @@ class EffektstyringPanel extends HTMLElement {
         (key === "fixed_price" && settings.values.price_agreement !== "fixed") ||
         (key === "list_count" && (settings.values.list_limit || "power") === "power") ||
         (["list_budget_w", "list_budget_car_w"].includes(key) && settings.values.list_limit === "count") ||
-        (key === "norgespris_cap" && settings.values.price_agreement !== "norgespris");
+        (key === "norgespris_cap" && settings.values.price_agreement !== "norgespris") ||
+        (key.startsWith("notify_") && key !== "notify_enabled" && settings.values.notify_enabled === false) ||
+        (["notify_auto_ack", "notify_repeat", "notify_max_duration"].includes(key) && !(settings.values.notify_ack || []).length);
       const fields = sec.fields
         .filter((f) => !hidden(f.key))
         .map((f) => this._optField(sec.name, f, settings.values[f.key], settings))
-        .join("") + (sec.name === "notify" ? this._scriptFields(settings) : "");
+        .join("");
       const about = this._t(`options.step.init.sections.${sec.name}.description`);
       return this._setSection(sec.name, icons[sec.name] || "mdi:cog", title, about, `${top ? `<div class="controls column">${top}</div>` : ""}<div class="opts">${fields}</div>`);
     });
@@ -1687,50 +1667,6 @@ class EffektstyringPanel extends HTMLElement {
     </div>`;
   }
 
-
-  _scriptFields(settings) {
-    const script = settings.values.notify_script;
-    if (!script || !settings.values.notify_script_enabled) return "";
-    if (!this._sf || this._sf.script !== script) {
-      if (this._sfLoading !== script) {
-        this._sfLoading = script;
-        this._hass
-          .callWS({ type: "effektstyring/script_fields", entry_id: this.entry.entry_id, script })
-          .then((r) => {
-            this._sf = r;
-            this._schedule(true);
-          })
-          .catch(() => {
-            this._sf = { script, fields: null };
-            this._schedule(true);
-          });
-      }
-      return `<p class="muted small set-note">Leser feltene til ${esc(script)} …</p>`;
-    }
-    const sf = this._sf;
-    if (!sf.fields) return `<p class="muted small set-note">Fant ikke feltene til ${esc(script)}. Effektstyring sender melding, prioritet og tag.</p>`;
-    const levels = [
-      ["info", "Info"],
-      ["advarsel", "Advarsel"],
-      ["alarm", "Alarm"],
-    ];
-    const auto = sf.fields.filter((f) => f.auto).map((f) => f.name);
-    const own = sf.fields.filter((f) => !f.auto);
-    const cell = (f, level) => {
-      const chosen = sf.values?.[level]?.[f.name];
-      const prio = ["prioritet", "priority"].includes(f.name) && (f.options || []).includes(level) ? level : undefined;
-      const value = chosen !== undefined ? chosen : prio !== undefined ? prio : f.default;
-      const attrs = `data-change="sf" data-level="${level}" data-field="${esc(f.name)}"`;
-      if (f.kind === "boolean") return `<input type="checkbox" ${attrs} ${value ? "checked" : ""}>`;
-      if (f.kind === "select")
-        return `<select ${attrs}><option value=""></option>${(f.options || []).map((o) => `<option value="${esc(o)}" ${String(value) === String(o) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-      return `<input type="${f.kind === "number" ? "number" : "text"}" ${attrs} value="${esc(value ?? "")}" spellcheck="false">`;
-    };
-    const rows = own
-      .map((f) => `<tr><td>${esc(f.label)}<small class="muted"> ${esc(f.name)}</small></td>${levels.map(([l]) => `<td class="num">${cell(f, l)}</td>`).join("")}</tr>`)
-      .join("");
-    return `<div class="opt stack"><div class="opt-text"><span>Valg til skriptet per nivå</span><small>Feltene ${esc(script)} tar imot. ${auto.length ? `Fylles inn automatisk: ${auto.map(esc).join(", ")}.` : ""} Tomt felt: skriptets standard.</small></div><div class="opt-ctl"><table class="cs-table sf-table"><thead><tr><th>Felt</th>${levels.map(([, n]) => `<th class="num">${n}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></div>`;
-  }
 
   _loadSetOpen() {
     try {

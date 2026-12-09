@@ -13,7 +13,7 @@ from . import RotationConfigEntry
 from .const import (
     GROUPS,
     OPT_COMFORT,
-    OPT_SCRIPT_ENABLED,
+    OPT_NOTIFY_ENABLED,
     OPT_SETBACK,
     OPT_WATER_YIELD,
 )
@@ -31,9 +31,7 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = [
         RotationSwitch(controller),
         VacationSwitch(controller),
-        OptionSwitch(
-            controller, "notify_script", "bruk_varslingsskript", OPT_SCRIPT_ENABLED
-        ),
+        OptionSwitch(controller, "notify", "varsler_til_tts_soner", OPT_NOTIFY_ENABLED),
     ]
     present = controller.present_groups
     entities.extend(GroupSwitch(controller, g) for g in GROUPS if g in present)

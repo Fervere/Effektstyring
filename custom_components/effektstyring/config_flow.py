@@ -19,6 +19,7 @@ import voluptuous as vol
 
 from .const import (
     AGREEMENTS,
+    ALARM_SPEAKER_MODES,
     CONF_CHARGER,
     CONF_CHARGER_CAP,
     CONF_CHARGER_POWER,
@@ -72,6 +73,7 @@ from .const import (
     METER_MODES,
     NOTIFY_KINDS,
     NOTIFY_PRIORITIES,
+    NOTIFY_RECEIVERS,
     OPT_ADJUST_TARGET,
     OPT_AGREEMENT,
     OPT_ALARM_DELAY,
@@ -119,18 +121,22 @@ from .const import (
     OPT_NEED,
     OPT_NORGES_CAP,
     OPT_NORGES_EX,
-    OPT_NOTIFY_ALARM,
-    OPT_NOTIFY_ALL,
+    OPT_NOTIFY_ACK,
+    OPT_NOTIFY_ALARM_SPEAKERS,
+    OPT_NOTIFY_AUTO_ACK,
+    OPT_NOTIFY_BUTTON,
+    OPT_NOTIFY_ENABLED,
+    OPT_NOTIFY_IGNORE_SLEEP,
     OPT_NOTIFY_KINDS,
-    OPT_NOTIFY_PERSISTENT,
-    OPT_NOTIFY_SCRIPT,
-    OPT_NOTIFY_STICKY,
-    OPT_NOTIFY_TTS,
-    OPT_NOTIFY_WARNING,
+    OPT_NOTIFY_LINK,
+    OPT_NOTIFY_MAX,
+    OPT_NOTIFY_MIN,
+    OPT_NOTIFY_REPEAT,
+    OPT_NOTIFY_SAVE,
+    OPT_NOTIFY_SPEAKERS,
+    OPT_NOTIFY_SUBTITLE,
     OPT_PLAN_TOLERANCE,
     OPT_RESTORE_DELAY,
-    OPT_SCRIPT_ENABLED,
-    OPT_SCRIPT_MIN,
     OPT_SETBACK_DEG,
     OPT_SETBACK_KWH,
     OPT_SETBACK_UNTIL,
@@ -170,12 +176,11 @@ from .const import (
     OPT_WATER_ORDER,
     OPT_WATER_TEMP_DROP,
     OPT_WATER_YIELD,
-    PERSISTENT_LEVELS,
     VAC_WATER_MODES,
     WATER_MODES,
 )
 from .controller import find_power_sensor
-from .notify import notify_services
+from .notify import receiver_list, tts_receivers
 from .tariff import parse_numbers, tier_label
 
 
@@ -283,7 +288,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Veiviser: velg ovner, deretter sensorer, sikring, lader og ekstra."""
 
     VERSION = 2
-    MINOR_VERSION = 3
+    MINOR_VERSION = 4
 
     def __init__(self) -> None:
         """Samle data mellom stegene."""
@@ -743,6 +748,17 @@ def _text() -> Any:
     return selector.TextSelector()
 
 
+def _priority(multiple: bool = False) -> Any:
+    """Info, advarsel og alarm (én eller flere)."""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=NOTIFY_PRIORITIES,
+            multiple=multiple,
+            translation_key="notify_level" if multiple else "notify_priority",
+        )
+    )
+
+
 OPTION_SECTIONS: dict[str, dict[str, Any]] = {
     "rotation": {
         OPT_LIST_LIMIT: selector.SelectSelector(
@@ -872,31 +888,30 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_SETBACK_UNTIL: _time(),
     },
     "notify": {
-        # Mottakerlistene fylles med tjenestene som finnes (se _notify_fields)
-        vol.Optional(OPT_NOTIFY_ALL): None,
-        vol.Optional(OPT_NOTIFY_WARNING): None,
-        vol.Optional(OPT_NOTIFY_ALARM): None,
-        vol.Required(OPT_SCRIPT_ENABLED): selector.BooleanSelector(),
-        vol.Optional(OPT_NOTIFY_SCRIPT): selector.EntitySelector(
-            selector.EntitySelectorConfig(domain="script")
-        ),
-        vol.Required(OPT_SCRIPT_MIN): selector.SelectSelector(
+        vol.Required(OPT_NOTIFY_ENABLED): selector.BooleanSelector(),
+        vol.Required(OPT_NOTIFY_MIN): _priority(),
+        # Mottakerne fylles med push-mottakerne i TTS-soner (se async_step_init)
+        **{vol.Optional(key): None for key in NOTIFY_RECEIVERS.values()},
+        vol.Required(OPT_NOTIFY_SPEAKERS): _priority(multiple=True),
+        vol.Required(OPT_NOTIFY_IGNORE_SLEEP): _priority(multiple=True),
+        vol.Required(OPT_NOTIFY_ACK): _priority(multiple=True),
+        vol.Required(OPT_NOTIFY_AUTO_ACK): selector.BooleanSelector(),
+        vol.Optional(OPT_NOTIFY_REPEAT): _number(0, 60, 1, "min"),
+        vol.Optional(OPT_NOTIFY_MAX): _number(0, 1440, 5, "min"),
+        vol.Required(OPT_NOTIFY_ALARM_SPEAKERS): selector.SelectSelector(
             selector.SelectSelectorConfig(
-                options=NOTIFY_PRIORITIES, translation_key="notify_priority"
+                options=ALARM_SPEAKER_MODES, translation_key="notify_alarm_speakers"
             )
         ),
-        vol.Required(OPT_NOTIFY_TTS): selector.BooleanSelector(),
+        vol.Required(OPT_NOTIFY_SAVE): _priority(multiple=True),
+        vol.Required(OPT_NOTIFY_SUBTITLE): selector.BooleanSelector(),
+        vol.Required(OPT_NOTIFY_LINK): selector.BooleanSelector(),
+        vol.Required(OPT_NOTIFY_BUTTON): selector.BooleanSelector(),
         vol.Required(OPT_NOTIFY_KINDS): selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=NOTIFY_KINDS, multiple=True, translation_key="notify_kinds"
             )
         ),
-        vol.Required(OPT_NOTIFY_PERSISTENT): selector.SelectSelector(
-            selector.SelectSelectorConfig(
-                options=PERSISTENT_LEVELS, translation_key="notify_persistent"
-            )
-        ),
-        vol.Required(OPT_NOTIFY_STICKY): selector.BooleanSelector(),
         vol.Required(OPT_STALE_CHECK): selector.BooleanSelector(),
     },
 }
@@ -915,16 +930,12 @@ OPTION_SECTIONS["vacation"] = {
     OPT_VAC_FLOOR_ON: _number(1, 48, 0.5, "t"),
     OPT_VAC_HEATER_ON: _number(0.5, 24, 0.5, "t"),
 }
-NOTIFY_LISTS = (OPT_NOTIFY_ALL, OPT_NOTIFY_WARNING, OPT_NOTIFY_ALARM)
+NOTIFY_LISTS = tuple(NOTIFY_RECEIVERS.values())
 
 
 def _notify_list(value: Any) -> list[str]:
-    """Liste med notify-tjenester uten «notify.» foran."""
-    if not value:
-        return []
-    if isinstance(value, str):
-        value = value.replace(";", ",").split(",")
-    return [str(v).strip().removeprefix("notify.") for v in value if str(v).strip()]
+    """Liste med mottakere (`mobile_app_x`) uten «notify.» foran."""
+    return receiver_list(value)
 
 
 TIER_FIRST = {
@@ -1003,7 +1014,7 @@ class EffektstyringOptionsFlow(OptionsFlow):
             return self.async_create_entry(data={**self.config_entry.options, **flat})
         current = {**DEFAULTS, **self.config_entry.options}
         chosen = [n for k in NOTIFY_LISTS for n in _notify_list(current.get(k))]
-        choices = sorted({*notify_services(self.hass), *chosen})
+        choices = sorted({*tts_receivers(self.hass), *chosen})
         schema: dict[Any, Any] = {}
         suggested: dict[str, dict[str, Any]] = {}
         for name, fields in OPTION_SECTIONS.items():

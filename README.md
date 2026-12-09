@@ -403,10 +403,9 @@ rommet har vært 5 grader under grensen i 10 minutter. Resten av huset går som 
 
 ### Varsler
 
-Under ⚙ → Varsler velges mottakere etter prioritet, og **Hva som varsles**: kapasitetstrinn, utkobling, sikring,
-måling, sensorer og måleravvik, lader, nattsenk, ukesoppsummering og månedsrapport. Alt logges på siden uansett.
-**Faste varsler i Home Assistant** legger varselet i klokka fra valgt prioritet, og fjerner det når problemet er løst
-(f.eks. «Måling tilbake»). **Faste alarmer på mobil** gjør at alarmer blir liggende på Android til de er løst.
+Varslene sendes med [TTS-soner](https://github.com/Fervere/ha-tts-soner) (se [TTS-soner](#tts-soner)). Under ⚙ → Varsler
+velges mottakere og høyttalere per prioritet, og **Hva som varsles**: kapasitetstrinn, utkobling, sikring, måling,
+sensorer og måleravvik, lader, nattsenk, ukesoppsummering og månedsrapport. Alt logges på siden uansett.
 Rett etter månedsskiftet kommer en **månedsrapport** med trinn, toppdøgn, strømregning, spart med Norgespris og hva
 som brukte mest.
 
@@ -812,7 +811,7 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | Trinngrenser / priser | 2,5,10,15,20 / 170,290,465,715,965,1215 |
 | Komfortplan | 05:00 22°, 08:00 20°, 15:00 22° |
 | Nattsenk / til bilen har fått / senest til | 2° / 10 kWh / 04:30 |
-| Varsler | Ingen mottakere, skript på hvis valgt, skriptet får alle |
+| Varsler | Via TTS-soner, ingen push-mottakere, høyttaler og kvittering ved alarm |
 
 Innstillingene er delt i seksjoner. Ovner, sensorer, lader, bereder og varmepumpe endres med **Konfigurer på nytt**.
 
@@ -825,33 +824,32 @@ har siste varsel med `message`, `priority`, `time` og `unread`.
 Prioritetene er `alarm` (nødstopp, måling borte), `advarsel` (utkobling, nytt trinn, sensor mangler, laderen
 svarer ikke) og `info` (innkobling, lading ferdig, sensor tilbake, nattsenk, ukesoppsummering).
 
-### Mottakere
+### TTS-soner
 
-Under **Konfigurer → Varsler** velger du mottakere fra listen over notify-tjenester (mobiler, Telegram o.l.):
+Varslene sendes med `tts_soner.varsle` fra [TTS-soner](https://github.com/Fervere/ha-tts-soner), som tar seg av push
+til Android og iPhone, høyttalere etter reglene for babyrom, gjester og natt, nattkøen, varselloggen og alarmer som må
+kvitteres. TTS-soner må være installert og satt opp med push-mottakere. Uten TTS-soner vises varslene bare på siden.
 
-| Liste | Får |
+Under **⚙ → Varsler** (eller **Konfigurer → Varsler**):
+
+| Valg | Hva det gjør |
 |---|---|
-| Alle varsler til | info, advarsel og alarm |
-| Advarsel og alarm til | advarsel og alarm |
-| Bare alarm til | alarm |
+| Varsle med TTS-soner | Av og på (også bryteren `switch.effektstyring_varsler_til_tts_soner`) |
+| Send fra | Laveste prioritet som sendes |
+| Push for info / advarsel / alarm til | Mottakerne fra TTS-soner per prioritet. Ingen valgt: ingen push for den prioriteten |
+| Spill på høyttalere | Prioritetene som sendes med `varsle_tts` (advarsler spilles alltid av TTS-soner) |
+| Ignorer søvn og nattkø | Prioritetene som spilles med en gang selv om noen sover |
+| Må kvitteres | Prioritetene som gjentas til noen trykker **Kvitter** eller **Stille**. Samme problem er én alarm (`alarm_id: effektstyring_<gruppe>`) |
+| Kvitter automatisk når problemet er løst | Alarmen kvitteres og push fjernes når f.eks. målingen er tilbake |
+| Gjenta hvert / Gi opp etter | Minutter. Tomt: som i TTS-soner |
+| Høyttalere ved alarm | Som i TTS-soner, alle, etter reglene, valgte alarmhøyttalere eller ingen |
+| Lagre i varselloggen | Prioritetene som lagres i loggen og kalenderne i TTS-soner |
+| Vis type som undertittel | «Effektstyring · Kapasitetstrinn» |
+| Trykk på varselet åpner Effektstyring | Lenke til siden |
+| Knapp «Åpne Effektstyring» | Ekstra knapp i push |
 
-Mobilappen får alarmer med høy prioritet (`priority: high`, `ttl: 0`, `interruption-level: time-sensitive`).
-
-### Eget skript (valgfritt)
-
-Vil du styre varslingen selv, for eksempel til høyttalere eller egne regler for hvem som får hva, velger du et
-**varslingsskript**. Det er en ekstra mottaker ved siden av listene over, og kan slås av med bryteren
-**Bruk varslingsskript** (også på siden under ⚙ → Varsler). Du kan velge hvilken prioritet skriptet skal få fra.
-
-Skriptet kalles med `script.turn_on` og disse variablene (norske og engelske navn, bruk de du vil):
-
-| Felt | Innhold |
-|---|---|
-| `title` | «🚨 Sikring truet» |
-| `message` | «🚨 Sikring truet: 56,2 A. Billading stoppet …» |
-| `priority` / `prioritet` | `info`, `warning`/`advarsel` eller `alarm` |
-| `tts_message` / `tts_melding` | Teksten uten emoji, til høyttalere |
-| `tts` / `varsle_tts` | `true` bare ved alarm (kan slås av med «Høyttaler ved alarm») |
+Tittelen er hendelsen («🚨 Sikring truet»), meldingen er detaljene, og høyttalerne får teksten uten emoji.
+Et problem og «løst»-varselet har samme `tag`, så «løst» erstatter problemet på mobilen.
 
 Alle varsler sendes også som hendelsen `effektstyring_load` med `type: notification`, `title`, `message` og `priority`.
 

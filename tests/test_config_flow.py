@@ -95,7 +95,8 @@ async def test_migrate_groups_to_heaters(hass, calls):
     for key in ("interval", "pause", "heater_mode", "demand", "water_power_w"):
         assert key not in old.options
     assert "notify_service" not in old.options
-    assert "mobile_app_gammel" in old.options["notify_all"]
+    assert "mobile_app_gammel" in old.options["notify_to_info"]
+    assert "notify_all" not in old.options
     assert old.data["house_power"] == "sensor.hus"
 
 
@@ -127,7 +128,7 @@ async def test_options(hass, entry):
     assert entry.runtime_data.option("list_budget_w") == 2500
     assert entry.runtime_data.load.option("max_power") == 8000
     assert entry.options["setback_until"] == "04:15"
-    assert entry.options["notify_all"] == []
+    assert entry.options["notify_to_info"] == []
     # Verdier som styres fra entiteter blir ikke nullstilt
     assert entry.options["charge_mode"] == "on"
 
@@ -352,3 +353,79 @@ async def test_reconfigure_ventilation_suggests_siblings(hass, entry):
     assert suggested["vent_supply"] == "sensor.ahu_tilluft_etter_varmer"
     assert suggested["vent_extract"] == "sensor.ahu_t3_avtrekk"
     assert suggested["vent_filter"] == "binary_sensor.ahu_filteralarm"
+
+
+async def test_migrate_notifications_to_tts_soner(hass, calls):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    old = MockConfigEntry(
+        domain=DOMAIN,
+        title="Effektstyring",
+        version=2,
+        minor_version=3,
+        data={"heaters": A, "house_power": "sensor.hus"},
+        options={
+            "notify_all": ["mobile_app_kv"],
+            "notify_warning": ["notify.mobile_app_jobb"],
+            "notify_alarm": ["mobile_app_kv", "mobile_app_sarah"],
+            "notify_script": "script.smart_varsling_master",
+            "notify_script_enabled": True,
+            "notify_script_min": "info",
+            "notify_script_fields": {"info": {"notify_sarah": True}},
+            "notify_tts_alarm": True,
+            "notify_persistent": "info",
+            "notify_sticky": True,
+        },
+    )
+    old.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(old.entry_id)
+    await hass.async_block_till_done()
+    assert old.minor_version == 4
+    o = old.options
+    assert o["notify_to_info"] == ["mobile_app_kv"]
+    assert o["notify_to_advarsel"] == ["mobile_app_kv", "mobile_app_jobb"]
+    assert o["notify_to_alarm"] == [
+        "mobile_app_kv",
+        "mobile_app_jobb",
+        "mobile_app_sarah",
+    ]
+    assert o["notify_speakers"] == ["alarm"]
+    assert o["notify_ack"] == ["alarm"]
+    for key in (
+        "notify_all",
+        "notify_warning",
+        "notify_alarm",
+        "notify_script",
+        "notify_script_enabled",
+        "notify_script_min",
+        "notify_script_fields",
+        "notify_tts_alarm",
+        "notify_persistent",
+        "notify_sticky",
+    ):
+        assert key not in o
+    assert "notify_min" not in o  # mottakerlistene var i bruk
+
+
+async def test_migrate_script_only_keeps_min_priority(hass, calls):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    old = MockConfigEntry(
+        domain=DOMAIN,
+        title="Effektstyring",
+        version=2,
+        minor_version=3,
+        data={"heaters": A, "house_power": "sensor.hus"},
+        options={
+            "notify_script": "script.min",
+            "notify_script_min": "advarsel",
+            "notify_tts_alarm": False,
+        },
+    )
+    old.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(old.entry_id)
+    await hass.async_block_till_done()
+    assert old.options["notify_min"] == "advarsel"
+    assert old.options["notify_speakers"] == []
+    assert old.options["notify_ack"] == []
+    assert old.options["notify_to_alarm"] == []

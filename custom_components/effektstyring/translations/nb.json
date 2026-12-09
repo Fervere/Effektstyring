@@ -447,32 +447,46 @@
           "notify": {
             "name": "Varsler",
             "data": {
-              "notify_all": "Alle varsler til",
-              "notify_warning": "Advarsel og alarm til",
-              "notify_alarm": "Bare alarm til",
-              "notify_script_enabled": "Bruk varslingsskript",
-              "notify_script": "Varslingsskript (valgfritt)",
-              "notify_script_min": "Skriptet får fra",
-              "notify_tts_alarm": "Høyttaler ved alarm",
+              "notify_enabled": "Varsle med TTS-soner",
+              "notify_min": "Send fra",
+              "notify_to_info": "Push for info til",
+              "notify_to_advarsel": "Push for advarsel til",
+              "notify_to_alarm": "Push for alarm til",
+              "notify_speakers": "Spill på høyttalere",
+              "notify_ignore_sleep": "Ignorer søvn og nattkø",
+              "notify_ack": "Må kvitteres",
+              "notify_auto_ack": "Kvitter automatisk når problemet er løst",
+              "notify_repeat": "Gjenta hvert",
+              "notify_max_duration": "Gi opp etter",
+              "notify_alarm_speakers": "Høyttalere ved alarm",
+              "notify_save": "Lagre i varselloggen",
+              "notify_subtitle": "Vis type som undertittel",
+              "notify_link": "Trykk på varselet åpner Effektstyring",
+              "notify_button": "Knapp «Åpne Effektstyring»",
               "notify_kinds": "Hva som varsles",
-              "notify_persistent": "Faste varsler i Home Assistant",
-              "notify_sticky": "Faste alarmer på mobil",
               "stale_check": "Varsle sensorer som ikke har svart på 6 timer"
             },
             "data_description": {
-              "notify_all": "Mobiler og andre notify-tjenester som skal få alt, også info (lading ferdig, ukesoppsummering). Alle varsler vises uansett på Effektstyring-siden.",
-              "notify_warning": "Får advarsler (sensor mangler, nytt kapasitetstrinn) og alarmer, men ikke info.",
-              "notify_alarm": "Får bare alarmer (nødstopp, måling borte). Mobilappen varsler da med høy prioritet.",
-              "notify_script_enabled": "Send også til skriptet under. Kan slås av og på fra siden.",
-              "notify_script": "Ekstra mottaker for ditt eget skript. Får title, message, priority/prioritet (info/advarsel/alarm), tts_message/tts_melding og tts/varsle_tts.",
-              "notify_script_min": "Laveste prioritet som sendes til skriptet.",
-              "notify_tts_alarm": "Sender tts=true (varsle_tts) til skriptet bare ved alarm.",
-              "notify_kinds": "Gjelder mobiler, notify-tjenester, skript og faste varsler. Alt vises fortsatt i loggen på siden.",
-              "notify_persistent": "Varsel i Home Assistant (klokka) fra denne prioriteten. Blir liggende til problemet er løst, f.eks. til målingen er tilbake.",
-              "notify_sticky": "Alarmer blir liggende på Android til problemet er løst, og fjernes da automatisk.",
+              "notify_enabled": "Av: varslene vises bare på siden. Kan også slås av og på med bryteren «Varsler til TTS-soner».",
+              "notify_min": "Laveste prioritet som sendes til TTS-soner.",
+              "notify_to_info": "Push-mottakere fra TTS-soner for info (innkobling, lading ferdig, ukesoppsummering). Ingen valgt: ingen push, men høyttalere og logg virker.",
+              "notify_to_advarsel": "For advarsler (utkobling, nytt kapasitetstrinn, sensor mangler).",
+              "notify_to_alarm": "For alarmer (nødstopp, måling borte, brann). TTS-soner sender dem med høyeste viktighet på Android og iPhone.",
+              "notify_speakers": "Sender varsle_tts. Advarsler spilles alltid av TTS-soner, og alarmer etter valget for alarm der.",
+              "notify_ignore_sleep": "Spilles med en gang selv om noen sover, i stedet for å vente i nattkøen.",
+              "notify_ack": "Gjentas til noen trykker Kvitter (eller Stille) i varselet, på dashbordet eller med tts_soner.kvitter. Samme problem er én alarm.",
+              "notify_auto_ack": "Alarmen kvitteres og push fjernes når Effektstyring melder at problemet er løst, f.eks. når målingen er tilbake.",
+              "notify_repeat": "Minutter mellom gjentakelsene. Tomt: som i TTS-soner.",
+              "notify_max_duration": "Minutter før en alarm som ikke er kvittert, gis opp. 0 = aldri. Tomt: som i TTS-soner.",
+              "notify_alarm_speakers": "Hvilke høyttalere en alarm spilles på. Standard: som i TTS-soner.",
+              "notify_save": "Lagres i varselloggen og kalenderne i TTS-soner.",
+              "notify_subtitle": "For eksempel «Effektstyring · Kapasitetstrinn».",
+              "notify_link": "Åpner Effektstyring-siden i appen.",
+              "notify_button": "Ekstra knapp i push. Alarmer som må kvitteres, har allerede Kvitter og Stille (Android viser høyst 3 knapper).",
+              "notify_kinds": "Gjelder alt som sendes til TTS-soner. Alt vises fortsatt i loggen på siden.",
               "stale_check": "Temperatur- og effektsensorer som ikke har meldt noe på 6 timer, regnes som borte i sensoralarmen. Dører og røykvarslere sjekkes bare for «utilgjengelig»."
             },
-            "description": "Alle varsler vises på siden. Her velger du hvem som får hva på mobilen, hvilke typer som sendes, og om alarmer skal bli liggende til problemet er løst."
+            "description": "Varslene sendes med TTS-soner (tts_soner.varsle): push, høyttalere etter reglene der, nattkø, varselloggen og alarmer som må kvitteres. Alle varsler vises uansett på siden her."
           },
           "price": {
             "name": "Staten",
@@ -621,14 +635,6 @@
         "door": "Dør eller vindu åpent"
       }
     },
-    "notify_persistent": {
-      "options": {
-        "off": "Av",
-        "info": "Alle",
-        "advarsel": "Advarsler og alarmer",
-        "alarm": "Bare alarmer"
-      }
-    },
     "agreement": {
       "options": {
         "norgespris": "Norgespris",
@@ -652,6 +658,22 @@
       "options": {
         "normal": "Som vanlig",
         "off": "Av, varm før hjemkomst"
+      }
+    },
+    "notify_level": {
+      "options": {
+        "info": "Info",
+        "advarsel": "Advarsel",
+        "alarm": "Alarm"
+      }
+    },
+    "notify_alarm_speakers": {
+      "options": {
+        "standard": "Som i TTS-soner",
+        "alle": "Alle høyttalere",
+        "regler": "Etter reglene",
+        "valgte": "Valgte alarmhøyttalere",
+        "av": "Ingen"
       }
     }
   },
@@ -886,9 +908,6 @@
       "setback": {
         "name": "Nattsenk under lading"
       },
-      "notify_script": {
-        "name": "Bruk varslingsskript"
-      },
       "vacation": {
         "name": "Ferie"
       },
@@ -906,6 +925,9 @@
       },
       "auto_shed": {
         "name": "Automatikk laststyring"
+      },
+      "notify": {
+        "name": "Varsler til TTS-soner"
       }
     },
     "select": {

@@ -32,7 +32,6 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     HEATER_CONTROLS,
-    NOTIFY_PRIORITIES,
     OPT_AGREEMENT,
     OPT_BATTERY_AUTO,
     OPT_BATTERY_KWH,
@@ -47,8 +46,6 @@ from .const import (
     OPT_HEATER_CONTROL,
     OPT_LIST_FIXED_COUNTS,
     OPT_NORGES_CAP,
-    OPT_NOTIFY_SCRIPT,
-    OPT_SCRIPT_FIELDS,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
     OPT_SUPPLIER_NAME,
@@ -68,7 +65,7 @@ from .const import (
 from .controller import LOSS_MIN_N
 from .forecast import MIN_DAYS as FORECAST_MIN_DAYS
 from .forecast import day_peaks
-from .notify import AUTO_FIELDS, notify_services
+from .notify import receiver_name, tts_available, tts_receivers
 from .prices import as_info
 from .tariff import parse_numbers
 from .water_plan import profile, profile_days
@@ -128,7 +125,6 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_forget)
     websocket_api.async_register_command(hass, ws_vacation)
     websocket_api.async_register_command(hass, ws_heater_control)
-    websocket_api.async_register_command(hass, ws_script_fields)
 
 
 def _clock(value: Any) -> str:
@@ -250,11 +246,14 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
     current = {**DEFAULTS, **entry.options}
     values = {f["key"]: current.get(f["key"]) for s in sections for f in s["fields"]}
     chosen = [n for k in NOTIFY_LISTS for n in _notify_list(values.get(k))]
+    receivers = [*tts_receivers(hass), *(n for n in chosen if n)]
     return {
         "sections": sections,
         "values": values,
-        "notify_services": sorted({*notify_services(hass), *chosen}),
-        "scripts": sorted(hass.states.async_entity_ids("script")),
+        "receivers": [
+            {"id": r, "name": receiver_name(r)} for r in dict.fromkeys(receivers)
+        ],
+        "tts_soner": tts_available(hass),
     }
 
 
@@ -1245,79 +1244,6 @@ def ws_set_option(
     options = {**entry.options, msg["key"]: value}
     hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], {"value": value})
-
-
-def _field_info(name: str, field: dict[str, Any]) -> dict[str, Any]:
-    """Et skriptfelt slik siden trenger det: type, valg og standardverdi."""
-    sel = field.get("selector") or {}
-    kind = next(iter(sel), "text") if isinstance(sel, dict) else "text"
-    info: dict[str, Any] = {
-        "name": name,
-        "label": field.get("name") or name,
-        "kind": kind if kind in ("boolean", "select", "number") else "text",
-        "default": field.get("default"),
-        "auto": name in AUTO_FIELDS,
-    }
-    if kind == "select":
-        options = (sel.get("select") or {}).get("options") or []
-        info["options"] = [
-            o.get("value") if isinstance(o, dict) else o for o in options
-        ]
-    return info
-
-
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): f"{DOMAIN}/script_fields",
-        vol.Required("entry_id"): str,
-        vol.Optional("script"): str,
-        vol.Optional("values"): dict,
-    }
-)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_script_fields(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
-) -> None:
-    """Feltene varslingsskriptet tar imot, og valgene per nivå (lagres med values)."""
-    entry = hass.config_entries.async_get_entry(msg["entry_id"])
-    if (
-        entry is None
-        or entry.domain != DOMAIN
-        or entry.state is not ConfigEntryState.LOADED
-    ):
-        connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
-        return
-    notifier = entry.runtime_data.load.notifier
-    script = msg.get("script") or str(entry.options.get(OPT_NOTIFY_SCRIPT) or "")
-    fields = await notifier.async_script_fields(script) if script else None
-    if fields is None:
-        connection.send_result(msg["id"], {"script": script, "fields": None})
-        return
-    if "values" in msg:
-        # Bare kjente nivåer og felt, og bare enkle verdier
-        clean: dict[str, dict[str, Any]] = {}
-        for level, chosen in (msg["values"] or {}).items():
-            if level not in NOTIFY_PRIORITIES or not isinstance(chosen, dict):
-                continue
-            clean[level] = {
-                k: v
-                for k, v in chosen.items()
-                if k in fields
-                and k not in AUTO_FIELDS
-                and isinstance(v, (str, int, float, bool))
-            }
-        hass.config_entries.async_update_entry(
-            entry, options={**entry.options, OPT_SCRIPT_FIELDS: clean}
-        )
-    connection.send_result(
-        msg["id"],
-        {
-            "script": script,
-            "fields": [_field_info(k, v) for k, v in fields.items()],
-            "values": entry.options.get(OPT_SCRIPT_FIELDS) or {},
-        },
-    )
 
 
 def _when(value: Any) -> datetime | None:

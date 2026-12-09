@@ -1,7 +1,7 @@
-"""Varsler: logg på siden, mobiler/notify-tjenester og valgfritt skript.
+"""Varsler: logg på siden og utsending med TTS-soner (tts_soner.varsle).
 
-Alle varsler lagres i loggen (vises på siden) uansett hvilke mottakere som er
-valgt. Mottakere velges i tre lister etter laveste prioritet.
+Alle varsler lagres i loggen (vises på siden) uansett hva som er valgt. Push,
+høyttalere, nattkø, alarmer som må kvitteres og varselloggen tas av TTS-soner.
 """
 
 from __future__ import annotations
@@ -11,22 +11,30 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.helpers.service import async_get_all_descriptions
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
-    OPT_NOTIFY_ALARM,
-    OPT_NOTIFY_ALL,
+    NOTIFY_PRIORITIES,
+    NOTIFY_RECEIVERS,
+    OPT_NOTIFY_ACK,
+    OPT_NOTIFY_ALARM_SPEAKERS,
+    OPT_NOTIFY_AUTO_ACK,
+    OPT_NOTIFY_BUTTON,
+    OPT_NOTIFY_ENABLED,
+    OPT_NOTIFY_IGNORE_SLEEP,
     OPT_NOTIFY_KINDS,
-    OPT_NOTIFY_PERSISTENT,
-    OPT_NOTIFY_SCRIPT,
-    OPT_NOTIFY_STICKY,
-    OPT_NOTIFY_TTS,
-    OPT_NOTIFY_WARNING,
-    OPT_SCRIPT_ENABLED,
-    OPT_SCRIPT_FIELDS,
-    OPT_SCRIPT_MIN,
+    OPT_NOTIFY_LINK,
+    OPT_NOTIFY_MAX,
+    OPT_NOTIFY_MIN,
+    OPT_NOTIFY_REPEAT,
+    OPT_NOTIFY_SAVE,
+    OPT_NOTIFY_SPEAKERS,
+    OPT_NOTIFY_SUBTITLE,
+    PANEL_URL,
+    TTS_DOMAIN,
 )
 
 if TYPE_CHECKING:
@@ -34,16 +42,21 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-PRIORITIES = ["info", "advarsel", "alarm"]
-ENGLISH = {"info": "info", "advarsel": "warning", "alarm": "alarm"}
+PRIORITIES = NOTIFY_PRIORITIES
 LOG_SIZE = 50
-# Felt Effektstyring fyller selv når skriptet har dem
-AUTO_FIELDS = {
-    "message",
-    "title",
-    "tts_melding",
-    "tts_message",
-    "tag",
+PAGE = f"/{PANEL_URL}"
+# Undertittel i push etter hva som har skjedd
+KIND_NAMES = {
+    "tier": "Kapasitetstrinn",
+    "shed": "Utkobling",
+    "fuse": "Sikring",
+    "meter": "Måling",
+    "sensor": "Sensorer",
+    "charger": "Lader",
+    "comfort": "Komfort",
+    "week": "Ukesoppsummering",
+    "month": "Månedsoppsummering",
+    "door": "Dør og vindu",
 }
 
 
@@ -66,19 +79,49 @@ def _plain(text: str) -> str:
     return re.sub(r"^[^\wÆØÅæøå]+", "", text).strip()
 
 
-def _service_list(value: Any) -> list[str]:
+def receiver_list(value: Any) -> list[str]:
+    """Mottakere som `mobile_app_x` (uten «notify.» foran)."""
     if not value:
         return []
     if isinstance(value, str):
-        value = [v for v in value.replace(";", ",").split(",") if v.strip()]
-    names = []
+        value = value.replace(";", ",").split(",")
+    names: list[str] = []
     for item in value:
-        name = str(item).strip()
-        if name.startswith("notify."):
-            name = name.removeprefix("notify.")
-        if name:
+        name = str(item).strip().removeprefix("notify.")
+        if name and name not in names:
             names.append(name)
     return names
+
+
+def receiver_name(receiver: str) -> str:
+    """`mobile_app_kjell_vegar_mobil` -> `Kjell vegar mobil` (som i TTS-soner)."""
+    name = receiver.removeprefix("mobile_app_").replace("_", " ").strip()
+    return name[:1].upper() + name[1:] if name else receiver
+
+
+def _tts_entry(hass: HomeAssistant) -> Any:
+    for entry in hass.config_entries.async_entries(TTS_DOMAIN):
+        if entry.state is ConfigEntryState.LOADED:
+            return entry
+    return None
+
+
+def tts_available(hass: HomeAssistant) -> bool:
+    """TTS-soner er satt opp og har handlingen varsle."""
+    return hass.services.has_service(TTS_DOMAIN, "varsle")
+
+
+def tts_receivers(hass: HomeAssistant) -> list[str]:
+    """Push-mottakerne som er satt opp i TTS-soner."""
+    entry = _tts_entry(hass)
+    if entry is None:
+        return []
+    return receiver_list({**entry.data, **entry.options}.get("mottakere"))
+
+
+def alarm_id(group: str) -> str:
+    """Samme problem har samme alarm i TTS-soner (erstattes og kvitteres samlet)."""
+    return f"{DOMAIN}_{group}"
 
 
 class Notifier:
@@ -89,9 +132,8 @@ class Notifier:
         self.load = load
         self.hass = load.hass
         self.log: deque[dict[str, Any]] = deque(maxlen=LOG_SIZE)
-        # Feltene hvert skript tar imot, lest fra Home Assistant
-        self.script_fields: dict[str, dict[str, Any]] = {}
         self._next_id = 1
+        self._missing_warned = False
 
     # ------------------------------------------------------------------ lagring
 
@@ -125,20 +167,24 @@ class Notifier:
         for item in self.log:
             item["read"] = True
 
-    # ------------------------------------------------------------------ mottakere
+    # ------------------------------------------------------------------ valg
 
-    def targets(self) -> dict[str, str]:
-        """notify-tjeneste -> laveste prioritet den skal ha."""
-        option = self.load.option
-        result: dict[str, str] = {}
-        for key, minimum in (
-            (OPT_NOTIFY_ALARM, "alarm"),
-            (OPT_NOTIFY_WARNING, "advarsel"),
-            (OPT_NOTIFY_ALL, "info"),
-        ):
-            for name in _service_list(option(key)):
-                result[name] = minimum  # lavere grense vinner (alle står sist)
-        return result
+    def _levels(self, key: str) -> list[str]:
+        value = self.load.option(key)
+        return [p for p in (value or []) if p in PRIORITIES]
+
+    def receivers(self, priority: str) -> list[str]:
+        """Push-mottakere for prioriteten."""
+        return receiver_list(self.load.option(NOTIFY_RECEIVERS[priority]))
+
+    @staticmethod
+    def _minutes(value: Any) -> float | None:
+        if value in (None, ""):
+            return None
+        try:
+            return max(float(value), 0.0)
+        except TypeError, ValueError:
+            return None
 
     # ------------------------------------------------------------------ sending
 
@@ -151,11 +197,11 @@ class Notifier:
         group: str | None = None,
         resolves: bool = False,
     ) -> None:
-        """Logg, send hendelse og varsle mottakerne.
+        """Logg, send hendelse og varsle med TTS-soner.
 
         kind velger om varselet sendes ut (alt logges på siden). group knytter
-        et problem og «løst»-varselet sammen: et faste varsel fjernes når
-        problemet er løst.
+        et problem og «løst»-varselet sammen: samme tag i push, og en alarm som
+        må kvitteres, kvitteres når problemet er løst.
         """
         priority = priority or priority_of(title)
         entry = {
@@ -171,186 +217,85 @@ class Notifier:
         self.load._event(
             "notification", title=title, message=message, priority=priority
         )
-        calls: list[tuple[str, str, dict[str, Any]]] = []
-        kinds = self.load.option(OPT_NOTIFY_KINDS)
+        option = self.load.option
+        kinds = option(OPT_NOTIFY_KINDS)
         wanted = kind is None or kinds is None or kind in kinds
         group = group or kind
-        sticky = bool(self.load.option(OPT_NOTIFY_STICKY))
-        calls += self._persistent(title, message, priority, group, resolves, wanted)
-        if resolves and sticky and group:
-            # Fjern et fast alarmvarsel på mobilen
-            for name in self.targets():
-                if name.startswith("mobile_app_") and self.hass.services.has_service(
-                    "notify", name
-                ):
-                    calls.append(
-                        (
-                            "notify",
-                            name,
-                            {
-                                "message": "clear_notification",
-                                "data": {"tag": f"{DOMAIN}_{group}"},
-                            },
-                        )
-                    )
-        for name, minimum in self.targets().items() if wanted else ():
-            if rank(priority) < rank(minimum):
-                continue
-            if not self.hass.services.has_service("notify", name):
-                _LOGGER.warning("Fant ikke varslingstjenesten notify.%s", name)
-                continue
-            data: dict[str, Any] = {"title": title, "message": message}
-            if name.startswith("mobile_app_"):
-                data["data"] = self._mobile_data(priority)
-                if priority == "alarm" and sticky and group:
-                    # Android: blir liggende til problemet er løst
-                    data["data"].update(
-                        {
-                            "sticky": "true",
-                            "persistent": True,
-                            "tag": f"{DOMAIN}_{group}",
-                        }
-                    )
-            calls.append(("notify", name, data))
-        if wanted and (script := self._script_call(title, message, priority, group)):
-            calls.append(script)
-        for domain, service, data in calls:
-            self.load.entry.async_create_background_task(
-                self.hass, self._call(domain, service, data), f"{DOMAIN} varsel"
-            )
+        calls: list[tuple[str, dict[str, Any]]] = []
+        if option(OPT_NOTIFY_ENABLED):
+            if resolves and group and option(OPT_NOTIFY_AUTO_ACK):
+                calls.append(("kvitter", {"alarm_id": alarm_id(group)}))
+            if wanted and rank(priority) >= rank(str(option(OPT_NOTIFY_MIN))):
+                calls.append(
+                    ("varsle", self.varsle_data(title, message, priority, kind, group))
+                )
+        if calls:
+            if tts_available(self.hass):
+                self._missing_warned = False
+                self.load.entry.async_create_background_task(
+                    self.hass, self._run(calls), f"{DOMAIN} varsel"
+                )
+            elif not self._missing_warned:
+                self._missing_warned = True
+                _LOGGER.warning(
+                    "TTS-soner er ikke satt opp: varsler vises bare på siden"
+                )
         self.load._notify()
         self.load._save()
 
-    def _persistent(
+    def varsle_data(
         self,
         title: str,
         message: str,
         priority: str,
-        group: str | None,
-        resolves: bool,
-        wanted: bool,
-    ) -> list[tuple[str, str, dict[str, Any]]]:
-        """Faste varsler i Home Assistant (klokka), ett per gruppe."""
-        level = str(self.load.option(OPT_NOTIFY_PERSISTENT) or "off")
-        if level == "off":
-            return []
-        notification_id = f"{DOMAIN}_{self.load.entry.entry_id}_{group or 'info'}"
-        if resolves:
-            return [
-                (
-                    "persistent_notification",
-                    "dismiss",
-                    {"notification_id": notification_id},
-                )
-            ]
-        if not wanted or rank(priority) < rank(level):
-            return []
-        return [
-            (
-                "persistent_notification",
-                "create",
-                {
-                    "notification_id": notification_id,
-                    "title": f"Effektstyring: {_plain(title)}",
-                    "message": message,
-                },
-            )
-        ]
-
-    @staticmethod
-    def _mobile_data(priority: str) -> dict[str, Any]:
-        """Viktighet i Home Assistant-appen (Android og iPhone)."""
-        if priority == "alarm":
-            return {
-                "priority": "high",
-                "ttl": 0,
-                "push": {"interruption-level": "time-sensitive"},
-                "tag": f"{DOMAIN}_alarm",
-            }
-        if priority == "advarsel":
-            return {
-                "push": {"interruption-level": "active"},
-                "tag": f"{DOMAIN}_warning",
-            }
-        return {"push": {"interruption-level": "passive"}}
-
-    async def async_script_fields(self, script: str) -> dict[str, Any] | None:
-        """Feltene skriptet tar imot (fra Home Assistants beskrivelse)."""
-        if not script.startswith("script."):
-            return None
-        descriptions = await async_get_all_descriptions(self.hass)
-        info = descriptions.get("script", {}).get(script.removeprefix("script."))
-        if info is None:
-            return None
-        fields = dict(info.get("fields") or {})
-        self.script_fields[script] = fields
-        return fields
-
-    async def _fetch_fields(self, script: str) -> None:
-        """Hent feltene i bakgrunnen. Feiler det (f.eks. en annen integrasjons
-        tjenestebeskrivelse), sendes varselet uten dem og det prøves neste gang."""
-        try:
-            await self.async_script_fields(script)
-        except Exception as err:  # noqa: BLE001 - bare et hjelpemiddel
-            _LOGGER.debug("Kunne ikke lese feltene til %s: %s", script, err)
-
-    def _script_call(
-        self, title: str, message: str, priority: str, group: str | None = None
-    ) -> tuple[str, str, dict[str, Any]] | None:
+        kind: str | None = None,
+        group: str | None = None,
+    ) -> dict[str, Any]:
+        """Feltene til tts_soner.varsle etter valgene for prioriteten."""
         option = self.load.option
-        script = str(option(OPT_NOTIFY_SCRIPT) or "").strip()
-        if not script.startswith("script.") or not option(OPT_SCRIPT_ENABLED):
-            return None
-        if rank(priority) < rank(str(option(OPT_SCRIPT_MIN))):
-            return None
-        if self.hass.states.get(script) is None:
-            _LOGGER.warning("Fant ikke varslingsskriptet %s", script)
-            return None
-        spoken = f"{_plain(title)}. {message}"
-        tts = priority == "alarm" and bool(option(OPT_NOTIFY_TTS))
-        # Både norske og engelske feltnavn, så egne skript kan bruke det de vil
-        variables = {
-            "title": title,
-            "message": f"{title}: {message}",
+        receivers = self.receivers(priority)
+        data: dict[str, Any] = {
+            "message": message or title,
+            "tittel": title,
             "prioritet": priority,
-            "priority": ENGLISH[priority],
-            "tts_melding": spoken,
-            "tts_message": spoken,
-            "varsle_tts": tts,
-            "tts": tts,
-            "tag": f"{DOMAIN}_{group or 'info'}",
+            "varsle_tts": priority in self._levels(OPT_NOTIFY_SPEAKERS),
+            "tts_melding": f"{_plain(title)}. {message}" if message else _plain(title),
+            "ignorer_sovn": priority in self._levels(OPT_NOTIFY_IGNORE_SLEEP),
+            "push": bool(receivers),
+            "mottakere": receivers,
+            "lagre": priority in self._levels(OPT_NOTIFY_SAVE),
         }
-        fields = self.script_fields.get(script)
-        if fields is None:
-            # Feltene er ikke lest ennå: hent dem til neste gang
-            self.load.entry.async_create_background_task(
-                self.hass, self._fetch_fields(script), f"{DOMAIN} skriptfelt"
-            )
-        chosen = (option(OPT_SCRIPT_FIELDS) or {}).get(priority) or {}
-        if fields:
-            # Bare det skriptet tar imot: automatiske felt, så valgene per nivå
-            variables = {
-                k: v
-                for k, v in variables.items()
-                if k in fields and (k in AUTO_FIELDS or k not in chosen)
-            }
-            variables.update({k: v for k, v in chosen.items() if k in fields})
-        else:
-            variables.update(chosen)
-        return "script", "turn_on", {"entity_id": script, "variables": variables}
+        if group:
+            # Samme tag: «løst» erstatter problemet på mobilen
+            data["tag"] = f"{DOMAIN}_{group}"
+        if option(OPT_NOTIFY_SUBTITLE):
+            name = KIND_NAMES.get(kind or "")
+            data["undertittel"] = f"Effektstyring · {name}" if name else "Effektstyring"
+        if option(OPT_NOTIFY_LINK):
+            data["url"] = PAGE
+        if option(OPT_NOTIFY_BUTTON):
+            data["knapper"] = [{"tittel": "Åpne Effektstyring", "uri": PAGE}]
+        if priority in self._levels(OPT_NOTIFY_ACK):
+            data["kvittering"] = True
+            if group:
+                data["alarm_id"] = alarm_id(group)
+            if (repeat := self._minutes(option(OPT_NOTIFY_REPEAT))) is not None:
+                data["gjenta_hvert"] = repeat
+            if (longest := self._minutes(option(OPT_NOTIFY_MAX))) is not None:
+                data["maks_varighet"] = longest
+        speakers = str(option(OPT_NOTIFY_ALARM_SPEAKERS) or "standard")
+        if priority == "alarm" and speakers != "standard":
+            data["alarm_hoyttalere"] = speakers
+        return data
 
-    async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
-        try:
-            await self.hass.services.async_call(domain, service, data, blocking=True)
-        except Exception as err:  # noqa: BLE001 - varsling skal aldri stoppe styringen
-            _LOGGER.warning("Varsling via %s.%s feilet: %s", domain, service, err)
-
-
-def notify_services(hass: Any) -> list[str]:
-    """Tilgjengelige notify-tjenester (uten de generelle)."""
-    services = hass.services.async_services().get("notify", {})
-    return sorted(
-        name
-        for name in services
-        if name not in ("send_message", "persistent_notification", "notify")
-    )
+    async def _run(self, calls: list[tuple[str, dict[str, Any]]]) -> None:
+        """Etter hverandre: kvitter først, så kommer «løst» med samme tag."""
+        for service, data in calls:
+            try:
+                await self.hass.services.async_call(
+                    TTS_DOMAIN, service, data, blocking=True
+                )
+            except Exception as err:  # noqa: BLE001 - varsling skal aldri stoppe styringen
+                _LOGGER.warning(
+                    "Varsling via %s.%s feilet: %s", TTS_DOMAIN, service, err
+                )

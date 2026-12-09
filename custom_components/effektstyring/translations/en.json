@@ -447,32 +447,46 @@
           "notify": {
             "name": "Notifications",
             "data": {
-              "notify_all": "All notifications to",
-              "notify_warning": "Warnings and alarms to",
-              "notify_alarm": "Only alarms to",
-              "notify_script_enabled": "Use notification script",
-              "notify_script": "Notification script (optional)",
-              "notify_script_min": "Script gets from",
-              "notify_tts_alarm": "Speakers on alarm",
+              "notify_enabled": "Notify with TTS-soner",
+              "notify_min": "Send from",
+              "notify_to_info": "Push for info to",
+              "notify_to_advarsel": "Push for warnings to",
+              "notify_to_alarm": "Push for alarms to",
+              "notify_speakers": "Play on speakers",
+              "notify_ignore_sleep": "Ignore sleep and night queue",
+              "notify_ack": "Must be acknowledged",
+              "notify_auto_ack": "Acknowledge automatically when solved",
+              "notify_repeat": "Repeat every",
+              "notify_max_duration": "Give up after",
+              "notify_alarm_speakers": "Speakers on alarm",
+              "notify_save": "Save in the notification log",
+              "notify_subtitle": "Show type as subtitle",
+              "notify_link": "Tapping the notification opens Effektstyring",
+              "notify_button": "Button «Open Effektstyring»",
               "notify_kinds": "What to notify",
-              "notify_persistent": "Persistent notifications in Home Assistant",
-              "notify_sticky": "Sticky alarms on mobile",
-              "stale_check": "Alert on sensors silent for 6 hours"
+              "stale_check": "Notify sensors silent for 6 hours"
             },
             "data_description": {
-              "notify_all": "Phones and other notify services that get everything, including info. All notifications are always shown on the Effektstyring page.",
-              "notify_warning": "Get warnings and alarms, not info.",
-              "notify_alarm": "Only alarms (emergency stop, meter lost). Sent with high priority to the mobile app.",
-              "notify_script_enabled": "Also send to the script below. Can be toggled from the page.",
-              "notify_script": "Extra receiver for your own script. Gets title, message, priority, tts_message and tts (plus Norwegian names).",
-              "notify_script_min": "Lowest priority sent to the script.",
-              "notify_tts_alarm": "Sends tts=true to the script only for alarms.",
-              "notify_kinds": "Applies to phones, notify services, scripts and persistent notifications. Everything is still shown in the log on the page.",
-              "notify_persistent": "Notification in Home Assistant (the bell) from this priority. Stays until the problem is solved, e.g. until the meter is back.",
-              "notify_sticky": "Alarms stay on Android until the problem is solved, then they are removed automatically.",
+              "notify_enabled": "Off: notifications are only shown on the page. Can also be toggled with the switch «Notifications to TTS-soner».",
+              "notify_min": "Lowest priority sent to TTS-soner.",
+              "notify_to_info": "Push receivers from TTS-soner for info (restore, charging done, weekly summary). None chosen: no push, but speakers and log still work.",
+              "notify_to_advarsel": "For warnings (shedding, new capacity tier, sensor missing).",
+              "notify_to_alarm": "For alarms (emergency stop, meter lost, fire). TTS-soner sends them with the highest importance on Android and iPhone.",
+              "notify_speakers": "Sends varsle_tts. TTS-soner always plays warnings, and alarms according to its alarm setting.",
+              "notify_ignore_sleep": "Played at once even if someone sleeps, instead of waiting in the night queue.",
+              "notify_ack": "Repeated until someone presses Acknowledge (or Silence) in the notification, on the dashboard or with tts_soner.kvitter. The same problem is one alarm.",
+              "notify_auto_ack": "The alarm is acknowledged and the push removed when Effektstyring reports the problem solved, e.g. when the meter is back.",
+              "notify_repeat": "Minutes between repeats. Empty: as in TTS-soner.",
+              "notify_max_duration": "Minutes before an unacknowledged alarm gives up. 0 = never. Empty: as in TTS-soner.",
+              "notify_alarm_speakers": "Which speakers an alarm plays on. Default: as in TTS-soner.",
+              "notify_save": "Saved in the notification log and calendars of TTS-soner.",
+              "notify_subtitle": "For example «Effektstyring · Capacity tier».",
+              "notify_link": "Opens the Effektstyring page in the app.",
+              "notify_button": "Extra button in the push. Alarms that must be acknowledged already have Acknowledge and Silence (Android shows at most 3 buttons).",
+              "notify_kinds": "Applies to everything sent to TTS-soner. Everything is still shown in the log on the page.",
               "stale_check": "Temperature and power sensors that have not reported for 6 hours count as missing in the sensor alarm. Doors and smoke detectors are only checked for «unavailable»."
             },
-            "description": "All notifications show on the page. Choose who gets what on the phone."
+            "description": "Notifications are sent with TTS-soner (tts_soner.varsle): push, speakers by its rules, night queue, the notification log and alarms that must be acknowledged. All notifications are always shown on this page."
           },
           "price": {
             "name": "Government",
@@ -621,14 +635,6 @@
         "door": "Door or window open"
       }
     },
-    "notify_persistent": {
-      "options": {
-        "off": "Off",
-        "info": "All",
-        "advarsel": "Warnings and alarms",
-        "alarm": "Alarms only"
-      }
-    },
     "agreement": {
       "options": {
         "norgespris": "Norgespris",
@@ -652,6 +658,22 @@
       "options": {
         "normal": "As usual",
         "off": "Off, heat before return"
+      }
+    },
+    "notify_level": {
+      "options": {
+        "info": "Info",
+        "advarsel": "Warning",
+        "alarm": "Alarm"
+      }
+    },
+    "notify_alarm_speakers": {
+      "options": {
+        "standard": "As in TTS-soner",
+        "alle": "All speakers",
+        "regler": "By the rules",
+        "valgte": "Chosen alarm speakers",
+        "av": "None"
       }
     }
   },
@@ -886,9 +908,6 @@
       "setback": {
         "name": "Night setback while charging"
       },
-      "notify_script": {
-        "name": "Use notification script"
-      },
       "vacation": {
         "name": "Vacation"
       },
@@ -906,6 +925,9 @@
       },
       "auto_shed": {
         "name": "Automatic control load shedding"
+      },
+      "notify": {
+        "name": "Notifications to TTS-soner"
       }
     },
     "select": {

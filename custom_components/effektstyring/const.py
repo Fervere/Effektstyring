@@ -69,14 +69,25 @@ OPT_CHEAP_START = "cheap_start"
 OPT_CHEAP_END = "cheap_end"
 OPT_MIN_SOC = "min_soc"
 OPT_CHARGE_MODE = "charge_mode"
-OPT_NOTIFY_SCRIPT = "notify_script"
-OPT_NOTIFY_TTS = "notify_tts_alarm"
-OPT_NOTIFY_ALL = "notify_all"
-OPT_NOTIFY_WARNING = "notify_warning"
-OPT_NOTIFY_ALARM = "notify_alarm"
+# Varsler sendes med tts_soner.varsle (TTS-soner). Mottakere per prioritet.
+TTS_DOMAIN = "tts_soner"
+OPT_NOTIFY_ENABLED = "notify_enabled"
+OPT_NOTIFY_MIN = "notify_min"  # laveste prioritet som sendes
+OPT_NOTIFY_INFO_TO = "notify_to_info"
+OPT_NOTIFY_WARNING_TO = "notify_to_advarsel"
+OPT_NOTIFY_ALARM_TO = "notify_to_alarm"
+OPT_NOTIFY_SPEAKERS = "notify_speakers"  # prioriteter som spilles (varsle_tts)
+OPT_NOTIFY_IGNORE_SLEEP = "notify_ignore_sleep"
+OPT_NOTIFY_ACK = "notify_ack"  # prioriteter som må kvitteres
+OPT_NOTIFY_AUTO_ACK = "notify_auto_ack"  # kvitter når problemet er løst
+OPT_NOTIFY_REPEAT = "notify_repeat"  # minutter, tomt = TTS-soner
+OPT_NOTIFY_MAX = "notify_max_duration"  # minutter, tomt = TTS-soner
+OPT_NOTIFY_ALARM_SPEAKERS = "notify_alarm_speakers"
+OPT_NOTIFY_SAVE = "notify_save"  # prioriteter som lagres i varselloggen
+OPT_NOTIFY_LINK = "notify_link"  # trykk på varselet åpner siden
+OPT_NOTIFY_BUTTON = "notify_button"  # knapp «Åpne Effektstyring»
+OPT_NOTIFY_SUBTITLE = "notify_subtitle"  # varseltypen som undertittel
 OPT_NOTIFY_KINDS = "notify_kinds"
-OPT_NOTIFY_PERSISTENT = "notify_persistent"
-OPT_NOTIFY_STICKY = "notify_sticky"
 OPT_STALE_CHECK = "stale_check"  # varsle sensorer som ikke har svart på 6 timer
 NOTIFY_KINDS = [
     "tier",
@@ -90,11 +101,26 @@ NOTIFY_KINDS = [
     "month",
     "door",
 ]
-PERSISTENT_LEVELS = ["off", "info", "advarsel", "alarm"]
-OPT_SCRIPT_ENABLED = "notify_script_enabled"
-OPT_SCRIPT_MIN = "notify_script_min"
-OPT_SCRIPT_FIELDS = "notify_script_fields"  # {prioritet: {felt: verdi}} til skriptet
 NOTIFY_PRIORITIES = ["info", "advarsel", "alarm"]
+NOTIFY_RECEIVERS = {
+    "info": OPT_NOTIFY_INFO_TO,
+    "advarsel": OPT_NOTIFY_WARNING_TO,
+    "alarm": OPT_NOTIFY_ALARM_TO,
+}
+ALARM_SPEAKER_MODES = ["standard", "alle", "regler", "valgte", "av"]
+# Fra før TTS-soner: script, egne notify-tjenester og faste varsler
+LEGACY_NOTIFY_OPTIONS = (
+    "notify_script",
+    "notify_script_enabled",
+    "notify_script_min",
+    "notify_script_fields",
+    "notify_tts_alarm",
+    "notify_all",
+    "notify_warning",
+    "notify_alarm",
+    "notify_persistent",
+    "notify_sticky",
+)
 
 DEFAULT_FUSE = 50
 NOMINAL_VOLTAGE = 230.0
@@ -115,18 +141,24 @@ DEFAULTS.update(
         OPT_CHEAP_END: 6.0,
         OPT_MIN_SOC: 20.0,
         OPT_CHARGE_MODE: "smart",
-        OPT_NOTIFY_SCRIPT: "",
-        OPT_SCRIPT_FIELDS: {},
-        OPT_NOTIFY_TTS: True,
-        OPT_NOTIFY_ALL: [],
-        OPT_NOTIFY_WARNING: [],
-        OPT_NOTIFY_ALARM: [],
+        OPT_NOTIFY_ENABLED: True,
+        OPT_NOTIFY_MIN: "info",
+        OPT_NOTIFY_INFO_TO: [],
+        OPT_NOTIFY_WARNING_TO: [],
+        OPT_NOTIFY_ALARM_TO: [],
+        OPT_NOTIFY_SPEAKERS: ["alarm"],
+        OPT_NOTIFY_IGNORE_SLEEP: [],
+        OPT_NOTIFY_ACK: ["alarm"],
+        OPT_NOTIFY_AUTO_ACK: True,
+        OPT_NOTIFY_REPEAT: "",
+        OPT_NOTIFY_MAX: "",
+        OPT_NOTIFY_ALARM_SPEAKERS: "standard",
+        OPT_NOTIFY_SAVE: list(NOTIFY_PRIORITIES),
+        OPT_NOTIFY_LINK: True,
+        OPT_NOTIFY_BUTTON: False,
+        OPT_NOTIFY_SUBTITLE: True,
         OPT_NOTIFY_KINDS: list(NOTIFY_KINDS),
         OPT_STALE_CHECK: False,
-        OPT_NOTIFY_PERSISTENT: "off",
-        OPT_NOTIFY_STICKY: False,
-        OPT_SCRIPT_ENABLED: True,
-        OPT_SCRIPT_MIN: "info",
     }
 )
 

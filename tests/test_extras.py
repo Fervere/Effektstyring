@@ -170,7 +170,7 @@ async def full_entry(hass, calls, easee, freezer):
         domain=DOMAIN,
         title="Effektstyring",
         version=2,
-        minor_version=3,
+        minor_version=4,
         data={
             "heaters": [*A, *B],
             "house_power": "sensor.hus",
@@ -191,20 +191,34 @@ async def full_entry(hass, calls, easee, freezer):
             "charge_mode": "on",
             "hour_limit": 0,
             "setback_enabled": True,
-            "notify_all": ["test"],
+            "notify_to_info": ["mobile_app_test"],
+            "notify_to_advarsel": ["mobile_app_test"],
+            "notify_to_alarm": ["mobile_app_test"],
         },
     )
-    messages = []
-
-    async def notify(call):
-        messages.append(call.data)
-
-    hass.services.async_register("notify", "test", notify)
+    messages, acks = tts_soner(hass)
     config.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config.entry_id)
     await hass.async_block_till_done()
     config.messages = messages
+    config.acks = acks
     return config
+
+
+def tts_soner(hass):
+    """Handlingene til TTS-soner: varsle og kvitter."""
+    messages: list[dict] = []
+    acks: list[dict] = []
+
+    async def varsle(call):
+        messages.append(dict(call.data))
+
+    async def kvitter(call):
+        acks.append(dict(call.data))
+
+    hass.services.async_register("tts_soner", "varsle", varsle)
+    hass.services.async_register("tts_soner", "kvitter", kvitter)
+    return messages, acks
 
 
 async def tick(hass, freezer, seconds=10, base=3000, car=0):
@@ -380,7 +394,7 @@ async def test_summary_button_and_stats(hass, full_entry, freezer):
         "button", "press", {"entity_id": f"button.{P}_send_oppsummering"}, blocking=True
     )
     await hass.async_block_till_done()
-    summary = [m for m in full_entry.messages if "Ukesoppsummering" in m["title"]]
+    summary = [m for m in full_entry.messages if "Ukesoppsummering" in m["tittel"]]
     assert summary and "Billading" in summary[-1]["message"]
     stats = hass.states.get(f"sensor.{P}_ukestatistikk").attributes
     assert stats["car_kwh"] > 0.1
@@ -689,11 +703,11 @@ async def test_sensor_alarm_after_grace_and_recovery(hass, full_entry, freezer):
     assert alarm.state == "on"
     assert alarm.attributes["missing"] == ["sensor.soc"]
     assert "Batterinivå" in alarm.attributes["details"][0]["role"]
-    assert any("Sensor mangler" in m["title"] for m in full_entry.messages)
+    assert any("Sensor mangler" in m["tittel"] for m in full_entry.messages)
     hass.states.async_set("sensor.soc", "55", {"unit_of_measurement": "%"})
     await tick(hass, freezer, 15)
     assert state(hass, f"binary_sensor.{P}_sensoralarm") == "off"
-    assert any("Sensor tilbake" in m["title"] for m in full_entry.messages)
+    assert any("Sensor tilbake" in m["tittel"] for m in full_entry.messages)
 
 
 async def test_meter_alarm_after_30_seconds_when_one_remains(hass, full_entry, freezer):
@@ -731,41 +745,36 @@ async def test_water_power_missing_waits_before_off(hass, full_entry, freezer):
 # ------------------------------------------------------------------ varsling
 
 
-async def test_notification_script_is_optional_receiver(hass, full_entry, freezer):
-    got = []
-
-    async def script(call):
-        got.append(dict(call.data))
-
-    hass.services.async_register("script", "turn_on", script)
-    hass.states.async_set("script.min_varsling", "off")
-    hass.config_entries.async_update_entry(
-        full_entry,
-        options={**full_entry.options, "notify_script": "script.min_varsling"},
-    )
-    await hass.async_block_till_done()
+async def test_notification_goes_to_tts_soner(hass, full_entry):
     load = full_entry.runtime_data.load
     full_entry.messages.clear()
-    load._send("🚨 Sikring truet", "56 A.")
-    load._send("🔥 Trinn 1: laster koblet ut", "Stue.")
-    load._send("✅ Normal last", "Trinn 1 inn.")
+    load._send("🚨 Sikring truet", "56 A.", kind="fuse")
+    load._send("🔥 Trinn 1: laster koblet ut", "Stue.", kind="shed")
+    load._send("✅ Normal last", "Trinn 1 inn.", kind="shed")
     await hass.async_block_till_done()
-    assert [g["variables"]["prioritet"] for g in got] == ["alarm", "advarsel", "info"]
-    assert [g["variables"]["priority"] for g in got] == ["alarm", "warning", "info"]
-    alarm = got[0]["variables"]
-    assert got[0]["entity_id"] == "script.min_varsling"
-    assert alarm["varsle_tts"] is True and alarm["tts"] is True
-    assert alarm["tts_melding"] == alarm["tts_message"] == "Sikring truet. 56 A."
-    assert alarm["title"] == "🚨 Sikring truet"
-    assert got[1]["variables"]["varsle_tts"] is False
-    # Skriptet er en ekstra mottaker: den gamle tjenesten får fortsatt alt
-    assert len(full_entry.messages) == 3
+    got = full_entry.messages
+    assert [m["prioritet"] for m in got] == ["alarm", "advarsel", "info"]
+    alarm = got[0]
+    assert alarm["tittel"] == "🚨 Sikring truet"
+    assert alarm["message"] == "56 A."
+    assert alarm["tts_melding"] == "Sikring truet. 56 A."
+    assert alarm["varsle_tts"] is True and got[1]["varsle_tts"] is False
+    assert alarm["mottakere"] == ["mobile_app_test"] and alarm["push"] is True
+    # Alarmer må kvitteres som standard, ett problem er én alarm
+    assert alarm["kvittering"] is True
+    assert alarm["alarm_id"] == "effektstyring_fuse"
+    assert alarm["tag"] == "effektstyring_fuse"
+    assert "kvittering" not in got[1]
+    assert alarm["undertittel"] == "Effektstyring · Sikring"
+    assert alarm["url"] == "/effektstyring"
+    assert "knapper" not in alarm and "alarm_hoyttalere" not in alarm
+    assert alarm["lagre"] is True and alarm["ignorer_sovn"] is False
 
-    # Slått av med bryteren: skriptet får ingenting, siden har fortsatt loggen
+    # Slått av med bryteren: TTS-soner får ingenting, siden har fortsatt loggen
     await hass.services.async_call(
         "switch",
         "turn_off",
-        {"entity_id": f"switch.{P}_bruk_varslingsskript"},
+        {"entity_id": f"switch.{P}_varsler_til_tts_soner"},
         blocking=True,
     )
     got.clear()
@@ -774,132 +783,76 @@ async def test_notification_script_is_optional_receiver(hass, full_entry, freeze
     assert got == []
     assert load.notifier.latest["message"] == "57 A."
 
-    # Laveste prioritet for skriptet
+    # Laveste prioritet
     hass.config_entries.async_update_entry(
         full_entry,
         options={
             **full_entry.options,
-            "notify_script_enabled": True,
-            "notify_script_min": "advarsel",
+            "notify_enabled": True,
+            "notify_min": "advarsel",
         },
     )
     load._send("✅ Normal last", "Inn.")
     load._send("⚠️ Sensor mangler", "Lader.")
     await hass.async_block_till_done()
-    assert [g["variables"]["prioritet"] for g in got] == ["advarsel"]
+    assert [m["prioritet"] for m in got] == ["advarsel"]
 
 
-async def test_notification_script_fields_per_level(
-    hass, full_entry, hass_ws_client, monkeypatch
-):
-    """Skriptets egne felt: valg per nivå, melding og tag fylles inn selv."""
-    got = []
-
-    async def script(call):
-        got.append(dict(call.data))
-
-    hass.services.async_register("script", "turn_on", script)
-    hass.states.async_set("script.smart_varsling", "off")
-    fields = {
-        "message": {"name": "Melding", "selector": {"text": {}}},
-        "notify_kjellvegar": {
-            "name": "KV",
-            "default": True,
-            "selector": {"boolean": {}},
-        },
-        "notify_sarah": {"name": "Sarah", "default": True, "selector": {"boolean": {}}},
-        "varsle_tts": {"name": "Høyttaler", "selector": {"boolean": {}}},
-        "prioritet": {
-            "name": "Prioritet",
-            "selector": {"select": {"options": ["info", "advarsel", "alarm"]}},
-        },
-        "tag": {"name": "Tag", "selector": {"text": {}}},
-    }
-
-    async def descriptions(_hass):
-        return {"script": {"smart_varsling": {"fields": fields}}}
-
-    monkeypatch.setattr(
-        "custom_components.effektstyring.notify.async_get_all_descriptions",
-        descriptions,
-    )
-    hass.config_entries.async_update_entry(
-        full_entry,
-        options={**full_entry.options, "notify_script": "script.smart_varsling"},
-    )
-    await hass.async_block_till_done()
-    client = await hass_ws_client(hass)
-    await client.send_json_auto_id(
-        {"type": f"{DOMAIN}/script_fields", "entry_id": full_entry.entry_id}
-    )
-    result = (await client.receive_json())["result"]
-    names = {f["name"]: f for f in result["fields"]}
-    assert names["message"]["auto"] and names["tag"]["auto"]
-    assert names["notify_sarah"]["kind"] == "boolean"
-    assert names["prioritet"]["options"] == ["info", "advarsel", "alarm"]
-    # Sarah bare ved alarm, høyttaler ved advarsel og alarm; ukjente felt kastes
-    await client.send_json_auto_id(
-        {
-            "type": f"{DOMAIN}/script_fields",
-            "entry_id": full_entry.entry_id,
-            "values": {
-                "info": {"notify_sarah": False, "ukjent": 1},
-                "advarsel": {"notify_sarah": False, "varsle_tts": True},
-                "alarm": {"notify_sarah": True, "varsle_tts": True},
-                "tull": {"notify_sarah": True},
-            },
-        }
-    )
-    result = (await client.receive_json())["result"]
-    assert set(result["values"]) == {"info", "advarsel", "alarm"}
-    assert "ukjent" not in result["values"]["info"]
-    load = full_entry.runtime_data.load
-    load._send("🔥 Trinn 1: laster koblet ut", "Stue.", group="shed")
-    load._send("✅ Normal last", "Trinn 1 inn.")
-    await hass.async_block_till_done()
-    warn, info = got[0]["variables"], got[1]["variables"]
-    assert warn["notify_sarah"] is False and warn["varsle_tts"] is True
-    assert warn["prioritet"] == "advarsel"
-    assert warn["tag"] == f"{DOMAIN}_shed"
-    assert warn["message"].endswith("Stue.")
-    # Bare felt skriptet har: ingen «priority», «tts» eller «title»
-    assert "priority" not in warn and "title" not in warn and "tts" not in warn
-    assert info["notify_sarah"] is False and info["varsle_tts"] is False
-
-
-async def test_notification_receivers_by_priority(hass, full_entry):
-    got: dict[str, list] = {"a": [], "b": [], "mobile_app_c": []}
-    for name, items in got.items():
-
-        async def handler(call, items=items):
-            items.append(dict(call.data))
-
-        hass.services.async_register("notify", name, handler)
+async def test_notification_choices_per_priority(hass, full_entry):
     hass.config_entries.async_update_entry(
         full_entry,
         options={
             **full_entry.options,
-            "notify_all": ["a"],
-            "notify_warning": ["notify.b"],
-            "notify_alarm": ["mobile_app_c", "mangler"],
+            "notify_to_info": [],
+            "notify_to_advarsel": ["notify.mobile_app_b"],
+            "notify_to_alarm": ["mobile_app_b", "mobile_app_c"],
+            "notify_speakers": ["advarsel", "alarm"],
+            "notify_ignore_sleep": ["alarm"],
+            "notify_ack": ["advarsel", "alarm"],
+            "notify_repeat": 3,
+            "notify_max_duration": 0,
+            "notify_alarm_speakers": "valgte",
+            "notify_save": ["advarsel", "alarm"],
+            "notify_subtitle": False,
+            "notify_link": False,
+            "notify_button": True,
         },
     )
     load = full_entry.runtime_data.load
     full_entry.messages.clear()
     load._send("✅ Lading ferdig", "80 %.")
-    load._send("⚠️ Sensor mangler", "Lader.")
+    load._send("⚠️ Sensor mangler", "Lader.", group="sensor_x")
     load._send("🚨 Nødstopp", "Over sikringen.")
     await hass.async_block_till_done()
-    assert [m["title"] for m in got["a"]] == [
-        "✅ Lading ferdig",
-        "⚠️ Sensor mangler",
-        "🚨 Nødstopp",
+    info, warn, alarm = full_entry.messages
+    assert info["push"] is False and info["mottakere"] == []
+    assert info["lagre"] is False and info["varsle_tts"] is False
+    assert warn["mottakere"] == ["mobile_app_b"] and warn["push"] is True
+    assert warn["varsle_tts"] is True and warn["ignorer_sovn"] is False
+    assert warn["kvittering"] is True and warn["alarm_id"] == "effektstyring_sensor_x"
+    assert warn["gjenta_hvert"] == 3 and warn["maks_varighet"] == 0
+    assert "alarm_hoyttalere" not in warn
+    assert alarm["mottakere"] == ["mobile_app_b", "mobile_app_c"]
+    assert alarm["ignorer_sovn"] is True
+    assert alarm["alarm_hoyttalere"] == "valgte"
+    # Uten gruppe: TTS-soner lager egen alarm-id og tag
+    assert (
+        alarm["kvittering"] is True and "alarm_id" not in alarm and "tag" not in alarm
+    )
+    assert alarm["knapper"] == [
+        {"tittel": "Åpne Effektstyring", "uri": "/effektstyring"}
     ]
-    assert [m["title"] for m in got["b"]] == ["⚠️ Sensor mangler", "🚨 Nødstopp"]
-    assert [m["title"] for m in got["mobile_app_c"]] == ["🚨 Nødstopp"]
-    assert got["mobile_app_c"][0]["data"]["priority"] == "high"
-    assert "data" not in got["a"][0]
-    assert full_entry.messages == []  # gammel tjeneste brukes ikke når listene er satt
+    assert "undertittel" not in alarm and "url" not in alarm
+
+
+async def test_notification_without_tts_soner(hass, full_entry, caplog):
+    hass.services.async_remove("tts_soner", "varsle")
+    load = full_entry.runtime_data.load
+    load._send("🚨 Sikring truet", "57 A.")
+    load._send("🚨 Sikring truet", "58 A.")
+    await hass.async_block_till_done()
+    assert load.notifier.latest["message"] == "58 A."
+    assert caplog.text.count("TTS-soner er ikke satt opp") == 1
 
 
 async def test_notification_log_on_page(hass, full_entry):
@@ -1019,48 +972,30 @@ async def test_water_last_switch_is_stored(hass, full_entry):
     assert water._last_switch == now
 
 
-async def test_notification_kinds_persistent_and_sticky(hass, full_entry):
-    got: list = []
-    persistent: list = []
-
-    async def mobile(call):
-        got.append(dict(call.data))
-
-    async def note(call):
-        persistent.append((call.service, dict(call.data)))
-
-    hass.services.async_register("notify", "mobile_app_x", mobile)
-    for service in ("create", "dismiss"):
-        hass.services.async_register("persistent_notification", service, note)
+async def test_notification_kinds_and_auto_ack(hass, full_entry):
     hass.config_entries.async_update_entry(
         full_entry,
-        options={
-            **full_entry.options,
-            "notify_all": ["mobile_app_x"],
-            "notify_kinds": ["meter", "fuse"],
-            "notify_persistent": "advarsel",
-            "notify_sticky": True,
-        },
+        options={**full_entry.options, "notify_kinds": ["meter", "fuse"]},
     )
     load = full_entry.runtime_data.load
+    full_entry.messages.clear()
     load._send("📈 Nytt kapasitetstrinn", "5-10", kind="tier")  # ikke valgt
     load._send("🚨 Sikring truet", "57 A.", kind="fuse")
     load._send("✅ Måling tilbake", "OK", kind="meter", resolves=True)
     await hass.async_block_till_done()
-    titles = [m.get("title") for m in got]
-    assert "📈 Nytt kapasitetstrinn" not in titles
+    titles = [m["tittel"] for m in full_entry.messages]
+    assert titles == ["🚨 Sikring truet", "✅ Måling tilbake"]
     assert load.notifier.log[-3]["title"] == "📈 Nytt kapasitetstrinn"  # logges likevel
-    alarm = next(m for m in got if m.get("title") == "🚨 Sikring truet")
-    assert alarm["data"]["sticky"] == "true"
-    assert alarm["data"]["tag"] == "effektstyring_fuse"
-    assert any(m["message"] == "clear_notification" for m in got)
-    created = [d for s, d in persistent if s == "create"]
-    assert [d["title"] for d in created] == ["Effektstyring: Sikring truet"]
-    assert created[0]["notification_id"].endswith("_fuse")
-    assert any(
-        s == "dismiss" and d["notification_id"].endswith("_meter")
-        for s, d in persistent
+    # Løst: alarmen for gruppen kvitteres, og «løst» får samme tag
+    assert full_entry.acks == [{"alarm_id": "effektstyring_meter"}]
+    assert full_entry.messages[1]["tag"] == "effektstyring_meter"
+
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "notify_auto_ack": False}
     )
+    load._send("✅ Måling tilbake", "OK", kind="meter", resolves=True)
+    await hass.async_block_till_done()
+    assert len(full_entry.acks) == 1
 
 
 async def test_month_report(hass, full_entry):
@@ -1294,7 +1229,7 @@ async def test_fire_alarm_stops_charger_and_water(hass, full_entry, easee, freez
     assert easee[-1]["current_p1"] == 0
     assert state(hass, "input_boolean.bereder") == "off"
     assert c.load.reason == "fire"
-    assert any("Brannalarm" in m.get("title", "") for m in full_entry.messages)
+    assert any("Brannalarm" in m.get("tittel", "") for m in full_entry.messages)
 
 
 async def test_top_consumers_text(hass, full_entry):
