@@ -55,3 +55,51 @@ def merge(slots: list[Slot]) -> list[tuple[datetime, datetime]]:
         else:
             out.append((start, end))
     return out
+
+
+def plan_level(
+    slots: list[Slot],
+    need_kwh: float,
+    now: datetime,
+    until: datetime | None = None,
+) -> float:
+    """Laveste jevne effekt (kW) som får inn need_kwh i kvarterene.
+
+    Der timesgrensen gir mindre enn nivået, får bilen bare det (tunge timer),
+    og resten tas igjen i de andre: nivået blir så lavt og jevnt som mulig.
+    Kvarteret som pågår regnes fra nå. until: bli ferdig innen da (reserve før
+    avreise); rekker det ikke, brukes hele tiden. Rekker ingenting, gis det
+    høyeste.
+    """
+
+    def parts_until(stop: datetime | None) -> list[tuple[float, float]]:
+        out = []
+        for start, end, _price, kw in slots:
+            if stop is not None:
+                end = min(end, stop)
+            hours = (end - max(start, now)).total_seconds() / 3600
+            if hours > 0:
+                out.append((hours, kw))
+        return out
+
+    def energy(parts: list[tuple[float, float]], level: float) -> float:
+        return sum(h * min(level, kw) for h, kw in parts)
+
+    if need_kwh <= 0:
+        return 0.0
+    parts = parts_until(until)
+    if not parts or energy(parts, max(kw for _h, kw in parts)) < need_kwh:
+        parts = parts_until(None)
+    if not parts:
+        return 0.0
+    top = max(kw for _h, kw in parts)
+    if energy(parts, top) <= need_kwh:
+        return top
+    lo, hi = 0.0, top
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if energy(parts, mid) >= need_kwh:
+            hi = mid
+        else:
+            lo = mid
+    return hi

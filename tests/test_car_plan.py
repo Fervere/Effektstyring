@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 import pytest
 
-from custom_components.effektstyring.car_plan import choose_slots, merge
+from custom_components.effektstyring.car_plan import choose_slots, merge, plan_level
 
 from .test_extras import full_entry, tick  # noqa: F401 - fikstur
 from .test_load import state
@@ -55,6 +55,45 @@ def test_uses_everything_when_impossible():
 
 def test_nothing_needed():
     assert choose_slots(quarters([1.0] * 4), 0) == []
+
+
+def test_plan_level_is_even_when_there_is_room():
+    # 8 timer med plass til 5 kW: 8 kWh gir 1 kW hele natten
+    slots = quarters([1.0] * 32, kw=5.0)
+    assert plan_level(slots, 8.0, T0) == pytest.approx(1.0, abs=0.01)
+
+
+def test_plan_level_catches_up_outside_heavy_hours():
+    # Fire timer, den tredje har bare plass til 1 kW (huset bruker mye):
+    # 3 * L + 1 = 12 gir L = 3,67 kW i de andre timene
+    slots = (
+        quarters([1.0] * 8, kw=5.0)
+        + [
+            (s + timedelta(hours=2), e + timedelta(hours=2), p, 1.0)
+            for s, e, p, _kw in quarters([1.0] * 4)
+        ]
+        + [
+            (s + timedelta(hours=3), e + timedelta(hours=3), p, kw)
+            for s, e, p, kw in quarters([1.0] * 4, kw=5.0)
+        ]
+    )
+    assert plan_level(slots, 12.0, T0) == pytest.approx(11 / 3, abs=0.01)
+
+
+def test_plan_level_keeps_reserve_before_departure():
+    slots = quarters([1.0] * 16, kw=7.0)  # 4 timer
+    # Ferdig en time før: 6 kWh på 3 timer = 2 kW (ikke 1,5)
+    until = T0 + timedelta(hours=3)
+    assert plan_level(slots, 6.0, T0, until) == pytest.approx(2.0, abs=0.01)
+    # Rekker det ikke med reserven, brukes hele tiden
+    assert plan_level(slots, 24.0, T0, until) == pytest.approx(6.0, abs=0.01)
+
+
+def test_plan_level_counts_from_now_and_maxes_out():
+    slots = quarters([1.0] * 4, kw=4.0)  # 1 time
+    now = T0 + timedelta(minutes=30)
+    assert plan_level(slots, 1.0, now) == pytest.approx(2.0, abs=0.01)
+    assert plan_level(slots, 50.0, now) == 4.0
 
 
 def _nordpool(day: datetime, cheap: range) -> list[dict]:

@@ -302,6 +302,37 @@ async def test_stale_meter_counts_as_lost(hass, load_entry, easee, freezer):
     assert amps(easee) == 0
 
 
+async def test_steady_charger_power_is_not_lost(hass, load_entry, easee, freezer):
+    """Easee melder bare når effekten endres: en jevn lading er ikke borte.
+
+    Før: etter 120 s uten ny verdi ble bilen regnet som 0 W, hele ladingen så
+    ut som husets forbruk, og bilen ble strupet til 6 A eller stoppet.
+    """
+    await meter(hass, 3000, 31)
+    assert amps(easee) == 31
+    car_w = 31 * V
+    for _ in range(60):  # 5 min med HAN hvert 5. sekund, laderen sier ingenting
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        total = 3000 + car_w
+        hass.states.async_set("sensor.hus", str(total), {"unit_of_measurement": "W"})
+        hass.states.async_set(
+            "sensor.l1", str(round(total / V, 2)), {"unit_of_measurement": "A"}
+        )
+        await hass.async_block_till_done()
+    assert amps(easee) == 31
+    assert state(hass, f"sensor.{P}_ladestatus") != "no_capacity"
+
+
+async def test_stale_charger_power_never_above_limit(hass, load_entry, easee, freezer):
+    """En gammel verdi brukes aldri for mer enn laderen har lov til."""
+    await meter(hass, 3000, 31)
+    controller = load_entry.runtime_data.load
+    controller.charger_amps = 10
+    freezer.tick(timedelta(seconds=200))
+    assert controller._charger_power(dt_util.utcnow()) <= 10 * V * 1.1 + 1
+
+
 async def test_failed_charger_command_is_retried(hass, load_entry, easee, freezer):
     async def broken(call):
         raise RuntimeError("Easee-skyen svarer ikke")

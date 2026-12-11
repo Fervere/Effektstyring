@@ -497,10 +497,17 @@ Lademodus **Klar til avreise** lader til *Lad til* % innen `time.effektstyring_a
 - kvarter som er innenfor **Like priser innenfor** (Innstillinger → Billading, standard 5 øre/kWh) av det dyreste
   som trengs, tas med. Da lades det med lavere strøm over lengre tid, som gir lavere timetopper (kapasitetsleddet)
   for noen få øre ekstra. 0 gir lading bare i de aller billigste kvarterene
-- med timesgrense regner planen bare med plassen grensen gir etter husets vanlige forbruk den timen
+- med timesgrense regner planen bare med plassen grensen (minus bufferen) gir etter husets vanlige forbruk den
+  timen. Husets forbruk er lært uten berederen og uten bilen selv
 - rekker ikke de billige kvarterene, tas de nest billigste med, så bilen blir klar til avreise
-- jevn strøm over de valgte kvarterene, med 10 % margin og minst 6 A. Et kvarter som er påbegynt, lades ferdig
-- planen endres bare når den nye verdien er minst 2 A unna, så strømmen ikke hopper opp og ned med ovnene
+- **så lav og jevn strøm som mulig**: den laveste strømmen som blir ferdig en halvtime før avreise, med 10 %
+  margin. Timer der huset bruker mye og grensen gir mindre, får det de kan, og resten tas igjen i de andre. Trengs
+  bare noen prosent, lades det med 6 A hele veien. Andelen av grensen bilen faktisk trekker (lært) er regnet med
+- marginen gjør at bilen ligger litt foran planen, så strømmen **trappes ned** underveis og mot slutten: ned bare
+  i trinn på minst 2 A med minst en halvtime imellom. Henger den etter (minst 2 A), går den opp med en gang
+- bilen melder batterinivået i hele prosent. Mellom meldingene regnes det som er ladet siden med (høyst 0,9 %),
+  så planen ikke tror den henger etter og øker strømmen i små hopp mot slutten
+- et kvarter som er påbegynt, lades ferdig
 
 Panelet viser periodene, snittprisen, når ladingen starter, når den blir ferdig etter planen og en stripe fra nå
 til avreise med periodene planen lader i.
@@ -864,7 +871,7 @@ mangler og hva det betyr, og et nytt varsel når den er tilbake. Siden viser det
 | Både strøm og husets effekt | Billadingen stoppes etter 30 s. Etter 30 min slås utkoblede ovner på igjen, og berederen slås av når termostaten har brutt. |
 | Én av dem | Den andre brukes. Uten husets effekt stopper timesforbruk, timesgrense og kapasitetsledd. |
 | Spenning | Regner med 230 V |
-| Laderens effekt | Bilens effekt regnes som 0, så bilen kan bli strupet mer enn nødvendig |
+| Laderens effekt | Utilgjengelig: bilens effekt regnes som 0, så bilen kan bli strupet mer enn nødvendig. Bare gammel (Easee melder bare når effekten endres): siste verdi brukes, men aldri mer enn laderen er satt til |
 | Laderstatus | Ser ikke om bilen er koblet til: ladingen kan gå ned, men startes ikke og økes ikke før status er tilbake |
 | Batterinivå | «Lad til» og «Klar til avreise» virker ikke. Smart venter på billige timer. |
 | Arbeidsdag | Alle dager regnes som arbeidsdager |
