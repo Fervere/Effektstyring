@@ -50,7 +50,7 @@ from homeassistant.util.unit_conversion import (
 )
 
 from .battery import BatteryLearner
-from .car_plan import Slot, choose_slots, merge
+from .car_plan import Slot, choose_slots, merge, plan_level
 from .charge_stats import ChargeStats
 from .comfort import ComfortController
 from .const import (
@@ -146,6 +146,8 @@ END_HOLD = 300  # s før timen er slutt: bilen økes eller startes ikke
 PLAN_MARGIN = 1.1  # 10 % ekstra i planen
 PLAN_EFFICIENCY = 0.9  # tap i lader og batteri
 PLAN_HYSTERESIS = 2  # A før planen endres
+PLAN_DOWN_HOLD = 1800  # s mellom hver nedtrapping i planen
+PLAN_RESERVE = timedelta(minutes=30)  # planen vil være ferdig så lenge før avreise
 CAR_CHARGING_W = 1000  # over dette lader bilen
 SUMMARY_WEEKDAY = 6  # søndag
 SUMMARY_HOUR = 19
@@ -297,6 +299,10 @@ class LoadController:
         self.battery = BatteryLearner()
         self.plan: dict[str, Any] = {}
         self._plan_amps: int | None = None
+        self._plan_changed: datetime | None = None  # sist planens strøm ble endret
+        # Batterinivå i hele prosent: (nivå, ladet kWh da det kom), for å
+        # regne på delen av prosenten mellom hver melding fra bilen
+        self._soc_seen: tuple[float, float] | None = None
         self._plan_slot: Slot | None = None  # kvarteret planen lader i nå
         self._plan_now_price: float | None = None  # snitt om den ladet med en gang
         self.plan_log = PlanLog()
@@ -717,11 +723,12 @@ class LoadController:
         now: datetime,
         converter: type[BaseUnitConverter] | None = None,
         unit: str | None = None,
+        stale_ok: bool = False,
     ) -> float | None:
         state = self.hass.states.get(entity_id)
         if state is None or state.state in _MISSING:
             return None
-        if (now - state.last_reported).total_seconds() > STALE_AFTER:
+        if not stale_ok and (now - state.last_reported).total_seconds() > STALE_AFTER:
             return None
         value = _number(state.state)
         if value is None or converter is None:
@@ -772,10 +779,26 @@ class LoadController:
         if not self.charger_power_source:
             return 0.0
         value = self._read(
-            self.charger_power_source, now, PowerConverter, UnitOfPower.WATT
+            self.charger_power_source,
+            now,
+            PowerConverter,
+            UnitOfPower.WATT,
+            stale_ok=True,
         )
         # Ukjent: regn som 0, da blir bilen strupet i stedet for ovnene
-        return max(value or 0.0, 0.0)
+        if value is None:
+            return 0.0
+        state = self.hass.states.get(self.charger_power_source)
+        if (now - state.last_reported).total_seconds() > STALE_AFTER:
+            # Easee melder bare når effekten endres. Står bilen jevnt, er den
+            # gamle verdien fortsatt riktig: å regne den som 0 gjorde at hele
+            # ladingen så ut som husets forbruk, og bilen ble strupet eller
+            # stoppet hvert andre minutt. Aldri mer enn laderen har lov til.
+            cap = (
+                (self.charger_amps or 0) * (self.voltage or NOMINAL_VOLTAGE) * RATIO_MAX
+            )
+            value = min(value, cap)
+        return max(value, 0.0)
 
     def _allowed(self, now: datetime, voltage: float) -> float:
         """Laveste av strømgrense, effektgrense og det timen tåler."""
@@ -1362,8 +1385,9 @@ class LoadController:
             return None
         now = dt_util.utcnow()
         target = float(self.option(OPT_TARGET_SOC))
-        need_kwh = max(target - soc, 0) / 100 * self.battery_kwh
-        need_kwh /= PLAN_EFFICIENCY
+        per_pct = self.battery_kwh / PLAN_EFFICIENCY / 100
+        soc = self._soc_estimate(soc, per_pct)
+        need_kwh = max(target - soc, 0) * per_pct
         departure = self._departure(now)
         end = dt_util.as_utc(departure)
         voltage = self.voltage or NOMINAL_VOLTAGE
@@ -1419,15 +1443,33 @@ class LoadController:
             self._plan_amps = None
             self._plan_slot = None
             return 0, "full"
-        watts = need_kwh * 1000 / max(hours, 0.25) * PLAN_MARGIN
-        amps = max(math.ceil(watts / voltage), car_min)
+        # Laveste jevne strøm som rekker frem (med margin), der de tunge timene
+        # (lite plass under timesgrensen) får det de kan, og resten tas igjen i
+        # de andre. Lite behov: bilens laveste strøm hele veien.
+        level_kw = plan_level(
+            chosen, need_kwh * PLAN_MARGIN, now, until=end - PLAN_RESERVE
+        )
+        per_amp = voltage * self.car_ratio / 1000
+        amps = max(math.ceil(level_kw / per_amp - 0.05), car_min)
         amps = min(amps, car_max)
-        # Små endringer i planen gir ingen ny kommando
-        if (
-            self._plan_amps is not None
-            and abs(amps - self._plan_amps) < PLAN_HYSTERESIS
-        ):
-            amps = self._plan_amps
+        # Jevnt: opp med en gang planen trenger 2 A mer (den henger etter),
+        # ned bare i trinn med minst en halvtime imellom. Marginen gjør at
+        # bilen ligger litt foran, så strømmen trappes ned mot slutten.
+        old = self._plan_amps
+        if old is not None:
+            since = (
+                (now - self._plan_changed).total_seconds()
+                if self._plan_changed is not None
+                else PLAN_DOWN_HOLD
+            )
+            small_rise = old < amps < old + PLAN_HYSTERESIS
+            held_fall = amps < old and (
+                old - amps < PLAN_HYSTERESIS or since < PLAN_DOWN_HOLD
+            )
+            if small_rise or held_fall:
+                amps = old
+        if amps != old:
+            self._plan_changed = now
         self._plan_amps = amps
         # Strømmen planen vil bruke vises også mens den venter,
         # ellers ser «Rekker avreise» ut som nei hele dagen
@@ -1435,6 +1477,21 @@ class LoadController:
         if slot_now is None:
             return 0, "waiting"
         return amps, "planned"
+
+    def _soc_estimate(self, soc: float, per_pct: float) -> float:
+        """Batterinivået med det som er ladet siden bilen sist meldte.
+
+        Bilen melder hele prosent, ofte sjelden. Uten dette ser behovet ut til
+        å stå stille mellom meldingene mens tiden går, og planen øker
+        strømmen i små hopp mot slutten. Aldri mer enn en prosent ekstra.
+        """
+        seen = self._soc_seen
+        if seen is None or soc != seen[0] or self.session_kwh < seen[1]:
+            self._soc_seen = (soc, self.session_kwh)
+            return soc
+        if per_pct <= 0:
+            return soc
+        return soc + min((self.session_kwh - seen[1]) / per_pct, 0.9)
 
     def _plan_slots(
         self, now: datetime, end: datetime, voltage: float, car_min: int, car_max: int
@@ -1444,10 +1501,19 @@ class LoadController:
         Med timesgrense: det grensen gir rom for etter husets vanlige forbruk
         den timen (lært), så planen ikke regner med plass som ikke finnes.
         """
-        max_kw = car_max * voltage / 1000
-        min_kw = car_min * voltage / 1000
+        # Det bilen faktisk trekker (andelen av grensen er lært)
+        max_kw = car_max * voltage * self.car_ratio / 1000
+        min_kw = car_min * voltage * self.car_ratio / 1000
         limit = self.hour_limit_used or self._hour_limit_seen
-        prof = profile(self.rotation.cost.hourly, now) if limit else {}
+        if limit:
+            limit = max(limit - self.hour_buffer_kwh, 0.0)
+        # Husets vanlige forbruk uten berederen og uten bilen selv (ellers
+        # ser timene bilen ladet i fjor natt ut som fulle)
+        prof = (
+            profile(self.rotation.cost.hourly, now, exclude=("water", "charger"))
+            if limit
+            else {}
+        )
         out: list[Slot] = []
         for start, stop, price in self.rotation.slot_prices(now, end):
             kw = max_kw

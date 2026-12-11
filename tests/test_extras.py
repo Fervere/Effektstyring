@@ -277,6 +277,82 @@ async def test_departure_plan_spreads_over_cheap_hours(
     assert easee[-1]["current_p1"] == 18
 
 
+async def test_departure_plan_small_need_uses_lowest_current(
+    hass, full_entry, easee, freezer
+):
+    """Bare noen prosent igjen: 6 A hele veien, ikke full strøm en kort stund."""
+    load = full_entry.runtime_data.load
+    hass.states.async_set("sensor.soc", "76", {"unit_of_measurement": "%"})
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "charge_mode": "plan", "target_soc": 80},
+    )
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 70)
+    assert load.plan["amps"] == 6
+    assert easee[-1]["current_p1"] == 6
+
+
+async def test_departure_plan_steps_down_slowly(hass, full_entry, easee, freezer):
+    """Ligger bilen foran planen, trappes strømmen ned, men høyst hver halvtime."""
+    load = full_entry.runtime_data.load
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={**full_entry.options, "charge_mode": "plan", "target_soc": 80},
+    )
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 70)
+    assert load.plan["amps"] == 18
+    # Mye ladet: planen trenger mindre, men holder 18 A en halvtime først
+    hass.states.async_set("sensor.soc", "62", {"unit_of_measurement": "%"})
+    await tick(hass, freezer, 70)
+    assert load.plan["amps"] == 18
+    for _ in range(30):
+        await tick(hass, freezer, 60)
+    assert load.plan["amps"] < 18
+    lowered = load.plan["amps"]
+    assert easee[-1]["current_p1"] == lowered
+    # Henger den etter igjen, går den opp med en gang
+    hass.states.async_set("sensor.soc", "40", {"unit_of_measurement": "%"})
+    await tick(hass, freezer, 70)
+    assert load.plan["amps"] > lowered
+
+
+async def test_departure_plan_counts_charging_between_soc_reports(
+    hass, full_entry, easee, freezer
+):
+    """Bilen melder hele prosent: det som er ladet siden regnes med."""
+    load = full_entry.runtime_data.load
+    per_pct = load.battery_kwh / 0.9 / 100
+    assert load._soc_estimate(50, per_pct) == 50
+    load.session_kwh += per_pct / 2
+    assert load._soc_estimate(50, per_pct) == pytest.approx(50.5, abs=0.01)
+    load.session_kwh += per_pct * 3  # bilen har ikke meldt: høyst 0,9 ekstra
+    assert load._soc_estimate(50, per_pct) == pytest.approx(50.9, abs=0.01)
+    assert load._soc_estimate(51, per_pct) == 51
+
+
+async def test_departure_plan_profile_leaves_out_the_car(
+    hass, full_entry, easee, freezer
+):
+    """Timene bilen ladet i før, regnes ikke som husets forbruk i planen."""
+    load = full_entry.runtime_data.load
+    load._hour_limit_seen = 10.0
+    now = dt_util.utcnow()
+    for days in range(1, 4):
+        for hour in range(24):
+            start = (now - timedelta(days=days)).replace(
+                hour=hour, minute=0, second=0, microsecond=0
+            )
+            load.rotation.cost.hourly[start.isoformat()] = {
+                "house": 9.0,
+                "charger": 5.0,
+            }
+    slots = load._plan_slots(now, now + timedelta(hours=2), 230.0, 6, 32)
+    # 10 kWh - buffer - 4 kWh hus, ikke 10 - 9
+    assert slots[0][3] == pytest.approx(10 - load.hour_buffer_kwh - 4.0, abs=0.05)
+
+
 async def test_departure_plan_waits_in_expensive_hours(
     hass, full_entry, easee, freezer
 ):

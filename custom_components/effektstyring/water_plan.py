@@ -19,7 +19,7 @@ STEP = timedelta(minutes=15)
 def profile(
     hourly: dict[str, dict[str, float]],
     now: datetime,
-    exclude: str = "water",
+    exclude: str | tuple[str, ...] = "water",
     days: int = 14,
     workday: bool | None = None,
 ) -> dict[int, float]:
@@ -37,7 +37,8 @@ def profile(
         local = dt_util.as_local(start)
         if workday is not None and (local.weekday() < 5) != workday:
             continue
-        house = values.get("house", 0.0) - values.get(exclude, 0.0)
+        keys = (exclude,) if isinstance(exclude, str) else exclude
+        house = values.get("house", 0.0) - sum(values.get(k, 0.0) for k in keys)
         sums.setdefault(local.hour, []).append(max(0.0, house))
     result = {h: sum(v) / len(v) for h, v in sums.items() if v}
     if workday is not None and len(result) < 12:
