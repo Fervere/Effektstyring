@@ -204,8 +204,17 @@ OPT_LIST_FIXED_COUNTS = "list_fixed_counts"  # «alltid på» teller i grensen
 LIST_LIMITS = ["power", "count", "both"]
 LIST_SWAPS = ["setpoint", "deviation"]
 OPT_LIST_SWAP_DIFF = "list_swap_diff"
+OPT_LIST_BUDGET_MODE = "list_budget_mode"  # "fixed", "percent" eller "auto"
+LIST_BUDGET_MODES = ["fixed", "percent", "auto"]
+OPT_LIST_BUDGET_PCT = "list_budget_pct"  # % av lært merkeeffekt
+OPT_LIST_BUDGET_CAR_PCT = "list_budget_car_pct"  # % når bilen trenger plassen
+OPT_LIST_BUDGET_MIN_PCT = "list_budget_min_pct"  # Automatisk: gulv
+OPT_LIST_BUDGET_MAX_PCT = "list_budget_max_pct"  # Automatisk: tak
+OPT_LIST_BOOST = "list_boost_w"  # ekstra W når mange ovner er kalde, 0 = av
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
 OPT_AUTO_MAX_TIER = "auto_max_tier"  # tak for Automatisk: "none" eller trinnindeks
+OPT_AUTO_TRY_LOWER = "auto_try_lower"  # Automatisk: prøv trinnet under
+TRY_LOWER_KWH = 1.5  # forrige måned så nær grensen under: prøv det trinnet
 OPT_CHARGE_STABLE = "charge_stable_kwh"  # stabiliseringsbuffer for timen
 OPT_BASE_AVG = "base_avg_min"
 OPT_STABLE_AUTO = "charge_stable_auto"
@@ -266,6 +275,7 @@ DEFAULTS.update(
         OPT_ADJUST_TARGET: 6.0,
         OPT_MAX_TIER: "auto",
         OPT_AUTO_MAX_TIER: "none",
+        OPT_AUTO_TRY_LOWER: False,
         OPT_LIST_BUDGET: 2000.0,
         OPT_LIST_BUDGET_CAR: 0.0,
         OPT_HEATER_RATED: {},
@@ -274,6 +284,12 @@ DEFAULTS.update(
         OPT_LIST_COUNT: 3,
         OPT_LIST_FIXED_COUNTS: False,
         OPT_LIST_SWAP_DIFF: 1.0,
+        OPT_LIST_BUDGET_MODE: "fixed",
+        OPT_LIST_BUDGET_PCT: 50.0,
+        OPT_LIST_BUDGET_CAR_PCT: 30.0,
+        OPT_LIST_BUDGET_MIN_PCT: 30.0,
+        OPT_LIST_BUDGET_MAX_PCT: 70.0,
+        OPT_LIST_BOOST: 0.0,
         OPT_DEPARTURE: "07:00",
         OPT_BATTERY_KWH: 78.0,
         OPT_BATTERY_AUTO: True,

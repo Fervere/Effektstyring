@@ -68,6 +68,7 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     HOUR_MODES,
+    LIST_BUDGET_MODES,
     LIST_LIMITS,
     LIST_SWAPS,
     METER_MODES,
@@ -78,6 +79,7 @@ from .const import (
     OPT_AGREEMENT,
     OPT_ALARM_DELAY,
     OPT_AUTO_MAX_TIER,
+    OPT_AUTO_TRY_LOWER,
     OPT_BASE_AVG,
     OPT_BATTERY_AUTO,
     OPT_BATTERY_KWH,
@@ -106,8 +108,14 @@ from .const import (
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
+    OPT_LIST_BOOST,
     OPT_LIST_BUDGET,
     OPT_LIST_BUDGET_CAR,
+    OPT_LIST_BUDGET_CAR_PCT,
+    OPT_LIST_BUDGET_MAX_PCT,
+    OPT_LIST_BUDGET_MIN_PCT,
+    OPT_LIST_BUDGET_MODE,
+    OPT_LIST_BUDGET_PCT,
     OPT_LIST_COUNT,
     OPT_LIST_FIXED_COUNTS,
     OPT_LIST_LIMIT,
@@ -768,8 +776,18 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         ),
         OPT_LIST_COUNT: _number(1, 30, 1, "ovner"),
         OPT_LIST_FIXED_COUNTS: selector.BooleanSelector(),
+        OPT_LIST_BUDGET_MODE: selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=LIST_BUDGET_MODES, translation_key="list_budget_mode"
+            )
+        ),
         OPT_LIST_BUDGET: _number(0, 30000, 100, "W"),
         OPT_LIST_BUDGET_CAR: _number(0, 30000, 100, "W"),
+        OPT_LIST_BUDGET_PCT: _number(5, 100, 5, "%"),
+        OPT_LIST_BUDGET_CAR_PCT: _number(0, 100, 5, "%"),
+        OPT_LIST_BUDGET_MIN_PCT: _number(5, 100, 5, "%"),
+        OPT_LIST_BUDGET_MAX_PCT: _number(5, 100, 5, "%"),
+        OPT_LIST_BOOST: _number(0, 10000, 100, "W"),
         OPT_LIST_SWAP: selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=LIST_SWAPS, translation_key="list_swap"
@@ -799,6 +817,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         # Trinnene kommer fra kapasitetsleddet (se tier_options)
         vol.Optional(OPT_MAX_TIER): None,
         vol.Optional(OPT_AUTO_MAX_TIER): None,
+        OPT_AUTO_TRY_LOWER: selector.BooleanSelector(),
         OPT_BUFFER_AUTO: selector.BooleanSelector(),
         OPT_HOUR_BUFFER: _number(0, 5, 0.1, "kWh"),
         OPT_STABLE_AUTO: selector.BooleanSelector(),
