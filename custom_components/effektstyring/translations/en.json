@@ -226,12 +226,14 @@
         "data": {
           "vent_fan": "Fan level",
           "vent_power": "Power sensor",
-          "vent_persons": "People who must be out"
+          "vent_persons": "People who must be out",
+          "vent_home_entities": "Other signs that someone is home"
         },
         "data_description": {
           "vent_fan": "The select entity with the levels.",
           "vent_power": "Optional. Gives the usage in «What uses most» and on the card.",
-          "vent_persons": "The fan is turned down when all of these are away. Unknown location counts as home."
+          "vent_persons": "The fan is turned down when all of these are away. Unknown location counts as home.",
+          "vent_home_entities": "The fan is not turned down while any of these is on, for example Guests, Babysitter, Baby sleeping or a presence sensor."
         }
       },
       "re_ventilation_details": {
