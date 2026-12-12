@@ -704,3 +704,101 @@ async def test_open_window_after_short_heating_and_not_repeated(hass, calls, fre
     freezer.tick(6 * 3600)
     await _heat_then_cool(hass, freezer, entry, 18.0, 19.0, falling)
     assert len([a for a, k in sent if k.get("kind") == "door"]) == 2
+
+
+async def test_heater_at_setpoint_gives_room_to_cold_one(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    await step(hass, freezer, entry)
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang", "climate.stue"]
+    # Gangen står på settpunktet (termostaten regulerer), kjøkkenet venter
+    set_heater(hass, "climate.gang", "heat", current=21.0, target=21.0)
+    set_heater(hass, "climate.kjokken", "off", current=20.0, target=21.0)
+    await step(hass, freezer, entry, seconds=300)
+    assert on(hass) == ["climate.stue"]
+    load = entry.runtime_data.load
+    assert any("gir plass" in i["text"] for i in load.timeline.as_list())
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.kjokken", "climate.stue"]
+
+
+async def test_at_setpoint_stays_when_nobody_waits(hass, calls, freezer):
+    entry = await setup_list(hass, calls)
+    await step(hass, freezer, entry)
+    await step(hass, freezer, entry)
+    set_heater(hass, "climate.gang", "heat", current=21.0, target=21.0)
+    set_heater(hass, "climate.kjokken", "off", current=20.9, target=21.0)
+    await step(hass, freezer, entry, seconds=300)
+    assert on(hass) == ["climate.gang", "climate.stue"]
+
+
+async def test_swap_tries_every_warm_heater(hass, calls, freezer):
+    entry = await setup_list(hass, calls, list_swap="deviation", list_swap_diff=1.0)
+    heaters = entry.runtime_data.heaters
+    heaters["climate.gang"].max_power = 600
+    heaters["climate.stue"].max_power = 1400
+    heaters["climate.kjokken"].max_power = 1200
+    await step(hass, freezer, entry)
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang", "climate.stue"]
+    # Gangen er varmest, men gir ikke nok plass. Stua gjør det.
+    set_heater(hass, "climate.gang", "heat", current=20.5, target=21.0)
+    set_heater(hass, "climate.stue", "heat", current=20.0, target=21.0)
+    set_heater(hass, "climate.kjokken", "off", current=18.0, target=21.0)
+    await step(hass, freezer, entry, seconds=300)
+    assert on(hass) == ["climate.gang"]
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang", "climate.kjokken"]
+
+
+async def test_budget_as_percent_of_learned_power(hass, calls, freezer):
+    entry = await setup_list(
+        hass, calls, list_budget_w=500, list_budget_mode="percent", list_budget_pct=50
+    )
+    assert entry.runtime_data.heater_list.budget == 2000  # 50 % av 4000 W
+    await step(hass, freezer, entry)
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang", "climate.stue"]
+
+
+async def test_auto_budget_follows_the_hour(hass, calls, freezer, monkeypatch):
+    from custom_components.effektstyring.heaterlist import HeaterList
+
+    room = {"w": 1500.0}
+    monkeypatch.setattr(HeaterList, "room", property(lambda self: room["w"]))
+    entry = await setup_list(hass, calls, list_budget_mode="auto")
+    hl = entry.runtime_data.heater_list
+    await step(hass, freezer, entry)
+    assert hl.budget == 1500  # mellom 30 % (1200) og 70 % (2800)
+    room["w"] = 9000.0
+    await step(hass, freezer, entry)
+    assert hl.budget == 2800  # taket
+    room["w"] = 2700.0
+    await step(hass, freezer, entry)
+    assert hl.budget == 2800  # lite fall: holdes
+    room["w"] = 0.0
+    await step(hass, freezer, entry)
+    assert hl.budget == 1200  # gulvet
+
+
+async def test_boost_when_many_are_cold(hass, calls, freezer, monkeypatch):
+    from custom_components.effektstyring.heaterlist import HeaterList
+
+    monkeypatch.setattr(HeaterList, "room", property(lambda self: 5000.0))
+    entry = await setup_list(hass, calls, list_boost_w=1000)
+    hl = entry.runtime_data.heater_list
+    set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert hl.boosting and hl.budget == 3000
+    assert on(hass) == ["climate.gang", "climate.kjokken", "climate.stue"]
+
+
+async def test_boost_limited_by_what_the_hour_allows(hass, calls, freezer, monkeypatch):
+    from custom_components.effektstyring.heaterlist import HeaterList
+
+    monkeypatch.setattr(HeaterList, "room", property(lambda self: 2300.0))
+    entry = await setup_list(hass, calls, list_boost_w=1000)
+    hl = entry.runtime_data.heater_list
+    await step(hass, freezer, entry)
+    assert hl.boosting and hl.budget == 2300

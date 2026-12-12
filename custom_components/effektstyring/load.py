@@ -73,6 +73,7 @@ from .const import (
     NOMINAL_VOLTAGE,
     OPT_ADJUST_TARGET,
     OPT_AUTO_MAX_TIER,
+    OPT_AUTO_TRY_LOWER,
     OPT_BASE_AVG,
     OPT_BATTERY_AUTO,
     OPT_BATTERY_KWH,
@@ -104,6 +105,7 @@ from .const import (
     OPT_TIERS,
     OPT_VAT,
     OPT_WATER_ORDER,
+    TRY_LOWER_KWH,
 )
 from .controller import _number
 from .cost import CostTracker
@@ -2366,22 +2368,46 @@ class LoadController:
             parse_numbers(self.option(OPT_TIERS)),
             self.tier_prices(),
             self.max_tier,
-            self.last_month_tier(now),
+            self.start_tier(now),
             self.auto_max_tier,
         )
 
-    def last_month_tier(self, now: datetime) -> int | None:
-        """Trinnet forrige måned endte i, hvis det er kjent."""
+    def last_month_average(self, now: datetime) -> float | None:
+        """Snittet (topp 3 døgn) forrige måned endte på, hvis det er kjent."""
         local = dt_util.as_local(now).date().replace(day=1)
         previous = (local - timedelta(days=1)).isoformat()[:7]
-        tiers = parse_numbers(self.option(OPT_TIERS))
         peaks = [v for d, v in self.daily_peaks.items() if d.startswith(previous)]
         if peaks:
-            return tier_of(sum(sorted(peaks, reverse=True)[:3]) / 3, tiers)
+            return sum(sorted(peaks, reverse=True)[:3]) / 3
         last = self.last_month or {}
         if last.get("month") == previous and last.get("average") is not None:
-            return tier_of(float(last["average"]), tiers)
+            return float(last["average"])
         return None
+
+    def last_month_tier(self, now: datetime) -> int | None:
+        """Trinnet forrige måned endte i, hvis det er kjent."""
+        average = self.last_month_average(now)
+        if average is None:
+            return None
+        return tier_of(average, parse_numbers(self.option(OPT_TIERS)))
+
+    def start_tier(self, now: datetime) -> int | None:
+        """Trinnet Automatisk sikter mot de første døgnene i måneden.
+
+        Forrige måneds trinn. Med «Prøv trinnet under»: trinnet under hvis
+        forrige måned lå nær grensen. Klarer ikke huset det, går måneden over,
+        og da holdes trinnet den faktisk er i.
+        """
+        tier = self.last_month_tier(now)
+        average = self.last_month_average(now)
+        if tier is None or average is None or tier == 0:
+            return tier
+        if not self.option(OPT_AUTO_TRY_LOWER):
+            return tier
+        tiers = parse_numbers(self.option(OPT_TIERS))
+        if tier - 1 < len(tiers) and average <= tiers[tier - 1] + TRY_LOWER_KWH:
+            return tier - 1
+        return tier
 
     @property
     def max_tier(self) -> int | None:
