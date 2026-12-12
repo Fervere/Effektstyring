@@ -1490,3 +1490,20 @@ async def test_water_learned_schedule(hass, full_entry, calls, freezer):
     water.evening_off = 2.0
     water.restore(data)
     assert water.evening_off == 5.0
+
+
+async def test_try_lower_tier_at_month_start(hass, full_entry, freezer, monkeypatch):
+    load = full_entry.runtime_data.load
+    freezer.move_to("2026-12-01 12:00:05+01:00")
+    load.daily_peaks = {"2026-11-28": 6.0, "2026-11-29": 6.4, "2026-11-30": 5.9}
+    now = dt_util.utcnow()
+    assert load.last_month_tier(now) == 2  # 6,1 kWh: 5–10
+    assert load.start_tier(now) == 2  # av som standard
+    original = load.option
+    monkeypatch.setattr(
+        load, "option", lambda key: True if key == "auto_try_lower" else original(key)
+    )
+    assert load.start_tier(now) == 1  # nær 5: prøv 2–5
+    # Langt over grensen: blir i trinnet
+    load.daily_peaks = {"2026-11-28": 8.0, "2026-11-29": 9.0, "2026-11-30": 7.0}
+    assert load.start_tier(now) == 2

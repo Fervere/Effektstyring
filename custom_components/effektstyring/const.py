@@ -213,6 +213,8 @@ OPT_LIST_BUDGET_MAX_PCT = "list_budget_max_pct"  # Automatisk: tak
 OPT_LIST_BOOST = "list_boost_w"  # ekstra W når mange ovner er kalde, 0 = av
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
 OPT_AUTO_MAX_TIER = "auto_max_tier"  # tak for Automatisk: "none" eller trinnindeks
+OPT_AUTO_TRY_LOWER = "auto_try_lower"  # Automatisk: prøv trinnet under
+TRY_LOWER_KWH = 1.5  # forrige måned så nær grensen under: prøv det trinnet
 OPT_CHARGE_STABLE = "charge_stable_kwh"  # stabiliseringsbuffer for timen
 OPT_BASE_AVG = "base_avg_min"
 OPT_STABLE_AUTO = "charge_stable_auto"
@@ -273,6 +275,7 @@ DEFAULTS.update(
         OPT_ADJUST_TARGET: 6.0,
         OPT_MAX_TIER: "auto",
         OPT_AUTO_MAX_TIER: "none",
+        OPT_AUTO_TRY_LOWER: False,
         OPT_LIST_BUDGET: 2000.0,
         OPT_LIST_BUDGET_CAR: 0.0,
         OPT_HEATER_RATED: {},

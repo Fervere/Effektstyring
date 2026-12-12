@@ -338,7 +338,8 @@
               "base_avg_min": "House consumption average",
               "shed_delay": "Delay before shedding",
               "restore_delay": "Delay before restoring",
-              "restore_margin": "Restore margin"
+              "restore_margin": "Restore margin",
+              "auto_try_lower": "Automatic: try the tier below"
             },
             "data_description": {
               "max_current": "Load is kept below this. Leave margin to the fuse.",
@@ -355,7 +356,8 @@
               "base_avg_min": "Minutes the house consumption is averaged over.",
               "shed_delay": "Seconds over the limit without the car before shedding.",
               "restore_delay": "Minutes with enough room before restoring a step.",
-              "restore_margin": "Extra headroom in W."
+              "restore_margin": "Extra headroom in W.",
+              "auto_try_lower": "If last month was less than 1.5 kWh above the limit of the tier below, Automatic aims for that tier during the first days. If the house can't hold it (cold, car charging), the month goes over and the tier it is actually in is kept."
             },
             "description": "Load control keeps the house under max current, the power limit and what the hour allows. First the car is throttled, then the levels are shed."
           },

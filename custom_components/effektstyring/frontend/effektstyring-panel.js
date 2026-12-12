@@ -1642,6 +1642,7 @@ class EffektstyringPanel extends HTMLElement {
         (key === "hour_limit" && hourMode !== "fixed") ||
         (key === "max_tier" && hourMode !== "tier") ||
         (key === "auto_max_tier" && (hourMode !== "tier" || (settings.values.max_tier || "auto") !== "auto")) ||
+        (key === "auto_try_lower" && (hourMode !== "tier" || (settings.values.max_tier || "auto") !== "auto")) ||
         (key === "hour_buffer" && (hourMode === "off" || settings.values.hour_buffer_auto)) ||
         (key === "hour_buffer_auto" && hourMode === "off") ||
         (["charge_stable_auto", "charge_adjust_target"].includes(key) && hourMode === "off") ||

@@ -338,7 +338,8 @@
               "base_avg_min": "Snitt for husforbruk",
               "shed_delay": "Ventetid før utkobling",
               "restore_delay": "Ventetid før innkobling",
-              "restore_margin": "Margin ved innkobling"
+              "restore_margin": "Margin ved innkobling",
+              "auto_try_lower": "Automatisk: prøv trinnet under"
             },
             "data_description": {
               "max_current": "Lasten holdes under denne. La det være god margin til sikringen.",
@@ -355,7 +356,8 @@
               "base_avg_min": "Minutter husets forbruk (uten bil) jevnes over når timen beregnes, og når målingene ligger etter rett etter en ny ladestrøm.",
               "shed_delay": "Sekunder over grensen uten bil før ovner kobles ut.",
               "restore_delay": "Minutter med nok plass før et trinn kobles inn igjen.",
-              "restore_margin": "W ekstra plass i tillegg til lasten som skal inn."
+              "restore_margin": "W ekstra plass i tillegg til lasten som skal inn.",
+              "auto_try_lower": "Lå forrige måned mindre enn 1,5 kWh over grensen til trinnet under, sikter Automatisk mot det trinnet de første døgnene. Klarer ikke huset å holde det (kulde, billading), går måneden over, og da holdes trinnet den faktisk er i."
             },
             "description": "Laststyringen holder huset under maks strøm, effektgrensen og det timen tåler. Først strupes bilen, så kobles trinnene ut (lav, medium, bereder), og de kobles inn igjen når det er plass lenge nok."
           },

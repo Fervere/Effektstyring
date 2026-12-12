@@ -79,6 +79,7 @@ from .const import (
     OPT_AGREEMENT,
     OPT_ALARM_DELAY,
     OPT_AUTO_MAX_TIER,
+    OPT_AUTO_TRY_LOWER,
     OPT_BASE_AVG,
     OPT_BATTERY_AUTO,
     OPT_BATTERY_KWH,
@@ -816,6 +817,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         # Trinnene kommer fra kapasitetsleddet (se tier_options)
         vol.Optional(OPT_MAX_TIER): None,
         vol.Optional(OPT_AUTO_MAX_TIER): None,
+        OPT_AUTO_TRY_LOWER: selector.BooleanSelector(),
         OPT_BUFFER_AUTO: selector.BooleanSelector(),
         OPT_HOUR_BUFFER: _number(0, 5, 0.1, "kWh"),
         OPT_STABLE_AUTO: selector.BooleanSelector(),
