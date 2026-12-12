@@ -22,6 +22,7 @@ from .const import (
     CONF_VENT_FAN,
     CONF_VENT_FILTER,
     CONF_VENT_HEATER,
+    CONF_VENT_HOME_ENTITIES,
     CONF_VENT_HOME_OPTION,
     CONF_VENT_OUTDOOR,
     CONF_VENT_PERSONS,
@@ -37,6 +38,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 _MISSING = ("unavailable", "unknown", "")
+# Tilstander som betyr at noen er hjemme (brytere, gjestemodus, tilstedeværelse)
+_HOME_STATES = ("on", "home", "occupied", "detected", "true")
 HEATER_ON = 0.5  # % (eller W) over dette regnes ettervarmeren som på
 
 
@@ -56,10 +59,13 @@ class Ventilation:
         self.efficiency: str | None = data.get(CONF_VENT_EFFICIENCY)
         self.filter: str | None = data.get(CONF_VENT_FILTER)
         self.persons: list[str] = list(data.get(CONF_VENT_PERSONS) or [])
+        self.home_entities: list[str] = list(data.get(CONF_VENT_HOME_ENTITIES) or [])
         self.home_option: str | None = data.get(CONF_VENT_HOME_OPTION)
         self.away_option: str | None = data.get(CONF_VENT_AWAY_OPTION)
         self.applied = False  # vi har satt borte-trinnet
         self.applied_since: datetime | None = None
+        # Satt om for hånd mens den var senket: ikke senk igjen før noen er hjemme
+        self.released = False
         self.away_since: datetime | None = None
         self.heater_seconds_today = 0.0
         self._heater_was_on = False
@@ -101,9 +107,21 @@ class Ventilation:
         value = self._num(self.heater)
         return value is not None and value > HEATER_ON
 
+    def home_signals(self) -> list[str]:
+        """Andre tegn på at noen er hjemme som er på nå (gjester, barnevakt …)."""
+        out = []
+        for entity_id in self.home_entities:
+            state = self.hass.states.get(entity_id)
+            if state is not None and state.state.lower() in _HOME_STATES:
+                out.append(entity_id)
+        return out
+
     def everyone_away(self) -> bool:
-        """Alle valgte personer er borte (ukjent posisjon teller som hjemme)."""
+        """Alle valgte personer er borte (ukjent posisjon teller som hjemme),
+        og ingen andre tegn på at noen er hjemme."""
         if not self.persons:
+            return False
+        if self.home_signals():
             return False
         for person in self.persons:
             state = self.hass.states.get(person)
@@ -151,6 +169,7 @@ class Ventilation:
             if self.applied:
                 await self._restore()
             self.away_since = None
+            self.released = False
             return
         if away:
             self.away_since = self.away_since or now
@@ -159,6 +178,7 @@ class Ventilation:
                 await self._set_away(now)
         else:
             self.away_since = None
+            self.released = False
             if self.applied:
                 await self._restore()
 
@@ -166,9 +186,13 @@ class Ventilation:
         current = self.option
         if self.applied:
             if current is not None and current != self.away_option:
-                # Noen har satt et annet trinn mens vi var borte: deres valg
+                # Noen har satt et annet trinn mens vi var borte: deres valg,
+                # også om de valgte hjemme-trinnet. Gjelder til noen er hjemme.
                 self.applied = False
                 self.applied_since = None
+                self.released = True
+            return
+        if self.released:
             return
         if current != self.home_option:
             return  # forsert eller satt for hånd: ikke rør
@@ -241,6 +265,9 @@ class Ventilation:
             "away_since": self.away_since.isoformat() if self.away_since else None,
             "everyone_away": self.everyone_away(),
             "persons": self.persons,
+            "home_entities": self.home_entities,
+            "home_signals": self.home_signals(),
+            "released": self.released,
             "power_source": self.power_source,
             "power": self._num(self.power_source),
             "heater": self.heater,
@@ -265,6 +292,7 @@ class Ventilation:
             "applied_since": self.applied_since.isoformat()
             if self.applied_since
             else None,
+            "released": self.released,
             "day": self._day,
             "heater_seconds": self.heater_seconds_today,
             "filter_day": self._filter_day,
@@ -276,6 +304,7 @@ class Ventilation:
         self.applied = bool(data.get("applied"))
         since = dt_util.parse_datetime(str(data.get("applied_since") or ""))
         self.applied_since = dt_util.as_utc(since) if since else None
+        self.released = bool(data.get("released"))
         self._day = data.get("day")
         self.heater_seconds_today = float(data.get("heater_seconds") or 0.0)
         self._filter_day = data.get("filter_day")

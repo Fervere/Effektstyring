@@ -226,12 +226,14 @@
         "data": {
           "vent_fan": "Viftetrinn",
           "vent_power": "Effektsensor",
-          "vent_persons": "Personer som må være ute"
+          "vent_persons": "Personer som må være ute",
+          "vent_home_entities": "Andre tegn på at noen er hjemme"
         },
         "data_description": {
           "vent_fan": "Select-entiteten med trinnene, for eksempel «Trinn 1/2/3».",
           "vent_power": "Valgfri. Gir forbruket i «Hva bruker mest» og på kortet.",
-          "vent_persons": "Viften settes ned når alle disse er borte. Ukjent posisjon teller som hjemme."
+          "vent_persons": "Viften settes ned når alle disse er borte. Ukjent posisjon teller som hjemme.",
+          "vent_home_entities": "Viften settes ikke ned mens en av disse er på, for eksempel Gjester, Barnevakt, Baby sover eller en sensor for tilstedeværelse."
         }
       },
       "re_ventilation_details": {

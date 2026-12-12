@@ -393,6 +393,8 @@ CONF_VENT_EXTRACT = "vent_extract"
 CONF_VENT_EFFICIENCY = "vent_efficiency"
 CONF_VENT_FILTER = "vent_filter"
 CONF_VENT_PERSONS = "vent_persons"
+# Andre tegn på at noen er hjemme (gjester, barnevakt, baby sover, tilstedeværelse)
+CONF_VENT_HOME_ENTITIES = "vent_home_entities"
 CONF_VENT_HOME_OPTION = "vent_home_option"
 CONF_VENT_AWAY_OPTION = "vent_away_option"
 CONF_VAC_EXTRA = "vacation_extra"  # termostater bare ferien styrer (gulvvarme)

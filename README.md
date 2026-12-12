@@ -721,10 +721,10 @@ varmepumpen for komfortplanen, enhetene som skal senkes om natten og utetemperat
 
 ## Ventilasjon
 
-Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggregatet (en `select` med trinn), en effektsensor og hvem som må være ute. I neste steg velger du trinnet hjemme og borte, og sensorer for ute, tilluft, avtrekk, gjenvinner, ettervarmer og filteralarm. De foreslås fra samme enhet som viften.
+Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggregatet (en `select` med trinn), en effektsensor og hvem som må være ute. Under **Andre tegn på at noen er hjemme** kan du velge brytere og sensorer som også teller som at noen er hjemme, for eksempel Gjester, Barnevakt, `switch.tts_soner_baby_sover` eller en sensor for tilstedeværelse. Er én av dem på, settes ikke viften ned. I neste steg velger du trinnet hjemme og borte, og sensorer for ute, tilluft, avtrekk, gjenvinner, ettervarmer og filteralarm. De foreslås fra samme enhet som viften.
 
 - Når alle valgte personer har vært ute en stund (15 min, ⚙ → Ovner), settes viften fra hjemme-trinnet til borte-trinnet, og tilbake når noen kommer hjem. Ukjent posisjon teller som hjemme. Under ferie står den på borte-trinnet.
-- Bare hjemme-trinnet endres. Står viften forsert (for eksempel av en dusjautomasjon) eller er satt for hånd, røres den ikke. Settes den om mens den er senket, gjelder det nye valget.
+- Bare hjemme-trinnet endres. Står viften forsert (for eksempel av en dusjautomasjon) eller er satt for hånd, røres den ikke. Settes den om mens den er senket, gjelder det nye valget. Det gjelder også om den settes tilbake til hjemme-trinnet: da står den til noen kommer hjem.
 - Fanen **Ventilasjon** viser trinnet, temperaturene, gjenvinneren, ettervarmeren og effekten, med grafer for hver av dem. Ettervarmeren får egen rad i «Av og på», og forbruket kommer med i «Hva bruker mest».
 - Filteralarmen gir varsel én gang per dag.
 

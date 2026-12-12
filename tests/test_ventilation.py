@@ -17,6 +17,8 @@ async def setup(hass, calls, freezer):
     hass.states.async_set("person.a", "home")
     hass.states.async_set("person.b", "home")
     hass.states.async_set("sensor.ahu_varmer_kapasitet", "0")
+    hass.states.async_set("input_boolean.barnevakt", "off")
+    hass.states.async_set("switch.baby_sover", "off")
     log = []
 
     async def select(call: ServiceCall) -> None:
@@ -32,6 +34,7 @@ async def setup(hass, calls, freezer):
             "vent_home_option": "Trinn 2",
             "vent_away_option": "Trinn 1",
             "vent_heater": "sensor.ahu_varmer_kapasitet",
+            "vent_home_entities": ["input_boolean.barnevakt", "switch.baby_sover"],
         },
     )
     # Etter oppsettet: select-komponenten registrerer sin egen tjeneste
@@ -107,3 +110,50 @@ async def test_unknown_person_counts_as_home_and_heater_time(hass, calls, freeze
     vent.restore(data)
     assert vent.heater_seconds_today >= 28 * 60
     assert dt_util.utcnow() > dt_util.utcnow() - timedelta(seconds=1)
+
+
+async def test_home_signal_keeps_fan_up(hass, calls, freezer):
+    """Barnevakt eller Baby sover teller som at noen er hjemme."""
+    entry, log = await setup(hass, calls, freezer)
+    vent = entry.runtime_data.ventilation
+    hass.states.async_set("input_boolean.barnevakt", "on")
+    hass.states.async_set("person.a", "not_home")
+    hass.states.async_set("person.b", "not_home")
+    await run(hass, freezer, entry, 30)
+    assert log == []
+    assert not vent.everyone_away()
+    assert vent.info()["home_signals"] == ["input_boolean.barnevakt"]
+    # Barnevakten går, men babyen sover fortsatt
+    hass.states.async_set("switch.baby_sover", "on")
+    hass.states.async_set("input_boolean.barnevakt", "off")
+    await run(hass, freezer, entry, 30)
+    assert log == []
+    # Ingen tegn igjen: ned etter forsinkelsen
+    hass.states.async_set("switch.baby_sover", "off")
+    await run(hass, freezer, entry, 16)
+    assert log == ["Trinn 1"]
+    # Barnevakten kommer: opp igjen
+    hass.states.async_set("input_boolean.barnevakt", "on")
+    await run(hass, freezer, entry, 1)
+    assert log == ["Trinn 1", "Trinn 2"]
+
+
+async def test_home_option_set_by_hand_is_kept(hass, calls, freezer):
+    """Settes hjemme-trinnet for hånd mens alle er ute, får det stå."""
+    entry, log = await setup(hass, calls, freezer)
+    vent = entry.runtime_data.ventilation
+    hass.states.async_set("person.a", "not_home")
+    hass.states.async_set("person.b", "not_home")
+    await run(hass, freezer, entry, 16)
+    assert log == ["Trinn 1"]
+    hass.states.async_set(FAN, "Trinn 2", {"options": OPTIONS})  # satt for hånd
+    await run(hass, freezer, entry, 30)
+    assert log == ["Trinn 1"]
+    assert vent.released
+    # Noen kommer hjem og går igjen: da kan den senkes på nytt
+    hass.states.async_set("person.a", "home")
+    await run(hass, freezer, entry, 1)
+    assert not vent.released
+    hass.states.async_set("person.a", "not_home")
+    await run(hass, freezer, entry, 16)
+    assert log == ["Trinn 1", "Trinn 1"]

@@ -35,6 +35,30 @@ const SUBTABS = {
 };
 
 // Adressen etter /effektstyring → [fane, underfane]
+// Feil fra callWS kan være et objekt uten message: { code, message } eller
+// { type: "result", success: false, error: { code, message } } når forbindelsen
+// brytes (for eksempel når fanen har ligget i bakgrunnen). Kode 3 = forbindelsen er borte.
+const ERR_CONNECTION_LOST = 3;
+
+function errorText(err) {
+  if (!err) return "";
+  if (typeof err === "string") return err;
+  const message = err.message || err.error?.message;
+  if (message) return String(message);
+  const code = err.code ?? err.error?.code;
+  if (code === ERR_CONNECTION_LOST) return "Mistet forbindelsen til Home Assistant";
+  if (code !== undefined) return `feilkode ${code}`;
+  try {
+    return JSON.stringify(err);
+  } catch (_e) {
+    return String(err);
+  }
+}
+
+function connectionLost(err) {
+  return (err?.code ?? err?.error?.code ?? err) === ERR_CONNECTION_LOST;
+}
+
 function parsePath(path) {
   const p = String(path || "").replace(/\/$/, "");
   if (ALIASES[p]) return ALIASES[p];
@@ -173,8 +197,9 @@ class EffektstyringPanel extends HTMLElement {
     if (first) {
       this._loadInfo();
       this._timers = [
-        setInterval(() => this._loadInfo(), INFO_EVERY),
-        setInterval(() => this._loadHistory(), HISTORY_EVERY),
+        // Ikke spør mens fanen ligger i bakgrunnen: vi henter når den vises igjen
+        setInterval(() => !document.hidden && this._loadInfo(), INFO_EVERY),
+        setInterval(() => !document.hidden && this._loadHistory(), HISTORY_EVERY),
       ];
     }
     // Nytt varsel: hent loggen med en gang
@@ -256,11 +281,19 @@ class EffektstyringPanel extends HTMLElement {
       });
     }
     this._resize.observe(this);
+    if (!this._onVisible) {
+      this._onVisible = () => {
+        if (!document.hidden) this._loadInfo();
+      };
+    }
+    document.addEventListener("visibilitychange", this._onVisible);
     this._schedule(true);
   }
 
   disconnectedCallback() {
     this._resize?.disconnect();
+    if (this._onVisible) document.removeEventListener("visibilitychange", this._onVisible);
+    this._stopWaiting();
     (this._timers || []).forEach(clearInterval);
     this._timers = null;
     // Kobles til igjen ved neste besøk
@@ -283,9 +316,34 @@ class EffektstyringPanel extends HTMLElement {
       this._error = null;
       if (changed || !Object.keys(this._history).length) this._loadHistory();
     } catch (err) {
-      this._error = err?.message || String(err);
+      if (connectionLost(err)) {
+        // Forbindelsen kommer tilbake av seg selv: behold det vi har og hent da
+        this._waitForConnection();
+      } else {
+        this._error = errorText(err) || "ukjent feil";
+      }
     }
     this._schedule(true);
+  }
+
+  _waitForConnection() {
+    const conn = this._hass?.connection;
+    if (!conn || this._waitingConn) return;
+    this._waitingConn = conn;
+    this._onReady = () => {
+      this._stopWaiting();
+      this._loadInfo();
+      this._loadHistory();
+    };
+    conn.addEventListener("ready", this._onReady);
+  }
+
+  _stopWaiting() {
+    if (this._waitingConn && this._onReady) {
+      this._waitingConn.removeEventListener("ready", this._onReady);
+    }
+    this._waitingConn = null;
+    this._onReady = null;
   }
 
   _historyEntities() {
@@ -452,7 +510,7 @@ class EffektstyringPanel extends HTMLElement {
 
   _call(domain, service, data) {
     return this._hass.callService(domain, service, data).catch((err) => {
-      this._toast(err?.message || "Handlingen feilet");
+      this._toast(errorText(err) || "Handlingen feilet");
     });
   }
 
@@ -631,7 +689,7 @@ class EffektstyringPanel extends HTMLElement {
               this._toast(`${h.name || h.entity_id}: ${fmt(value, 1, "°C")} lagret`);
               setTimeout(() => this._loadInfo(), 800);
             })
-            .catch((err) => this._toast(`${h.name || h.entity_id}: ${err?.message || "kunne ikke lagre"}`));
+            .catch((err) => this._toast(`${h.name || h.entity_id}: ${errorText(err) || "kunne ikke lagre"}`));
         }, 700);
         break;
       }
@@ -709,7 +767,7 @@ class EffektstyringPanel extends HTMLElement {
         })
         .catch((err) => {
           if (field === "normal") delete this._sentNormal[el.dataset.entity];
-          this._toast(`${name}: ${err?.message || "kunne ikke lagre"}`);
+          this._toast(`${name}: ${errorText(err) || "kunne ikke lagre"}`);
         });
     } else if (kind === "vac-draft") {
       this._vacDraft = { ...(this._vacDraft || {}), [el.dataset.field]: el.value };
@@ -734,7 +792,7 @@ class EffektstyringPanel extends HTMLElement {
       setTimeout(() => this._loadInfo(), 400);
       return true;
     } catch (err) {
-      this._toast(err?.message || "Kunne ikke lagre");
+      this._toast(errorText(err) || "Kunne ikke lagre");
       return false;
     }
   }
@@ -765,7 +823,7 @@ class EffektstyringPanel extends HTMLElement {
       if (key in (e.options || {})) e.options[key] = result?.value ?? value;
       this._loadInfo();
     } catch (err) {
-      this._toast(err?.message || "Kunne ikke lagre");
+      this._toast(errorText(err) || "Kunne ikke lagre");
       this._schedule(true);
     }
   }
@@ -780,7 +838,7 @@ class EffektstyringPanel extends HTMLElement {
       try {
         await this._hass.callWS({ type: "effektstyring/mark_read", entry_id: e.entry_id });
       } catch (err) {
-        this._toast(err?.message || "Kunne ikke merke som lest");
+        this._toast(errorText(err) || "Kunne ikke merke som lest");
       }
     }
     this._schedule(true);
@@ -2445,7 +2503,11 @@ class EffektstyringPanel extends HTMLElement {
       ? `<span class="tag warn">bortemodus${v.applied_since ? ` siden ${clock(new Date(v.applied_since))}` : ""}</span>`
       : v.away_since && v.enabled
         ? `<span class="tag" title="Settes ned etter ${fmt(v.delay, 0)} min">alle ute · venter</span>`
-        : "";
+        : v.home_signals?.length
+          ? `<span class="tag" title="${esc(v.home_signals.map((id) => this._hass?.states[id]?.attributes?.friendly_name || id).join(", "))}">noen hjemme</span>`
+          : v.released
+            ? `<span class="tag" title="Trinnet ble satt for hånd mens alle var ute. Det får stå til noen kommer hjem.">satt for hånd</span>`
+            : "";
     const steps = (v.options || [])
       .map((o) => `<span class="vent-step ${o === v.option ? "on" : ""}" title="${o === v.home_option ? "hjemme-trinn" : o === v.away_option ? "borte-trinn" : ""}">${esc(o)}</span>`)
       .join("");

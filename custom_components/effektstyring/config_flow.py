@@ -54,6 +54,7 @@ from .const import (
     CONF_VENT_FAN,
     CONF_VENT_FILTER,
     CONF_VENT_HEATER,
+    CONF_VENT_HOME_ENTITIES,
     CONF_VENT_HOME_OPTION,
     CONF_VENT_OUTDOOR,
     CONF_VENT_PERSONS,
@@ -628,6 +629,9 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
                     "sensor", device_class="power"
                 ),
                 vol.Optional(CONF_VENT_PERSONS): _entities("person", multiple=True),
+                vol.Optional(CONF_VENT_HOME_ENTITIES): _entities(
+                    ["input_boolean", "switch", "binary_sensor"], multiple=True
+                ),
             }
         )
         if user_input is not None:
