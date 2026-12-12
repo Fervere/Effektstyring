@@ -1650,6 +1650,10 @@ class EffektstyringPanel extends HTMLElement {
         (key === "fixed_price" && settings.values.price_agreement !== "fixed") ||
         (key === "list_count" && (settings.values.list_limit || "power") === "power") ||
         (["list_budget_w", "list_budget_car_w"].includes(key) && settings.values.list_limit === "count") ||
+        (["list_budget_w", "list_budget_car_w"].includes(key) && (settings.values.list_budget_mode || "fixed") !== "fixed") ||
+        (key === "list_budget_pct" && (settings.values.list_budget_mode || "fixed") !== "percent") ||
+        (key === "list_budget_car_pct" && (settings.values.list_budget_mode || "fixed") === "fixed") ||
+        (["list_budget_min_pct", "list_budget_max_pct"].includes(key) && settings.values.list_budget_mode !== "auto") ||
         (key === "norgespris_cap" && settings.values.price_agreement !== "norgespris") ||
         (key.startsWith("notify_") && key !== "notify_enabled" && settings.values.notify_enabled === false) ||
         (["notify_auto_ack", "notify_repeat", "notify_max_duration"].includes(key) && !(settings.values.notify_ack || []).length);

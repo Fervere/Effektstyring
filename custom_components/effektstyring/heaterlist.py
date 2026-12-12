@@ -10,7 +10,14 @@ Bytte:
 - «deviation»: i tillegg byttes en ovn ut hvis en annen har minst
   «list_swap_diff» grader mer avvik.
 
+Når en kald ovn venter og det ikke er plass, gir ovner som har nådd
+settpunktet (avvik 0 eller mer) fra seg plassen. Termostaten regulerer rundt
+settpunktet, så ellers kunne de blitt stående i timevis.
+
 Grensen kan være effekt (W), antall ovner, eller begge (den som nås først).
+Effektgrensen kan være fast (W), en andel av den lærte merkeeffekten (%), eller
+automatisk etter det timen tåler (mellom et gulv og et tak i %). Er mange ovner
+kalde samtidig, kan grensen økes med en boost, så langt timen tåler det.
 
 Hver ovn kan også settes til «alltid på» eller «alltid av». De holdes slik.
 Ovner som alltid er på teller med i grensen bare hvis det er valgt.
@@ -24,6 +31,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import logging
+import math
 from typing import TYPE_CHECKING
 
 from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON
@@ -32,8 +40,14 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DOMAIN,
     OPT_COLD_LIMIT,
+    OPT_LIST_BOOST,
     OPT_LIST_BUDGET,
     OPT_LIST_BUDGET_CAR,
+    OPT_LIST_BUDGET_CAR_PCT,
+    OPT_LIST_BUDGET_MAX_PCT,
+    OPT_LIST_BUDGET_MIN_PCT,
+    OPT_LIST_BUDGET_MODE,
+    OPT_LIST_BUDGET_PCT,
     OPT_LIST_COUNT,
     OPT_LIST_FIXED_COUNTS,
     OPT_LIST_LIMIT,
@@ -51,6 +65,14 @@ MIN_ON = 300  # s minst på før den kan slås av for en annen
 MIN_OFF = 300  # s minst av før den slås på igjen
 ADD_EVERY = 60  # s mellom hver ovn som slås på
 WARM_ABOVE = 0.2  # ° over settpunkt: ferdig
+RELEASE_AT = 0.0  # ° avvik: gir fra seg plassen når en kald ovn venter
+COLD_SWAP_FACTOR = 0.5  # under kulde-grensen holder halve bytteforskjellen
+AUTO_MARGIN_W = 500  # W luft under det timen tåler (Automatisk og boost)
+AUTO_DROP_W = 300  # W fall før automatisk grense senkes (unngår flimring)
+BOOST_ON = 1.0  # ° under settpunkt: teller som kald for boost
+BOOST_OFF = 0.5  # ° under settpunkt: boosten holdes til færre er så kalde
+BOOST_MIN_COUNT = 2  # minst så mange kalde ovner
+BOOST_SHARE = 0.25  # eller denne andelen av ovnene, det som er størst
 
 
 class HeaterList:
@@ -63,22 +85,113 @@ class HeaterList:
         self._changed: dict[str, datetime] = {}
         self._last_add: datetime | None = None
         self._task: asyncio.Task | None = None
+        self._auto_w: float | None = None
+        self.boosting = False
+        self._reserved: str | None = None  # byttet inn, slås på neste steg
 
     # ------------------------------------------------------------------ verdier
 
     @property
-    def normal_budget(self) -> float:
-        """Effektgrensen for ovnene (W) som vanlig."""
+    def budget_mode(self) -> str:
+        """«fixed», «percent» eller «auto»."""
+        return str(self.rotation.option(OPT_LIST_BUDGET_MODE) or "fixed")
+
+    @property
+    def total_rated(self) -> float:
+        """Summen av lært merkeeffekt for ovnene som kan telle i grensen."""
+        counts = self.rotation.option(OPT_LIST_FIXED_COUNTS)
+        return sum(
+            self.rated(h)
+            for h in self.rotation.heaters.values()
+            if h.mode == "auto" or (counts and h.mode == "on")
+        )
+
+    def _pct(self, key: str) -> float:
+        return float(self.rotation.option(key) or 0) / 100 * self.total_rated
+
+    @property
+    def room(self) -> float | None:
+        """Det timen tåler til ovnene (W): tillatt minus resten av huset.
+
+        Resten er huset uten bil og uten ovnene (bereder og annet teller med).
+        Uavhengig av hvor mange ovner som står på, så grensen ikke jager seg selv.
+        """
+        load = self.rotation.load
+        if load is None or load.allowed is None or load.base is None:
+            return None
+        heaters = self.rotation.heater_power or 0.0
+        others = max(load.base - heaters, 0.0)
+        return max(load.allowed - others - AUTO_MARGIN_W, 0.0)
+
+    @property
+    def base_budget(self) -> float:
+        """Grensen etter valgt type, uten boost."""
+        mode = self.budget_mode
+        if mode == "percent":
+            return self._pct(OPT_LIST_BUDGET_PCT)
+        if mode == "auto":
+            if self._auto_w is None:
+                return self._pct(OPT_LIST_BUDGET_PCT)
+            return self._auto_w
         return float(self.rotation.option(OPT_LIST_BUDGET))
+
+    @property
+    def boost_w(self) -> float:
+        """Ekstra grense nå (W), så langt timen tåler det."""
+        boost = float(self.rotation.option(OPT_LIST_BOOST) or 0)
+        room = self.room
+        if not self.boosting or boost <= 0 or room is None:
+            return 0.0
+        return max(min(boost, room - self.base_budget), 0.0)
+
+    @property
+    def normal_budget(self) -> float:
+        """Effektgrensen for ovnene (W) som vanlig (med boost)."""
+        return round(self.base_budget + self.boost_w)
 
     @property
     def car_budget(self) -> float | None:
         """Lavere grense mens bilen trenger plassen, ellers None."""
         load = self.rotation.load
-        car = float(self.rotation.option(OPT_LIST_BUDGET_CAR) or 0)
+        if self.budget_mode == "fixed":
+            car = float(self.rotation.option(OPT_LIST_BUDGET_CAR) or 0)
+        else:
+            car = self._pct(OPT_LIST_BUDGET_CAR_PCT)
         if load is None or not load.heat_yield or car <= 0:
             return None
         return min(car, self.normal_budget)
+
+    def _update_budget(self) -> None:
+        """Automatisk grense og boost, med litt treghet så det ikke flimrer."""
+        if self.budget_mode == "auto":
+            room = self.room
+            if room is None:
+                self._auto_w = None
+            else:
+                low = self._pct(OPT_LIST_BUDGET_MIN_PCT)
+                high = max(self._pct(OPT_LIST_BUDGET_MAX_PCT), low)
+                new = min(max(room, low), high)
+                if (
+                    self._auto_w is None
+                    or new > self._auto_w
+                    or new < self._auto_w - AUTO_DROP_W
+                    or new <= low
+                ):
+                    self._auto_w = round(new)
+        else:
+            self._auto_w = None
+        if float(self.rotation.option(OPT_LIST_BOOST) or 0) <= 0:
+            self.boosting = False
+            return
+        auto = [
+            h
+            for h in self.rotation.heaters.values()
+            if h.mode == "auto" and h.available and h.deviation is not None
+        ]
+        need = max(BOOST_MIN_COUNT, math.ceil(BOOST_SHARE * len(auto)))
+        limit = BOOST_OFF if self.boosting else BOOST_ON
+        cold = sum(1 for h in auto if h.deviation <= -limit)
+        self.boosting = cold >= need
 
     @property
     def budget(self) -> float:
@@ -278,6 +391,22 @@ class HeaterList:
             return
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
+        self._update_budget()
+
+        candidates = [
+            h
+            for h in self.ranked()
+            if h.entity_id not in blocked
+            and not self.is_on(h.entity_id)
+            and self.needs_heat(h)
+            and self._since(h.entity_id, now) >= MIN_OFF
+        ]
+        if self._reserved is not None:
+            reserved = [h for h in candidates if h.entity_id == self._reserved]
+            if reserved:
+                candidates = [*reserved, *(h for h in candidates if h not in reserved)]
+            else:
+                self._reserved = None
 
         # 1. Ferdige ovner av (har nådd settpunktet)
         done = [
@@ -287,6 +416,28 @@ class HeaterList:
             and h.deviation >= WARM_ABOVE
             and self._since(h.entity_id, now) >= MIN_ON
         ]
+        # 1b. En kald ovn venter uten plass: de som står på settpunktet gir plass
+        released: list[Heater] = []
+        if candidates:
+            keep = [h for h in on if h not in done]
+            for heater in sorted(
+                (
+                    h
+                    for h in keep
+                    if h.deviation is not None
+                    and h.deviation >= RELEASE_AT
+                    and self._since(h.entity_id, now) >= MIN_ON
+                ),
+                key=lambda h: h.deviation,
+                reverse=True,
+            ):
+                if self.fits([*keep, candidates[0]], fixed):
+                    break
+                keep.remove(heater)
+                released.append(heater)
+            if not self.fits([*keep, candidates[0]], fixed):
+                released = []  # hjelper ikke: la dem stå
+            done += released
         # 2. Over grensen: de varmeste av først, uansett minste tid
         rest = [h for h in on if h not in done]
         for heater in sorted(
@@ -297,9 +448,21 @@ class HeaterList:
             done.append(heater)
             rest.remove(heater)
         if done:
-            reached = [h.entity_id for h in done if (h.deviation or 0) >= WARM_ABOVE]
+            reached = [
+                h.entity_id
+                for h in done
+                if (h.deviation or 0) >= WARM_ABOVE and h not in released
+            ]
             if reached:
                 await self._set(reached, False, now, "nådd settpunktet")
+            if released:
+                await self._set(
+                    [h.entity_id for h in released],
+                    False,
+                    now,
+                    "nådd settpunktet, gir plass",
+                )
+                reached += [h.entity_id for h in released]
             over = [h.entity_id for h in done if h.entity_id not in reached]
             if over:
                 await self._set(
@@ -315,14 +478,6 @@ class HeaterList:
             self.last_action = "off"
             return
 
-        candidates = [
-            h
-            for h in self.ranked()
-            if h.entity_id not in blocked
-            and not self.is_on(h.entity_id)
-            and self.needs_heat(h)
-            and self._since(h.entity_id, now) >= MIN_OFF
-        ]
         if not candidates:
             return
         coldest = candidates[0]
@@ -337,6 +492,7 @@ class HeaterList:
             if r.load is not None and r.load.recent_switch_on(now):
                 return
             self._last_add = now
+            self._reserved = None
             await self._set([coldest.entity_id], True, now)
             self.last_action = "on"
             return
@@ -344,28 +500,37 @@ class HeaterList:
         # 4. Ikke plass: bytt ut en varmere hvis avviket er stort nok
         if self.rotation.option(OPT_LIST_SWAP) != "deviation":
             return
+        if self._reserved is not None:
+            # Fikk ikke plass likevel: prøv på nytt neste steg
+            self._reserved = None
+            return
         diff = float(self.rotation.option(OPT_LIST_SWAP_DIFF))
-        warmest = max(
+        warm = sorted(
             (h for h in rest if self._since(h.entity_id, now) >= MIN_ON),
             key=lambda h: h.deviation if h.deviation is not None else 99,
-            default=None,
+            reverse=True,
         )
-        if (
-            warmest is not None
-            and coldest.deviation is not None
-            and (warmest.deviation if warmest.deviation is not None else 99)
-            - coldest.deviation
-            >= diff
-            and self.fits([*(h for h in rest if h is not warmest), coldest], fixed)
-        ):
-            # Den kaldeste slås på i neste steg
-            await self._set(
-                [warmest.entity_id],
-                False,
-                now,
-                f"byttet med {r.load.name(coldest.entity_id) if r.load else coldest.entity_id}",
-            )
-            self.last_action = "swap"
+        # Prøv alle par: kaldeste først, mot den varmeste som gir nok plass
+        for cold in candidates:
+            if cold.deviation is None:
+                continue
+            need = diff * COLD_SWAP_FACTOR if self.is_cold(cold) else diff
+            for heater in warm:
+                dev = heater.deviation if heater.deviation is not None else 99
+                if dev - cold.deviation < need:
+                    break  # resten er kaldere
+                if not self.fits([*(h for h in rest if h is not heater), cold], fixed):
+                    continue
+                # Den som byttes inn, slås på i neste steg
+                self._reserved = cold.entity_id
+                await self._set(
+                    [heater.entity_id],
+                    False,
+                    now,
+                    f"byttet med {r.load.name(cold.entity_id) if r.load else cold.entity_id}",
+                )
+                self.last_action = "swap"
+                return
 
     async def _set(
         self,
