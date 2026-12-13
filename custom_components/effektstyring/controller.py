@@ -109,6 +109,7 @@ from .forecast import (
 from .heaterlist import HeaterList
 from .learn import PowerLearner
 from .learning import LearnLog
+from .night_temp import PHASE_NIGHT, night_plan, wanted_phase
 from .notify import tts_fire_sensors
 from .prices import Price, PriceSettings, PricesNow, price, prices_now, support
 from .tariff import parse_numbers
@@ -373,6 +374,10 @@ class RotationController:
         for heater in self.heaters.values():
             heater.openings = list(openings.get(heater.entity_id) or [])
         self.fire = False
+        # Natt-temperatur per ovn: gjeldende fase og komforttemperaturen som
+        # settes tilbake når natten er over
+        self.night_phase: dict[str, str] = {}
+        self.night_comfort: dict[str, float] = {}
         self.fire_since: datetime | None = None
         self.vacation = Vacation(self)
         # Brannfare per rom: {entitet: {"since", "active", "temp", "cool_since"}}
@@ -575,6 +580,12 @@ class RotationController:
         for entity_id, setpoint in data.get("setpoints", {}).items():
             if entity_id in self.heaters:
                 self.heaters[entity_id].setpoint = setpoint
+        self.night_phase = {
+            str(k): str(v) for k, v in (data.get("night_phase") or {}).items()
+        }
+        self.night_comfort = {
+            str(k): float(v) for k, v in (data.get("night_comfort") or {}).items()
+        }
         for entity_id, value in data.get("max_power", {}).items():
             if entity_id in self.heaters:
                 self.heaters[entity_id].learned_power = value
@@ -610,6 +621,8 @@ class RotationController:
                 for h in self.heaters.values()
                 if h.setpoint is not None
             },
+            "night_phase": self.night_phase,
+            "night_comfort": self.night_comfort,
             "hour": self.hour.as_dict(),
             "cost": self.cost.as_dict(),
             "energy": self.energy.as_dict(),
@@ -707,6 +720,7 @@ class RotationController:
             self.hass, self._check_hot(now), f"{DOMAIN} brannfare"
         )
         self._schedule_floors(now)
+        self._schedule_night(now)
         if self.ventilation.configured:
             self.entry.async_create_background_task(
                 self.hass, self.ventilation.async_step(now), f"{DOMAIN} ventilasjon"
@@ -720,6 +734,54 @@ class RotationController:
         # Sjelden nok til å skåne SD-kort
         if now.minute % 5 == 0:
             self._save()
+
+    @callback
+    def _schedule_night(self, now: datetime) -> None:
+        """Natt-temperatur per ovn: bytt settpunkt ved start og slutt på natten."""
+        settings = self.option(OPT_HEATER_CONTROL) or {}
+        local = dt_util.as_local(now).time()
+        for entity_id, heater in self.heaters.items():
+            item = settings.get(entity_id) or {}
+            phase = wanted_phase(item, local)
+            if phase is None:
+                # Ikke (lenger) natt-temperatur: tilbake til komfort hvis natten gjaldt
+                if self.night_phase.pop(entity_id, None) == PHASE_NIGHT:
+                    comfort = self.night_comfort.pop(entity_id, None)
+                    if comfort is not None:
+                        self._set_normal_later(entity_id, comfort)
+                continue
+            if self.night_phase.get(entity_id) == phase:
+                continue
+            first = entity_id not in self.night_phase
+            self.night_phase[entity_id] = phase
+            if phase == PHASE_NIGHT:
+                plan = night_plan(item)
+                if plan is None:
+                    continue
+                if heater.normal is not None and entity_id not in self.night_comfort:
+                    self.night_comfort[entity_id] = heater.normal
+                self._set_normal_later(entity_id, plan[0])
+            elif not first:
+                comfort = self.night_comfort.pop(entity_id, None)
+                if comfort is not None:
+                    self._set_normal_later(entity_id, comfort)
+            self._save()
+
+    def night_info(self, entity_id: str) -> dict[str, Any]:
+        """Natt-temperaturen for panelet."""
+        item = (self.option(OPT_HEATER_CONTROL) or {}).get(entity_id) or {}
+        return {
+            "night": item.get("night"),
+            "night_from": item.get("night_from"),
+            "night_to": item.get("night_to"),
+            "night_now": self.night_phase.get(entity_id) == PHASE_NIGHT,
+            "comfort": self.night_comfort.get(entity_id),
+        }
+
+    def _set_normal_later(self, entity_id: str, value: float) -> None:
+        self.entry.async_create_background_task(
+            self.hass, self.async_set_normal(entity_id, value), f"{DOMAIN} natt"
+        )
 
     @callback
     def refresh(self) -> None:
@@ -2103,6 +2165,8 @@ class RotationController:
             self.entry.async_create_background_task(
                 self.hass, self._control_changed(changed), f"{DOMAIN} styring"
             )
+        if not initial and self.hass.is_running:
+            self._schedule_night(dt_util.utcnow())
 
     async def _control_changed(self, heaters: list[Heater]) -> None:
         """Ny styring for en ovn: still termostaten etter den."""

@@ -306,6 +306,7 @@ Knappen **Temp** ved siden av Automatikk på Ovner-kortet viser − og + ved hve
 | **Av og på** (standard) | Effektstyring slår termostaten av og på |
 | **Senk settpunkt** | Termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk» (standard 2°); når den skal på, settes det vanlige tilbake. Termostaten melder temperatur hele tiden og styrer releet selv |
 | **Temperatursensor** | Listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens føler. Når listen vil ha varme, løftes settpunktet med «Løft» (standard 2°), så termostaten varmer selv om dens egen føler synes det er nok. Det løftede settpunktet er en øvre sperre |
+| **Natt** | Egen natt-temperatur med egne tider for ovnen, f.eks. 18° fra 22:00 til 06:00. Når natten starter, huskes «Temp» som komforttemperatur og ovnen får natt-temperaturen; når den er over, settes komforttemperaturen tilbake. Endrer du temperaturen om natten, gjelder det til morgenen. Tomt felt: ingen natt-temperatur. Erstatter en egen tidsplan-automasjon for ovnen, så ikke to styrer samme termostat |
 
 Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår alltid termostaten helt av. Endrer du settpunktet på
 termostaten, blir det nytt vanlig settpunkt. Slås automatikken av, settes de vanlige settpunktene tilbake.

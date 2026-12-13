@@ -1,5 +1,7 @@
 """Styring per ovn: senk settpunkt og ekstern temperatursensor."""
 
+from datetime import timedelta
+
 from homeassistant.core import ServiceCall
 import pytest
 
@@ -195,3 +197,65 @@ async def test_pending_setpoint_gives_up_when_never_taken(
         freezer.tick(60)
     assert kjokken.pending is None
     assert kjokken.normal == 15.0
+
+
+def test_night_window_pure():
+    from datetime import time
+
+    from custom_components.effektstyring.night_temp import in_window, wanted_phase
+
+    assert in_window(time(23), time(22), time(6))
+    assert in_window(time(5, 59), time(22), time(6))
+    assert not in_window(time(6), time(22), time(6))
+    assert in_window(time(13), time(12), time(14))
+    assert not in_window(time(12), time(12), time(12))
+    assert wanted_phase({}, time(23)) is None
+    assert wanted_phase({"night": 18, "night_from": "22:00"}, time(23)) is None
+    item = {"night": 18, "night_from": "22:00", "night_to": "06:00"}
+    assert wanted_phase(item, time(23)) == "night"
+    assert wanted_phase(item, time(12)) == "day"
+
+
+async def test_night_temperature_per_heater(
+    hass, calls, temps, freezer, hass_ws_client
+):
+    from homeassistant.util import dt as dt_util
+
+    entry = await setup_list(hass, calls, list_budget_w=5000)
+    c = entry.runtime_data
+    set_heater(hass, "climate.kjokken", "heat", current=20.0, target=21.0)
+    await step(hass, freezer, entry)
+    local = dt_util.as_local(dt_util.utcnow())
+    start = (local - timedelta(minutes=5)).strftime("%H:%M")
+    end = (local + timedelta(hours=2)).strftime("%H:%M")
+    client = await hass_ws_client(hass)
+    base = {
+        "type": "effektstyring/heater_control",
+        "entry_id": entry.entry_id,
+        "entity_id": "climate.kjokken",
+    }
+    # Ugyldig klokkeslett avvises
+    await client.send_json_auto_id({**base, "night_from": "25:99x"})
+    assert not (await client.receive_json())["success"]
+    await client.send_json_auto_id(
+        {**base, "night": 18, "night_from": start, "night_to": end}
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    await step(hass, freezer, entry)
+    # Natten har startet: natt-temperatur, komfort huskes
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 18
+    assert c.night_comfort["climate.kjokken"] == 21.0
+    assert c.night_info("climate.kjokken")["night_now"]
+    # Natten er over: komforttemperaturen tilbake
+    freezer.tick(timedelta(hours=2))
+    await step(hass, freezer, entry)
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 21.0
+    assert "climate.kjokken" not in c.night_comfort
+    # Neste natt, og så fjernes natt-temperaturen midt på natten: komfort tilbake
+    freezer.tick(timedelta(hours=22))
+    await step(hass, freezer, entry)
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 18
+    await set_control(hass, entry, "climate.kjokken")
+    await step(hass, freezer, entry)
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 21.0
