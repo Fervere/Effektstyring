@@ -378,6 +378,7 @@ class RotationController:
         # settes tilbake når natten er over
         self.night_phase: dict[str, str] = {}
         self.night_comfort: dict[str, float] = {}
+        self.night_applied: dict[str, float] = {}  # natt-temperaturen som er satt
         self.fire_since: datetime | None = None
         self.vacation = Vacation(self)
         # Brannfare per rom: {entitet: {"since", "active", "temp", "cool_since"}}
@@ -586,6 +587,9 @@ class RotationController:
         self.night_comfort = {
             str(k): float(v) for k, v in (data.get("night_comfort") or {}).items()
         }
+        self.night_applied = {
+            str(k): float(v) for k, v in (data.get("night_applied") or {}).items()
+        }
         for entity_id, value in data.get("max_power", {}).items():
             if entity_id in self.heaters:
                 self.heaters[entity_id].learned_power = value
@@ -623,6 +627,7 @@ class RotationController:
             },
             "night_phase": self.night_phase,
             "night_comfort": self.night_comfort,
+            "night_applied": self.night_applied,
             "hour": self.hour.as_dict(),
             "cost": self.cost.as_dict(),
             "energy": self.energy.as_dict(),
@@ -745,12 +750,23 @@ class RotationController:
             phase = wanted_phase(item, local)
             if phase is None:
                 # Ikke (lenger) natt-temperatur: tilbake til komfort hvis natten gjaldt
+                self.night_applied.pop(entity_id, None)
                 if self.night_phase.pop(entity_id, None) == PHASE_NIGHT:
                     comfort = self.night_comfort.pop(entity_id, None)
                     if comfort is not None:
                         self._set_normal_later(entity_id, comfort)
                 continue
             if self.night_phase.get(entity_id) == phase:
+                plan = night_plan(item)
+                # Ny natt-temperatur valgt mens natten pågår: gjelder med en gang
+                if (
+                    phase == PHASE_NIGHT
+                    and plan is not None
+                    and self.night_applied.get(entity_id) not in (None, plan[0])
+                ):
+                    self.night_applied[entity_id] = plan[0]
+                    self._set_normal_later(entity_id, plan[0])
+                    self._save()
                 continue
             first = entity_id not in self.night_phase
             self.night_phase[entity_id] = phase
@@ -760,8 +776,10 @@ class RotationController:
                     continue
                 if heater.normal is not None and entity_id not in self.night_comfort:
                     self.night_comfort[entity_id] = heater.normal
+                self.night_applied[entity_id] = plan[0]
                 self._set_normal_later(entity_id, plan[0])
             elif not first:
+                self.night_applied.pop(entity_id, None)
                 comfort = self.night_comfort.pop(entity_id, None)
                 if comfort is not None:
                     self._set_normal_later(entity_id, comfort)

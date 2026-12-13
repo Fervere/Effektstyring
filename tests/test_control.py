@@ -247,6 +247,16 @@ async def test_night_temperature_per_heater(
     assert hass.states.get("climate.kjokken").attributes["temperature"] == 18
     assert c.night_comfort["climate.kjokken"] == 21.0
     assert c.night_info("climate.kjokken")["night_now"]
+    # Ny natt-temperatur midt på natten: gjelder med en gang
+    item = {"night": 17, "night_from": start, "night_to": end}
+    await set_control(hass, entry, "climate.kjokken", **item)
+    await step(hass, freezer, entry)
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 17
+    assert c.night_comfort["climate.kjokken"] == 21.0
+    # Temp endret i panelet om natten: gjelder til morgenen
+    await c.async_set_normal("climate.kjokken", 19.5)
+    await step(hass, freezer, entry)
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 19.5
     # Natten er over: komforttemperaturen tilbake
     freezer.tick(timedelta(hours=2))
     await step(hass, freezer, entry)
@@ -255,7 +265,7 @@ async def test_night_temperature_per_heater(
     # Neste natt, og så fjernes natt-temperaturen midt på natten: komfort tilbake
     freezer.tick(timedelta(hours=22))
     await step(hass, freezer, entry)
-    assert hass.states.get("climate.kjokken").attributes["temperature"] == 18
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 17
     await set_control(hass, entry, "climate.kjokken")
     await step(hass, freezer, entry)
     assert hass.states.get("climate.kjokken").attributes["temperature"] == 21.0
