@@ -295,7 +295,12 @@
               "list_budget_car_pct": "Heater power limit when the car needs the room (%)",
               "list_budget_min_pct": "Automatic: at least (%)",
               "list_budget_max_pct": "Automatic: at most (%)",
-              "list_boost_w": "Boost when many heaters are cold"
+              "list_boost_w": "Boost when many heaters are cold",
+              "sleep_heaters": "Prioritize when someone sleeps",
+              "sleep_entities": "Someone sleeps when these are on",
+              "sleep_night": "The night window counts as sleep",
+              "sleep_start": "Night from",
+              "sleep_end": "Night until"
             },
             "data_description": {
               "list_limit": "Power: sum of rated power. Count: the N coldest. Both: whichever is reached first.",
@@ -314,12 +319,17 @@
               "floor_max_drop": "If the floor drops more than this below its fixed temperature while waiting, it is let in anyway.",
               "floor_peak": "When the hour looks set to exceed the hourly limit (the same one load control uses), the floor heating that started last waits with a setpoint 2 degrees lower. It is let in when there is room in the hour (often the next hour), after the same learned waiting time as when taking turns (15–60 min), or if it gets too cold. The floor holds its heat, so it is rarely noticed. Works with a single floor too.",
               "list_budget_car_w": "Applies when “charge now” is on or the charge plan won't make it, and the car gets less than it wants. The warmest heaters are taken out first, calmly. Heaters below the too-cold limit are let in anyway. The heaters get the room back five minutes after the car has enough. 0 turns it off.",
-              "list_budget_mode": "Fixed: the limit in W below. Share: a percentage of the sum of learned rated power, so it follows when heaters learn new power or are added. Automatic: what the hour allows minus the rest of the house (water heater and other), between at least and at most.",
+              "list_budget_mode": "Fixed: the limit in W below. Share: a percentage of the sum of learned rated power, so it follows when heaters learn new power or are added. Automatic: what the hour allows minus the rest of the house (water heater and other), between at least and at most. Learned: starts at the share and stays fixed. If many heaters were too cold for more than an hour in the last 3 hours, it goes up 5%. At night it goes down 5% if there was less than a quarter of an hour with many cold heaters all day. Always between at least and at most. Bedrooms while someone sleeps count double.",
               "list_budget_pct": "Share of the sum of learned rated power. 50% means roughly half the heaters on at a time.",
               "list_budget_car_pct": "Like “Heater power limit when the car needs the room”, but as a percentage of learned rated power. 0 turns it off.",
               "list_budget_min_pct": "The floor for Automatic, as a percentage of learned rated power.",
               "list_budget_max_pct": "The ceiling for Automatic, as a percentage of learned rated power.",
-              "list_boost_w": "Extra power for the heaters when at least 2 heaters (or a quarter of them) are more than 1 degree below setpoint. Never more than the hour allows. Lasts until fewer than that are half a degree below. 0 turns it off."
+              "list_boost_w": "Extra power for the heaters when at least 2 heaters (or a quarter of them) are more than 1 degree below setpoint. Never more than the hour allows. Lasts until fewer than that are half a degree below. 0 turns it off.",
+              "sleep_heaters": "The heaters in the bedrooms. When someone sleeps they go first in the queue, keep their place, and if they lack room an ordinary heater is swapped out without a deviation gap.",
+              "sleep_entities": "Switches or sensors that mean someone is asleep, e.g. “Baby sleeps” or bedroom presence.",
+              "sleep_night": "On: the bedrooms are also prioritized in the night window below.",
+              "sleep_start": "Start of the night window.",
+              "sleep_end": "End of the night window."
             },
             "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."
           },
@@ -696,7 +706,8 @@
       "options": {
         "fixed": "Fixed (W)",
         "percent": "Share of learned power (%)",
-        "auto": "Automatic from the hour"
+        "auto": "Automatic from the hour",
+        "learned": "Learned (adjusts to cold)"
       }
     }
   },

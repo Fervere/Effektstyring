@@ -802,3 +802,66 @@ async def test_boost_limited_by_what_the_hour_allows(hass, calls, freezer, monke
     hl = entry.runtime_data.heater_list
     await step(hass, freezer, entry)
     assert hl.boosting and hl.budget == 2300
+
+
+async def test_bedroom_first_while_someone_sleeps(hass, calls, freezer):
+    hass.states.async_set("input_boolean.baby_sover", "off")
+    entry = await setup_list(
+        hass,
+        calls,
+        sleep_heaters=["climate.kjokken"],
+        sleep_entities=["input_boolean.baby_sover"],
+    )
+    await step(hass, freezer, entry)
+    await step(hass, freezer, entry)
+    assert on(hass) == ["climate.gang", "climate.stue"]
+    # Noen sover: kjøkkenet (-0,5°) byttes inn selv om stua er kaldere
+    hass.states.async_set("input_boolean.baby_sover", "on")
+    await step(hass, freezer, entry, seconds=300)
+    assert entry.runtime_data.heater_list.sleeping
+    assert len(on(hass)) == 1
+    await step(hass, freezer, entry)
+    assert "climate.kjokken" in on(hass)
+    # Soverommet gir ikke fra seg plassen ved settpunktet
+    set_heater(hass, "climate.kjokken", "heat", current=21.0, target=21.0)
+    await step(hass, freezer, entry, seconds=300)
+    assert "climate.kjokken" in on(hass)
+
+
+async def test_sleep_night_window(hass, calls, freezer):
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    freezer.move_to("2026-12-13 23:30:00+01:00")
+    entry = await setup_list(
+        hass, calls, sleep_heaters=["climate.kjokken"], sleep_night=True
+    )
+    hl = entry.runtime_data.heater_list
+    assert hl.sleeping
+    assert hl.ranked()[0].entity_id == "climate.kjokken"
+    freezer.move_to("2026-12-14 12:00:00+01:00")
+    assert not hl.sleeping
+    assert hl.ranked()[0].entity_id == "climate.gang"
+
+
+async def test_learned_budget_rises_after_cold_day(hass, calls, freezer):
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    freezer.move_to("2026-12-13 20:00:00+01:00")
+    entry = await setup_list(
+        hass, calls, list_budget_mode="learned", list_budget_pct=50
+    )
+    hl = entry.runtime_data.heater_list
+    set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
+    assert hl.budget == 2000  # 50 % av 4000 W
+    for _ in range(30):  # 2,5 timer med tre kalde ovner: står fast
+        await step(hass, freezer, entry, seconds=300)
+        assert hl.budget == 2000
+    for _ in range(7):  # 3-timersvinduet er over: opp
+        await step(hass, freezer, entry, seconds=300)
+    assert hl.learned_share == 55 and hl.budget == 2200
+    # Varmt døgn: ned om natten
+    for h in H:
+        set_heater(hass, h, hass.states.get(h).state, current=21.5, target=21.0)
+    freezer.move_to("2026-12-14 00:01:00+01:00")
+    await step(hass, freezer, entry)
+    freezer.move_to("2026-12-15 00:01:00+01:00")
+    await step(hass, freezer, entry)
+    assert hl.learned_share == 50

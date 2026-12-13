@@ -14,9 +14,16 @@ Når en kald ovn venter og det ikke er plass, gir ovner som har nådd
 settpunktet (avvik 0 eller mer) fra seg plassen. Termostaten regulerer rundt
 settpunktet, så ellers kunne de blitt stående i timevis.
 
+Når noen sover (en bryter eller sensor er på, eller i nattvinduet), kommer
+ovnene som er valgt for det (soverom), først. De gir ikke fra seg plassen, og
+mangler de plass, byttes en vanlig ovn ut uten krav om avviksforskjell.
+
 Grensen kan være effekt (W), antall ovner, eller begge (den som nås først).
-Effektgrensen kan være fast (W), en andel av den lærte merkeeffekten (%), eller
-automatisk etter det timen tåler (mellom et gulv og et tak i %). Er mange ovner
+Effektgrensen kan være fast (W), en andel av den lærte merkeeffekten (%),
+automatisk etter det timen tåler (mellom et gulv og et tak i %), eller lært:
+en andel som står fast, går opp hver 3. time hvis mange ovner har vært for
+kalde mer enn en time, og ned om natten etter et varmt døgn (mellom gulvet og
+taket). Er mange ovner
 kalde samtidig, kan grensen økes med en boost, så langt timen tåler det.
 
 Hver ovn kan også settes til «alltid på» eller «alltid av». De holdes slik.
@@ -29,10 +36,10 @@ sikringsvernet ligger over dette og kan koble ut alt.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, time
 import logging
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON
 from homeassistant.util import dt as dt_util
@@ -54,6 +61,11 @@ from .const import (
     OPT_LIST_SWAP,
     OPT_LIST_SWAP_DIFF,
     OPT_NEED,
+    OPT_SLEEP_END,
+    OPT_SLEEP_ENTITIES,
+    OPT_SLEEP_HEATERS,
+    OPT_SLEEP_NIGHT,
+    OPT_SLEEP_START,
 )
 
 if TYPE_CHECKING:
@@ -73,6 +85,19 @@ BOOST_ON = 1.0  # ° under settpunkt: teller som kald for boost
 BOOST_OFF = 0.5  # ° under settpunkt: boosten holdes til færre er så kalde
 BOOST_MIN_COUNT = 2  # minst så mange kalde ovner
 BOOST_SHARE = 0.25  # eller denne andelen av ovnene, det som er størst
+LEARN_STEP = 5.0  # %-poeng per justering
+LEARN_WINDOW_S = 3 * 3600  # opp vurderes hver 3. time
+LEARN_UP_S = 3600  # mer enn så lenge med mange kalde ovner i vinduet: opp
+LEARN_DOWN_H = 0.25  # under så mange timer i døgnet: ned om natten
+
+
+def parse_time(value: object) -> time | None:
+    """«22:00» eller «22:00:00» -> time."""
+    try:
+        parts = [int(x) for x in str(value).split(":")[:2]]
+        return time(parts[0], parts[1] if len(parts) > 1 else 0)
+    except ValueError, IndexError:
+        return None
 
 
 class HeaterList:
@@ -88,6 +113,12 @@ class HeaterList:
         self._auto_w: float | None = None
         self.boosting = False
         self._reserved: str | None = None  # byttet inn, slås på neste steg
+        self.learned_pct: float | None = None  # Lært: andel nå
+        self.cold_s = 0.0  # sekunder i døgnet med mange kalde ovner
+        self._learn_day: str | None = None
+        self._learn_at: datetime | None = None
+        self.window_s = 0.0  # kalde sekunder i dette 3-timersvinduet
+        self._window_start: datetime | None = None
 
     # ------------------------------------------------------------------ verdier
 
@@ -133,6 +164,8 @@ class HeaterList:
             if self._auto_w is None:
                 return self._pct(OPT_LIST_BUDGET_PCT)
             return self._auto_w
+        if mode == "learned":
+            return self.learned_share / 100 * self.total_rated
         return float(self.rotation.option(OPT_LIST_BUDGET))
 
     @property
@@ -160,6 +193,96 @@ class HeaterList:
         if load is None or not load.heat_yield or car <= 0:
             return None
         return min(car, self.normal_budget)
+
+    @property
+    def learned_share(self) -> float:
+        """Lært andel (%), innenfor gulv og tak."""
+        start = float(self.rotation.option(OPT_LIST_BUDGET_PCT) or 0)
+        low = float(self.rotation.option(OPT_LIST_BUDGET_MIN_PCT) or 0)
+        high = max(float(self.rotation.option(OPT_LIST_BUDGET_MAX_PCT) or 0), low)
+        value = self.learned_pct if self.learned_pct is not None else start
+        return min(max(value, low), high)
+
+    def _cold_count(self) -> float:
+        """Kalde ovner nå (soverom mens noen sover teller dobbelt)."""
+        return sum(
+            2 if self.priority(h) else 1
+            for h in self.rotation.heaters.values()
+            if h.mode == "auto"
+            and h.available
+            and h.deviation is not None
+            and h.deviation <= -BOOST_ON
+        )
+
+    def _learn(self, now: datetime) -> None:
+        """Tell tid med mange kalde ovner, og juster Lært én gang i døgnet."""
+        day = dt_util.as_local(now).date().isoformat()
+        if self._learn_day is None:
+            self._learn_day = day
+        if day != self._learn_day:
+            self._close_learn_day(now)
+            self._learn_day = day
+        if self._window_start is None:
+            self._window_start = now
+        elif (now - self._window_start).total_seconds() >= LEARN_WINDOW_S:
+            if self.window_s > LEARN_UP_S:
+                self._adjust(
+                    LEARN_STEP,
+                    f"{self.window_s / 3600:.1f} t med mange kalde ovner siste 3 timer",
+                    now,
+                )
+            self.window_s = 0.0
+            self._window_start = now
+        last, self._learn_at = self._learn_at, now
+        if last is None:
+            return
+        seconds = (now - last).total_seconds()
+        if not 0 < seconds <= 300:
+            return
+        auto = [h for h in self.rotation.heaters.values() if h.mode == "auto"]
+        need = max(BOOST_MIN_COUNT, math.ceil(BOOST_SHARE * len(auto)))
+        if self._cold_count() >= need:
+            self.cold_s += seconds
+            self.window_s += seconds
+
+    def _close_learn_day(self, now: datetime) -> None:
+        """Om natten: ned etter et varmt døgn."""
+        hours = self.cold_s / 3600
+        self.cold_s = 0.0
+        if hours < LEARN_DOWN_H:
+            self._adjust(
+                -LEARN_STEP, f"bare {hours:.1f} t med mange kalde ovner i går", now
+            )
+
+    def _adjust(self, step: float, why: str, now: datetime) -> None:
+        if self.budget_mode != "learned":
+            return
+        before = self.learned_share
+        self.learned_pct = before + step
+        after = self.learned_pct = self.learned_share  # innenfor gulv og tak
+        if after != before:
+            self.rotation.learn.note(
+                "heaters", "Effektgrense for ovnene", before, after, "%", why, now
+            )
+            self.rotation._save()
+
+    def learn_dict(self) -> dict[str, Any]:
+        """Til lagring."""
+        return {
+            "pct": self.learned_pct,
+            "cold_s": round(self.cold_s),
+            "window_s": round(self.window_s),
+            "day": self._learn_day,
+        }
+
+    def restore_learn(self, data: dict[str, Any] | None) -> None:
+        """Fra lagring."""
+        data = data or {}
+        pct = data.get("pct")
+        self.learned_pct = float(pct) if pct is not None else None
+        self.cold_s = float(data.get("cold_s") or 0)
+        self._learn_day = data.get("day")
+        self.window_s = float(data.get("window_s") or 0)
 
     def _update_budget(self) -> None:
         """Automatisk grense og boost, med litt treghet så det ikke flimrer."""
@@ -274,11 +397,37 @@ class HeaterList:
             if (h := self.rotation.heaters[e]).mode == "auto" or counts
         )
 
+    @property
+    def sleeping(self) -> bool:
+        """Noen sover: en valgt bryter/sensor er på, eller nattvinduet."""
+        for entity_id in self.rotation.option(OPT_SLEEP_ENTITIES) or []:
+            state = self.rotation.hass.states.get(entity_id)
+            if state is not None and state.state == "on":
+                return True
+        if not self.rotation.option(OPT_SLEEP_NIGHT):
+            return False
+        start = parse_time(self.rotation.option(OPT_SLEEP_START))
+        end = parse_time(self.rotation.option(OPT_SLEEP_END))
+        if start is None or end is None or start == end:
+            return False
+        now = dt_util.now().time()
+        if start < end:
+            return start <= now < end
+        return now >= start or now < end
+
+    def priority(self, heater: Heater) -> bool:
+        """Soverom mens noen sover."""
+        chosen = self.rotation.option(OPT_SLEEP_HEATERS) or []
+        return heater.entity_id in chosen and self.sleeping
+
     def ranked(self) -> list[Heater]:
-        """Alle ovner, størst avvik under settpunkt først."""
+        """Alle ovner, soverom først når noen sover, så størst avvik under settpunkt."""
         return sorted(
             self.rotation.heaters.values(),
-            key=lambda h: h.deviation if h.deviation is not None else 99,
+            key=lambda h: (
+                not self.priority(h),
+                h.deviation if h.deviation is not None else 99,
+            ),
         )
 
     def _since(self, entity_id: str, now: datetime) -> float:
@@ -391,6 +540,7 @@ class HeaterList:
             return
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
+        self._learn(now)
         self._update_budget()
 
         candidates = [
@@ -427,6 +577,7 @@ class HeaterList:
                     if h.deviation is not None
                     and h.deviation >= RELEASE_AT
                     and self._since(h.entity_id, now) >= MIN_ON
+                    and not self.priority(h)
                 ),
                 key=lambda h: h.deviation,
                 reverse=True,
@@ -441,7 +592,11 @@ class HeaterList:
         # 2. Over grensen: de varmeste av først, uansett minste tid
         rest = [h for h in on if h not in done]
         for heater in sorted(
-            rest, key=lambda h: h.deviation if h.deviation is not None else 99
+            rest,
+            key=lambda h: (
+                not self.priority(h),
+                h.deviation if h.deviation is not None else 99,
+            ),
         )[::-1]:
             if self.fits(rest, fixed):
                 break
@@ -497,8 +652,10 @@ class HeaterList:
             self.last_action = "on"
             return
 
-        # 4. Ikke plass: bytt ut en varmere hvis avviket er stort nok
-        if self.rotation.option(OPT_LIST_SWAP) != "deviation":
+        # 4. Ikke plass: bytt ut en varmere hvis avviket er stort nok.
+        # Soverom når noen sover, byttes inn også uten bytte etter avvik.
+        by_deviation = self.rotation.option(OPT_LIST_SWAP) == "deviation"
+        if not by_deviation and not self.priority(coldest):
             return
         if self._reserved is not None:
             # Fikk ikke plass likevel: prøv på nytt neste steg
@@ -506,7 +663,11 @@ class HeaterList:
             return
         diff = float(self.rotation.option(OPT_LIST_SWAP_DIFF))
         warm = sorted(
-            (h for h in rest if self._since(h.entity_id, now) >= MIN_ON),
+            (
+                h
+                for h in rest
+                if self._since(h.entity_id, now) >= MIN_ON and not self.priority(h)
+            ),
             key=lambda h: h.deviation if h.deviation is not None else 99,
             reverse=True,
         )
@@ -514,7 +675,12 @@ class HeaterList:
         for cold in candidates:
             if cold.deviation is None:
                 continue
-            need = diff * COLD_SWAP_FACTOR if self.is_cold(cold) else diff
+            if self.priority(cold):
+                need = -math.inf  # soverommet går foran, uansett avvik
+            elif not by_deviation:
+                continue
+            else:
+                need = diff * COLD_SWAP_FACTOR if self.is_cold(cold) else diff
             for heater in warm:
                 dev = heater.deviation if heater.deviation is not None else 99
                 if dev - cold.deviation < need:
