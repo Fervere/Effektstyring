@@ -1151,8 +1151,11 @@ class EffektstyringPanel extends HTMLElement {
     const estMax = (e.daily_peaks || {})[todayKey] ?? null;
     const at = (iso) => (iso ? ` kl. ${clock(new Date(iso))}` : "");
     const peakText = (v, f, iso) => (v === null ? "" : `Høyeste i dag: ${f(v)}${at(iso)}`);
-    const out = (e.order || ["low", "medium"]).slice(0, level).map((x) => ORDER_NAMES[x] || x);
-    const levelText = out.length ? `Ute: ${out.join(", ")}` : "Ingen laster ute";
+    const out = e.shed_out || (e.order || ["low", "medium"]).slice(0, level).map((x) => ORDER_NAMES[x] || x);
+    const next = (e.shed_queue || []).slice(0, 4);
+    const levelText =
+      (out.length ? `Ute: ${out.join(", ")}` : "Ingen laster ute") +
+      (next.length ? ` · Neste ut: ${next.map((n, i) => `${i + 1}. ${n}`).join(", ")}` : "");
         const fc = e.forecast || {};
     const ft = fc.tier;
     const ftShare = ft ? (ft.probabilities.find((p) => p.tier === ft.tier) || {}).share : null;

@@ -159,6 +159,8 @@ TICK = 10  # sekunder mellom kontroller uten nye målinger
 SENSOR_TIMEOUT = 30  # sekunder uten måling før billading stoppes
 STALE_AFTER = 120  # måling uten oppdatering regnes som borte
 SHED_SETTLE = 15  # sekunder mellom utkoblingstrinn
+SHED_EXTRA = 300  # W kuttet utover det som må til (gradvis utkobling)
+RESTORE_STEP = 120  # s mellom innkoblinger etter den første
 RAISE_HOLD = 60  # sekunder mellom hver økning av ladestrømmen
 LOWER_HOLD = 15  # sekunder mellom små senkinger under sikringen (over: straks)
 LOWER_NOW = 4  # A: større senkinger og stopp sendes alltid med en gang
@@ -255,6 +257,10 @@ class LoadController:
 
         self.level = 0
         self.snapshot: dict[int, list[str]] = {}  # laster som var på ved utkobling
+        # Laster som holdes ute per trinn (gradvis: bare de som måtte ut)
+        self.shed: dict[int, list[str]] = {}
+        self.shed_w: dict[str, float] = {}  # anslått effekt per utkoblet last
+        self._last_restore: datetime | None = None
         self.drop: dict[int, float] = {}  # målt effekt frigjort per trinn (W)
         self.charger_amps: int | None = None  # siste kommando, None = ukjent
         self.charger_wanted = 0
@@ -351,7 +357,7 @@ class LoadController:
         self._yield_clear_since: datetime | None = None
         self._base_samples: deque[tuple[datetime, float]] = deque()
         self._last_fail: datetime | None = None
-        self._drop_check: tuple[int, float] | None = None
+        self._drop_check: tuple[int, float, float] | None = None
         self._last_completed: str | None = None
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
@@ -380,6 +386,12 @@ class LoadController:
             self.level = min(int(stored.get("level", 0)), MAX_LEVEL)
             self._order_first = stored.get("order_first", self._order_first)
             self.snapshot = {int(k): v for k, v in stored.get("snapshot", {}).items()}
+            self.shed = {int(k): list(v) for k, v in (stored.get("shed") or {}).items()}
+            self.shed_w = {
+                k: float(v)
+                for k, v in (stored.get("shed_w") or {}).items()
+                if isinstance(v, int | float)
+            }
             self.drop = {int(k): v for k, v in stored.get("drop", {}).items()}
             self.daily_peaks = stored.get("daily_peaks", {})
             self.peak_hours = {
@@ -543,6 +555,8 @@ class LoadController:
         return {
             "level": self.level,
             "snapshot": {str(k): v for k, v in self.snapshot.items()},
+            "shed": {str(k): v for k, v in self.shed.items()},
+            "shed_w": self.shed_w,
             "drop": {str(k): v for k, v in self.drop.items()},
             "daily_peaks": self.daily_peaks,
             "peak_hours": self.peak_hours,
@@ -969,12 +983,21 @@ class LoadController:
                 else:
                     why = "Bilen fulgte ikke kommandoen"
                 top = self.rotation.top_text(("charger",))
-                await self._shed_next(now, base)
+                need = max(
+                    base - instant,
+                    hour_base - self.hour_rate if self.hour_rate is not None else 0.0,
+                    house - instant if car_ignored else 0.0,
+                    0.0,
+                )
+                if car_ignored and self.hour_rate is not None:
+                    need = max(need, hour_base + car_w - self.hour_rate)
+                out = await self._shed_next(now, base, need + SHED_EXTRA)
                 self._send(
                     f"🔥 Trinn {self.level}: laster koblet ut",
                     f"Forbruk {house:.0f} W, uten bil {base:.0f} W. {why}. "
                     + (f"Størst akkurat nå: {top}. " if top else "")
-                    + f"Utkoblet: {self.names(self.snapshot.get(self.level, []))}.",
+                    + f"Utkoblet nå: {self.names(out) if out else 'ingen'}. "
+                    + f"Ute totalt: {self.names(sorted(self.blocked_entities))}.",
                     priority="info",
                     kind="shed",
                 )
@@ -990,8 +1013,15 @@ class LoadController:
 
         if self.level > 0 and room_for(margin):
             delay = float(self.option(OPT_RESTORE_DELAY)) * 60
+            # Etter den første innkoblingen: kortere ventetid for de neste
+            if (
+                self._last_restore is not None
+                and (now - self._last_restore).total_seconds() < delay + RESTORE_STEP
+            ):
+                delay = min(delay, RESTORE_STEP)
             self._room_since = self._room_since or now
-            if room_for(self.drop.get(self.level, 0.0) + margin):
+            entity_id = self._restore_next()
+            if room_for(self._restore_need(entity_id) + margin):
                 self._under_since = self._under_since or now
             else:
                 self._under_since = None
@@ -1004,14 +1034,20 @@ class LoadController:
             if fits or overdue:
                 if overdue and not fits:
                     self.drop.pop(self.level, None)
-                await self._restore(self.level)
+                level = self.level
+                if entity_id is None:
+                    await self._restore(level)
+                else:
+                    await self._restore_one(entity_id)
+                self._last_restore = now
                 self._under_since = self._room_since = None
-                self._send(
-                    "✅ Normal last",
-                    f"Trinn {self.level + 1} koblet inn igjen.",
-                    kind="shed",
-                    resolves=self.level == 0,
-                )
+                if self.level < level:
+                    self._send(
+                        "✅ Normal last",
+                        f"Trinn {level} koblet inn igjen.",
+                        kind="shed",
+                        resolves=self.level == 0,
+                    )
         else:
             self._under_since = self._room_since = None
 
@@ -1078,16 +1114,34 @@ class LoadController:
                 kind="fuse",
             )
 
+    def _restore_need(self, entity_id: str | None) -> float:
+        """Plassen lasten trenger: anslaget, eller målt frigjort for trinnet."""
+        level = self.level
+        measured = self.drop.get(level)
+        if entity_id is None:
+            return 0.0
+        own = self.shed_w.get(entity_id)
+        if own is None:
+            own = self._estimate(entity_id)
+        if measured is None:
+            return own
+        others = sum(
+            self.shed_w.get(e, 0.0)
+            for e in self.level_shed(level)
+            if e != entity_id and e in self.snapshot.get(level, [])
+        )
+        return max(own, measured - others)
+
     def _check_drop(self, now: datetime, base: float) -> None:
         """Mål hvor mye et trinn faktisk frigjorde."""
         if self._drop_check is None or self._last_shed is None:
             return
         if (now - self._last_shed).total_seconds() < SHED_SETTLE:
             return
-        level, before = self._drop_check
+        level, before, earlier = self._drop_check
         self._drop_check = None
         if level <= self.level and self.allowed is not None:
-            released = max(before - base, 0.0)
+            released = max(before - base, 0.0) + earlier
             self.drop[level] = round(min(released, self.allowed * DROP_CAP))
             self.rotation.learn.track(
                 "shed",
@@ -1175,8 +1229,57 @@ class LoadController:
         """Laster som holdes ute nå."""
         blocked: set[str] = set()
         for level in range(1, self.level + 1):
-            blocked.update(self.label_entities(level))
+            blocked.update(self.level_shed(level))
         return blocked
+
+    def level_shed(self, level: int) -> list[str]:
+        """Lastene som holdes ute på trinnet (hele etiketten hvis ukjent)."""
+        if level in self.shed:
+            return self.shed[level]
+        return self.label_entities(level)
+
+    def _estimate(self, entity_id: str) -> float:
+        """Anslått effekt for en last (W)."""
+        if self.water.configured and entity_id == self.water.entity_id:
+            return float(self.water.rated)
+        heater = self.rotation.heaters.get(entity_id)
+        if heater is not None:
+            if heater.power:
+                return max(float(heater.power), 0.0) or self.rotation.heater_list.rated(
+                    heater
+                )
+            return self.rotation.heater_list.rated(heater)
+        return 1000.0
+
+    def _warmth(self, entity_id: str) -> tuple[bool, float]:
+        """Sorteringsnøkkel: soverom der noen sover sist, så varmest først."""
+        heater = self.rotation.heaters.get(entity_id)
+        if heater is None:
+            return (False, -99.0)  # ikke en ovn: før ovnene
+        priority = self.rotation.heater_list.priority(heater)
+        deviation = heater.deviation if heater.deviation is not None else 99.0
+        return (priority, -deviation)
+
+    def shed_queue(self) -> list[str]:
+        """Rekkefølgen lastene som står på nå kobles ut i."""
+        queue: list[str] = []
+        blocked = self.blocked_entities
+        for level in range(1, len(self.order) + 1):
+            on = [
+                e
+                for e in self.label_entities(level)
+                if e not in blocked and e not in queue and self._is_on(e)
+            ]
+            queue += sorted(on, key=self._warmth)
+        return queue
+
+    def _restore_next(self) -> str | None:
+        """Neste last inn igjen: soverom der noen sover først, så kaldest."""
+        was_on = self.snapshot.get(self.level, [])
+        out = [e for e in self.level_shed(self.level) if e in was_on]
+        if not out:
+            return None  # ingenting å slå på: hele trinnet slippes fri
+        return min(out, key=lambda e: (not self._warmth(e)[0], -self._warmth(e)[1]))
 
     def _is_on(self, entity_id: str) -> bool:
         state = self.hass.states.get(entity_id)
@@ -1207,7 +1310,7 @@ class LoadController:
             return
         found: list[str] = []
         for level in range(1, self.level + 1):
-            for entity_id in self.label_entities(level):
+            for entity_id in self.level_shed(level):
                 if not self._is_on(entity_id):
                     continue
                 sent = self._enforced.get(entity_id)
@@ -1222,20 +1325,129 @@ class LoadController:
             await self._switch(SERVICE_TURN_OFF, found)
             self._event("enforce", entities=found)
 
-    async def _shed_next(self, now: datetime, base: float) -> None:
+    async def _shed_next(
+        self, now: datetime, base: float, need: float | None = None
+    ) -> list[str]:
+        """Koble ut. Med need: én og én last til det dekker need (W).
+
+        Uten need (nød, brann): hele neste trinn.
+        """
+        if need is not None:
+            blocked = self.blocked_entities
+            pick: list[tuple[int, str]] = []
+            covered = 0.0
+            for level in range(1, self.level + 1):
+                for entity_id in sorted(
+                    (
+                        e
+                        for e in self.label_entities(level)
+                        if e not in blocked and self._is_on(e)
+                    ),
+                    key=self._warmth,
+                ):
+                    if covered >= need:
+                        break
+                    pick.append((level, entity_id))
+                    covered += self._estimate(entity_id)
+            if pick:
+                for level, entity_id in pick:
+                    self.shed.setdefault(level, []).append(entity_id)
+                    self.snapshot.setdefault(level, []).append(entity_id)
+                    self.shed_w[entity_id] = round(self._estimate(entity_id))
+                on = [e for _, e in pick]
+                self._last_shed = now
+                self._drop_check = (self.level, base, self.drop.get(self.level, 0.0))
+                await self._switch(SERVICE_TURN_OFF, on)
+                self.stats.add("sheds")
+                self._event("shed", level=self.level, entities=on)
+                return on
+        if need is None:
+            # Nød: trinnene som bare er delvis ute, helt ut først
+            for lower in range(1, self.level + 1):
+                rest = [
+                    e
+                    for e in self.label_entities(lower)
+                    if e not in self.level_shed(lower)
+                ]
+                self.shed[lower] = [*self.level_shed(lower), *rest]
+                on = [e for e in rest if self._is_on(e)]
+                if on:
+                    self.snapshot.setdefault(lower, []).extend(on)
+                    for entity_id in on:
+                        self.shed_w[entity_id] = round(self._estimate(entity_id))
+                    await self._switch(SERVICE_TURN_OFF, on)
         level = self.level + 1
-        on = [e for e in self.label_entities(level) if self._is_on(e)]
-        self.snapshot[level] = on
+        entities = self.label_entities(level)
+        on_all = [e for e in entities if self._is_on(e)]
+        if need is not None and on_all:
+            on_all.sort(key=self._warmth)
+            on, covered = [], 0.0
+            for entity_id in on_all:
+                if covered >= need:
+                    break
+                on.append(entity_id)
+                covered += self._estimate(entity_id)
+            self.shed[level] = list(on)
+        else:
+            on = on_all
+            self.shed[level] = list(entities)
+        self.snapshot[level] = list(on)
+        for entity_id in on:
+            self.shed_w[entity_id] = round(self._estimate(entity_id))
         self.level = level
         self._last_shed = now
-        self._drop_check = (level, base)
+        self._drop_check = (level, base, 0.0)
         if on:
             await self._switch(SERVICE_TURN_OFF, on)
         self.stats.add("sheds")
         self._event("shed", level=level, entities=on)
+        return on
+
+    async def _restore_one(self, entity_id: str) -> None:
+        """Én last inn igjen fra det øverste trinnet."""
+        level = self.level
+        out = self.shed.get(level)
+        if out is None:
+            out = self.shed[level] = list(self.label_entities(level))
+        if entity_id in out:
+            out.remove(entity_id)
+        self.shed_w.pop(entity_id, None)
+        was_on = entity_id in self.snapshot.get(level, [])
+        if was_on:
+            self.snapshot[level].remove(entity_id)
+        if not out or not set(out) & set(self.snapshot.get(level, [])):
+            # Ingen flere som var på: resten (som var av) slippes fri som før
+            if was_on:
+                self.snapshot.setdefault(level, []).append(entity_id)
+            await self._restore(level)
+            return
+        if was_on and self._may_turn_on(entity_id):
+            await self._switch(SERVICE_TURN_ON, [entity_id])
+            self.note_switch_on()
+            self._event("restore", level=level, entities=[entity_id])
+
+    def _may_turn_on(self, entity_id: str) -> bool:
+        rotation = self.rotation
+        if self.water.configured and entity_id == self.water.entity_id:
+            return not rotation.auto("water")
+        heater = rotation.heaters.get(entity_id)
+        if heater is None or heater.mode == "on":
+            return True
+        return not (
+            heater.mode == "off"
+            or (
+                rotation.auto("heaters")
+                and heater.deviation is not None
+                and heater.deviation >= WARM_ABOVE
+            )
+        )
 
     async def _restore(self, level: int) -> None:
         entities = set(self.snapshot.pop(level, []))
+        self.shed.pop(level, None)
+        for entity_id in list(self.shed_w):
+            if entity_id in entities:
+                self.shed_w.pop(entity_id, None)
         rotation = self.rotation
         for entity_id in self.label_entities(level):
             heater = rotation.heaters.get(entity_id)
