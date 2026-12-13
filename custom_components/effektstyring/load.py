@@ -965,7 +965,7 @@ class LoadController:
                 or (now - self._last_shed).total_seconds() >= SHED_SETTLE
             )
             if (
-                self.level < self.max_level
+                (self.level < self.max_level or self._partly_on())
                 and (
                     car_ignored
                     or over_fuse
@@ -1083,6 +1083,7 @@ class LoadController:
         self._over_since = self._under_since = self._room_since = None
         if self.charger:
             self.reason = "fire"
+        await self._shed_partial()
         while self.level < self.max_level:
             await self._shed_next(now, self.base or 0.0)
         await self._enforce(now)
@@ -1097,8 +1098,9 @@ class LoadController:
         self._over_since = self._under_since = self._room_since = None
         if self.charger:
             self.reason = "emergency"
-        first = self.level < self.max_level
+        first = self.level < self.max_level or self._partly_on()
         # Ovnene først: et hengende skykall til laderen skal ikke forsinke dem
+        await self._shed_partial()
         while self.level < self.max_level:
             await self._shed_next(now, base)
         await self._enforce(now)
@@ -1362,20 +1364,9 @@ class LoadController:
                 self._event("shed", level=self.level, entities=on)
                 return on
         if need is None:
-            # Nød: trinnene som bare er delvis ute, helt ut først
-            for lower in range(1, self.level + 1):
-                rest = [
-                    e
-                    for e in self.label_entities(lower)
-                    if e not in self.level_shed(lower)
-                ]
-                self.shed[lower] = [*self.level_shed(lower), *rest]
-                on = [e for e in rest if self._is_on(e)]
-                if on:
-                    self.snapshot.setdefault(lower, []).extend(on)
-                    for entity_id in on:
-                        self.shed_w[entity_id] = round(self._estimate(entity_id))
-                    await self._switch(SERVICE_TURN_OFF, on)
+            await self._shed_partial()
+        if self.level >= self.max_level:
+            return []  # alt er allerede ute
         level = self.level + 1
         entities = self.label_entities(level)
         on_all = [e for e in entities if self._is_on(e)]
@@ -1403,6 +1394,29 @@ class LoadController:
         self._event("shed", level=level, entities=on)
         return on
 
+    async def _shed_partial(self) -> None:
+        """Nød: trinnene som bare er delvis ute, helt ut."""
+        for lower in range(1, self.level + 1):
+            rest = [
+                e for e in self.label_entities(lower) if e not in self.level_shed(lower)
+            ]
+            self.shed[lower] = [*self.level_shed(lower), *rest]
+            on = [e for e in rest if self._is_on(e)]
+            if on:
+                self.snapshot.setdefault(lower, []).extend(on)
+                for entity_id in on:
+                    self.shed_w[entity_id] = round(self._estimate(entity_id))
+                await self._switch(SERVICE_TURN_OFF, on)
+
+    def _partly_on(self) -> bool:
+        """Står noen laster fortsatt på i trinn som bare er delvis ute?"""
+        blocked = self.blocked_entities
+        return any(
+            e not in blocked and self._is_on(e)
+            for level in range(1, self.level + 1)
+            for e in self.label_entities(level)
+        )
+
     async def _restore_one(self, entity_id: str) -> None:
         """Én last inn igjen fra det øverste trinnet."""
         level = self.level
@@ -1411,10 +1425,17 @@ class LoadController:
             out = self.shed[level] = list(self.label_entities(level))
         if entity_id in out:
             out.remove(entity_id)
-        self.shed_w.pop(entity_id, None)
+        own = self.shed_w.pop(entity_id, None)
         was_on = entity_id in self.snapshot.get(level, [])
         if was_on:
             self.snapshot[level].remove(entity_id)
+            # Det målte for trinnet gjelder nå bare de som fortsatt er ute
+            if own and level in self.drop:
+                left = round(self.drop[level] - own)
+                if left > 0:
+                    self.drop[level] = left
+                else:
+                    self.drop.pop(level)  # ukjent: anslagene brukes
         if not out or not set(out) & set(self.snapshot.get(level, [])):
             # Ingen flere som var på: resten (som var av) slippes fri som før
             if was_on:

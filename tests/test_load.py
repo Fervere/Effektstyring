@@ -800,6 +800,8 @@ async def test_gradual_shed_warmest_first_and_restore_coldest_first(
     calls.clear()
     await wait(hass, freezer, 620, 5000)
     assert calls == [("turn_on", "climate.gang")]
+    # Det målte for trinnet gjelder nå bare stue
+    assert load.drop.get(1, 0) < 2000
     await wait(hass, freezer, 130, 5000)
     assert ("turn_on", "climate.stue") in calls
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
@@ -826,3 +828,46 @@ async def test_sleeping_bedroom_shed_last(hass, load_entry, easee, freezer, call
     await wait(hass, freezer, 20, 11000)
     # Stue er soverom der noen sover: gang ut selv om den er kaldere
     assert calls == [("turn_off", "climate.gang")]
+
+
+async def test_gradual_shed_continues_on_last_level(
+    hass, load_entry, easee, freezer, calls
+):
+    # Uten bereder er medium siste trinn. Når kjøkken (medium) er ute og
+    # gang (lav) fortsatt står på, må gang også kunne kobles ut.
+    await load_entry.runtime_data.async_set_group("heaters", False)
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    set_heater(hass, "climate.stue", "heat", current=21.5, target=21)
+    set_heater(hass, "climate.gang", "heat", current=19, target=21)
+    set_heater(hass, "climate.kjokken", "heat", current=20, target=21)
+    await wait(hass, freezer, 10, 6000)
+    load = load_entry.runtime_data.load
+    load.level = 2
+    load.shed = {1: ["climate.stue"], 2: ["climate.kjokken"]}
+    load.snapshot = {1: ["climate.stue"], 2: ["climate.kjokken"]}
+    hass.states.async_set("climate.stue", "off")
+    hass.states.async_set("climate.kjokken", "off")
+    calls.clear()
+    await wait(hass, freezer, 60, 11000)
+    assert ("turn_off", "climate.gang") in calls
+    assert "climate.gang" in load.blocked_entities
+
+
+async def test_emergency_sheds_partly_shed_levels(
+    hass, load_entry, easee, freezer, calls
+):
+    # Alle trinn telt som ute, men gang (lav) står fortsatt på: nødstopp tar den
+    await load_entry.runtime_data.async_set_group("heaters", False)
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    set_heater(hass, "climate.gang", "heat", current=19, target=21)
+    await wait(hass, freezer, 10, 6000)
+    load = load_entry.runtime_data.load
+    load.level = 2
+    load.shed = {1: ["climate.stue"], 2: ["climate.kjokken"]}
+    load.snapshot = {1: ["climate.stue"], 2: ["climate.kjokken"]}
+    hass.states.async_set("climate.stue", "off")
+    hass.states.async_set("climate.kjokken", "off")
+    calls.clear()
+    await meter(hass, 14000)
+    assert ("turn_off", "climate.gang") in calls
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
