@@ -851,17 +851,17 @@ async def test_learned_budget_rises_after_cold_day(hass, calls, freezer):
     hl = entry.runtime_data.heater_list
     set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
     assert hl.budget == 2000  # 50 % av 4000 W
-    for _ in range(31):  # ca. 2,5 timer med tre kalde ovner
+    for _ in range(30):  # 2,5 timer med tre kalde ovner: står fast
         await step(hass, freezer, entry, seconds=300)
-    assert hl.budget == 2000  # står fast gjennom døgnet
-    assert hl.cold_s / 3600 > 2
-    freezer.move_to("2026-12-14 00:01:00+01:00")
-    await step(hass, freezer, entry)
+        assert hl.budget == 2000
+    for _ in range(7):  # 3-timersvinduet er over: opp
+        await step(hass, freezer, entry, seconds=300)
     assert hl.learned_share == 55 and hl.budget == 2200
-    assert hl.cold_s < 120
-    # Varmt døgn: ned igjen
+    # Varmt døgn: ned om natten
     for h in H:
         set_heater(hass, h, hass.states.get(h).state, current=21.5, target=21.0)
+    freezer.move_to("2026-12-14 00:01:00+01:00")
+    await step(hass, freezer, entry)
     freezer.move_to("2026-12-15 00:01:00+01:00")
     await step(hass, freezer, entry)
     assert hl.learned_share == 50

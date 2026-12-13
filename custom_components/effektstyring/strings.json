@@ -319,7 +319,7 @@
               "floor_max_drop": "If the floor drops more than this below its fixed temperature while waiting, it is let in anyway.",
               "floor_peak": "When the hour looks set to exceed the hourly limit (the same one load control uses), the floor heating that started last waits with a setpoint 2 degrees lower. It is let in when there is room in the hour (often the next hour), after the same learned waiting time as when taking turns (15–60 min), or if it gets too cold. The floor holds its heat, so it is rarely noticed. Works with a single floor too.",
               "list_budget_car_w": "Applies when “charge now” is on or the charge plan won't make it, and the car gets less than it wants. The warmest heaters are taken out first, calmly. Heaters below the too-cold limit are let in anyway. The heaters get the room back five minutes after the car has enough. 0 turns it off.",
-              "list_budget_mode": "Fixed: the limit in W below. Share: a percentage of the sum of learned rated power, so it follows when heaters learn new power or are added. Automatic: what the hour allows minus the rest of the house (water heater and other), between at least and at most. Learned: starts at the share and stays fixed through the day. Every night it goes up 5% if many heaters were too cold for more than 2 hours, and down 5% if under a quarter of an hour, between at least and at most. Bedrooms while someone sleeps count double.",
+              "list_budget_mode": "Fixed: the limit in W below. Share: a percentage of the sum of learned rated power, so it follows when heaters learn new power or are added. Automatic: what the hour allows minus the rest of the house (water heater and other), between at least and at most. Learned: starts at the share and stays fixed. If many heaters were too cold for more than an hour in the last 3 hours, it goes up 5%. At night it goes down 5% if there was less than a quarter of an hour with many cold heaters all day. Always between at least and at most. Bedrooms while someone sleeps count double.",
               "list_budget_pct": "Share of the sum of learned rated power. 50% means roughly half the heaters on at a time.",
               "list_budget_car_pct": "Like “Heater power limit when the car needs the room”, but as a percentage of learned rated power. 0 turns it off.",
               "list_budget_min_pct": "The floor for Automatic, as a percentage of learned rated power.",
@@ -707,7 +707,7 @@
         "fixed": "Fixed (W)",
         "percent": "Share of learned power (%)",
         "auto": "Automatic from the hour",
-        "learned": "Learned (adjusted every night)"
+        "learned": "Learned (adjusts to cold)"
       }
     }
   },
