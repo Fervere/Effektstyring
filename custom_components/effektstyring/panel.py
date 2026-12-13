@@ -66,6 +66,7 @@ from .const import (
 from .controller import LOSS_MIN_N
 from .forecast import MIN_DAYS as FORECAST_MIN_DAYS
 from .forecast import day_peaks
+from .night_temp import parse_clock
 from .notify import receiver_name, tts_available, tts_receivers
 from .prices import as_info
 from .tariff import parse_numbers
@@ -871,6 +872,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "door_mode": heater.door_mode,
                 "sleep": c.heater_list.sleep_signals(heater.entity_id),
                 "sleep_priority": c.heater_list.priority(heater),
+                **c.night_info(heater.entity_id),
                 "door_on_today": heater.door_on_today,
                 "opened_today": heater.opened_today,
                 "open_minutes": round(heater.open_seconds_today / 60),
@@ -1373,6 +1375,11 @@ def ws_vacation(
         vol.Optional("normal"): vol.All(vol.Coerce(float), vol.Range(min=5, max=35)),
         vol.Optional("door"): vol.In(("off", "log", "warn")),
         vol.Optional("sleep"): [str],
+        vol.Optional("night"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=5, max=35))
+        ),
+        vol.Optional("night_from"): vol.Any(None, str),
+        vol.Optional("night_to"): vol.Any(None, str),
     }
 )
 @websocket_api.require_admin
@@ -1427,6 +1434,20 @@ def ws_heater_control(
             item["sleep"] = signals
         else:
             item.pop("sleep", None)
+    for key in ("night", "night_from", "night_to"):
+        if key not in msg:
+            continue
+        value = msg[key]
+        if key != "night" and value not in (None, ""):
+            clock = parse_clock(value)
+            if clock is None:
+                connection.send_error(msg["id"], "invalid_format", "Ugyldig klokkeslett")
+                return
+            value = clock.strftime("%H:%M")
+        if value in (None, ""):
+            item.pop(key, None)
+        else:
+            item[key] = value
     if sensor is not ...:
         if sensor:
             item["sensor"] = sensor
@@ -1439,6 +1460,7 @@ def ws_heater_control(
         and not item.get("sensor")
         and not item.get("door")
         and not item.get("sleep")
+        and not any(k in item for k in ("night", "night_from", "night_to"))
     ):
         settings.pop(entity_id, None)  # som før: ingenting lagret
     else:
