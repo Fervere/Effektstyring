@@ -397,6 +397,12 @@ holdes slik til du trykker **Gjenopprett etter brannalarm** på siden (eller
 `button.effektstyring_gjenopprett_brannalarm`), og det går først når røykvarslerne er stille. «Alle på» og
 «Gjenopprett laster» virker ikke under brannalarm.
 
+**Med brannalarm i TTS-soner** (TTS-soner 0.17 eller nyere, røykvarslere valgt under *Alarm*): Effektstyring bruker
+de samme røykvarslerne, så du velger dem bare ett sted (de du har valgt her, gjelder også). Selve alarmen, med alle
+høyttalere, kritisk push og kvittering, kommer fra TTS-soner. Herfra kommer bare en kort info, uten tale, om at
+strømmen er koblet ut og at du må trykke Gjenopprett. En røykvarsler som mister kontakten, meldes av enhetsvakten i
+TTS-soner når den er på, og vises da bare her på siden.
+
 **Brannfare i ett rom:** måler en termostat 40 °C eller mer i over et minutt (Innstillinger → Ovner → «Brannfare
 over», 0 slår av), slås bare ovnen i det rommet av, og du får en alarm med rom og temperatur. Den styres igjen når
 rommet har vært 5 grader under grensen i 10 minutter. Resten av huset går som før.
@@ -855,7 +861,12 @@ Under **⚙ → Varsler** (eller **Konfigurer → Varsler**):
 | Trykk på varselet åpner Effektstyring | Lenke til siden |
 | Knapp «Åpne Effektstyring» | Ekstra knapp i push |
 
-Tittelen er hendelsen («🚨 Sikring truet»), meldingen er detaljene, og høyttalerne får teksten uten emoji.
+Tittelen er hendelsen («🚨 Sikring truet»), meldingen er detaljene, og høyttalerne får teksten uten emoji. Er det
+til sammen mer enn 160 tegn, leses bare tittelen opp.
+
+Prioritetene: sikring truet og måler borte er **alarm**; sensor mangler, laderen svarer ikke, nytt trinn og brannfare
+er **advarsel**; utkobling og innkobling av laster, nattsenk og oppsummeringer er **info**. Vil du ikke høre info,
+tar du info ut av *Spill på høyttalere*.
 Et problem og «løst»-varselet har samme `tag`, så «løst» erstatter problemet på mobilen.
 
 Alle varsler sendes også som hendelsen `effektstyring_load` med `type: notification`, `title`, `message` og `priority`.
