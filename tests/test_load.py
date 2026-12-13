@@ -871,3 +871,36 @@ async def test_emergency_sheds_partly_shed_levels(
     await meter(hass, 14000)
     assert ("turn_off", "climate.gang") in calls
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
+
+
+async def test_sleeping_bedroom_shed_after_higher_levels(
+    hass, load_entry, easee, freezer, calls
+):
+    # Stue (lav) er soverom der noen sover: kjøkken (medium) kobles ut først
+    await load_entry.runtime_data.async_set_group("heaters", False)
+    hass.config_entries.async_update_entry(
+        load_entry,
+        options={
+            **load_entry.options,
+            "sleep_heaters": ["climate.stue"],
+            "sleep_entities": ["input_boolean.sover"],
+        },
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("input_boolean.sover", "on")
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    set_heater(hass, "climate.stue", "heat", current=21.5, target=21)
+    set_heater(hass, "climate.gang", "off", current=19, target=21)
+    set_heater(hass, "climate.kjokken", "heat", current=20, target=21)
+    await wait(hass, freezer, 10, 6000)
+    load = load_entry.runtime_data.load
+    assert load.shed_queue() == ["climate.kjokken", "climate.stue"]
+    calls.clear()
+    await wait(hass, freezer, 20, 11000)
+    assert calls == [("turn_off", "climate.kjokken")]
+    assert state(hass, "climate.stue") == "heat"
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "2"
+    # Fortsatt over: nå er det bare soverommet igjen
+    calls.clear()
+    await wait(hass, freezer, 30, 11000)
+    assert calls == [("turn_off", "climate.stue")]

@@ -80,8 +80,10 @@ ingenting for dem.
    Unntak: en bereder som *må* varme, går foran bilen.
 2. **Lav prioritet** kobles ut når huset *uten bil* fortsatt er over grensen (etter ventetiden), **én og én last**:
    bare så mange som trengs for å komme under grensen (anslått ut fra effekten, pluss 300 W). Ovner over
-   settpunktet går først og de kaldeste sist. Soverom der noen sover går aller sist.
-3. **Medium prioritet** kobles ut på samme måte, 15 sekunder senere, når alle i lav som står på er ute.
+   settpunktet går først og de kaldeste sist. Soverom der noen sover går aller sist, også etter medium
+   prioritet og berederen.
+3. **Medium prioritet** kobles ut på samme måte, 15 sekunder senere, når alle i lav som står på er ute
+   (bortsett fra soverom der noen sover).
 4. **Berederen** kobles ut sist, siden varmt vann er viktigst. Kan endres til *før ovnene* i innstillingene.
 5. **Gjeninnkobling** én og én last, med soverom der noen sover og de kaldeste først. Den første kommer
    når det har vært plass til lasten pluss en margin i ventetiden, de neste etter 2 minutter.

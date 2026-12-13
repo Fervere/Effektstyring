@@ -1262,8 +1262,16 @@ class LoadController:
         deviation = heater.deviation if heater.deviation is not None else 99.0
         return (priority, -deviation)
 
+    def _sleeping(self, entity_id: str) -> bool:
+        """Ovn i et soverom der noen sover nå."""
+        return self._warmth(entity_id)[0]
+
     def shed_queue(self) -> list[str]:
-        """Rekkefølgen lastene som står på nå kobles ut i."""
+        """Rekkefølgen lastene som står på nå kobles ut i.
+
+        Trinn for trinn, varmest først. Soverom der noen sover kommer sist,
+        etter alle andre laster, uansett trinn.
+        """
         queue: list[str] = []
         blocked = self.blocked_entities
         for level in range(1, len(self.order) + 1):
@@ -1273,7 +1281,10 @@ class LoadController:
                 if e not in blocked and e not in queue and self._is_on(e)
             ]
             queue += sorted(on, key=self._warmth)
-        return queue
+        return [
+            *(e for e in queue if not self._sleeping(e)),
+            *(e for e in queue if self._sleeping(e)),
+        ]
 
     def _restore_next(self) -> str | None:
         """Neste last inn igjen: soverom der noen sover først, så kaldest."""
@@ -1336,21 +1347,41 @@ class LoadController:
         """
         if need is not None:
             blocked = self.blocked_entities
-            pick: list[tuple[int, str]] = []
-            covered = 0.0
-            for level in range(1, self.level + 1):
-                for entity_id in sorted(
+
+            def on_at(level: int, sleeping: bool) -> list[str]:
+                return sorted(
                     (
                         e
                         for e in self.label_entities(level)
-                        if e not in blocked and self._is_on(e)
+                        if e not in blocked
+                        and self._is_on(e)
+                        and self._sleeping(e) == sleeping
                     ),
                     key=self._warmth,
+                )
+
+            # Soverom der noen sover, sist: først de andre i trinnene som er
+            # ute, så de andre i neste trinn, og først da soverommene.
+            pick: list[tuple[int, str]] = []
+            for sleeping in (False, True):
+                covered = 0.0
+                for level in range(1, self.level + 1):
+                    for entity_id in on_at(level, sleeping):
+                        if covered >= need:
+                            break
+                        pick.append((level, entity_id))
+                        covered += self._estimate(entity_id)
+                if pick:
+                    break
+                if (
+                    not sleeping
+                    and self.level < self.max_level
+                    and any(
+                        on_at(lvl, False)
+                        for lvl in range(self.level + 1, self.max_level + 1)
+                    )
                 ):
-                    if covered >= need:
-                        break
-                    pick.append((level, entity_id))
-                    covered += self._estimate(entity_id)
+                    break  # neste trinn har andre laster: ta dem før soverommene
             if pick:
                 for level, entity_id in pick:
                     self.shed.setdefault(level, []).append(entity_id)
@@ -1372,6 +1403,20 @@ class LoadController:
         on_all = [e for e in entities if self._is_on(e)]
         if need is not None and on_all:
             on_all.sort(key=self._warmth)
+            awake = [e for e in on_all if not self._sleeping(e)]
+            later = any(
+                not self._sleeping(e) and self._is_on(e)
+                for lvl in range(level + 1, self.max_level + 1)
+                for e in self.label_entities(lvl)
+            )
+            # Soverommene tas først når ingenting annet er igjen
+            if not awake and later:
+                # Bare soverom på dette trinnet: hopp videre uten å koble ut
+                self.shed[level] = []
+                self.snapshot[level] = []
+                self.level = level
+                return await self._shed_next(now, base, need)
+            on_all = awake or on_all
             on, covered = [], 0.0
             for entity_id in on_all:
                 if covered >= need:
