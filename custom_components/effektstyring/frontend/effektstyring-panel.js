@@ -1715,9 +1715,9 @@ class EffektstyringPanel extends HTMLElement {
         (["list_budget_w", "list_budget_car_w"].includes(key) && settings.values.list_limit === "count") ||
         (["list_budget_w", "list_budget_car_w"].includes(key) && (settings.values.list_budget_mode || "fixed") !== "fixed") ||
         (["sleep_start", "sleep_end"].includes(key) && !settings.values.sleep_night) ||
-        (key === "list_budget_pct" && (settings.values.list_budget_mode || "fixed") !== "percent") ||
+        (key === "list_budget_pct" && !["percent", "learned"].includes(settings.values.list_budget_mode || "fixed")) ||
         (key === "list_budget_car_pct" && (settings.values.list_budget_mode || "fixed") === "fixed") ||
-        (["list_budget_min_pct", "list_budget_max_pct"].includes(key) && settings.values.list_budget_mode !== "auto") ||
+        (["list_budget_min_pct", "list_budget_max_pct"].includes(key) && !["auto", "learned"].includes(settings.values.list_budget_mode)) ||
         (key === "norgespris_cap" && settings.values.price_agreement !== "norgespris") ||
         (key.startsWith("notify_") && key !== "notify_enabled" && settings.values.notify_enabled === false) ||
         (["notify_auto_ack", "notify_repeat", "notify_max_duration"].includes(key) && !(settings.values.notify_ack || []).length);

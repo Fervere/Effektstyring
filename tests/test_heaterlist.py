@@ -840,3 +840,28 @@ async def test_sleep_night_window(hass, calls, freezer):
     freezer.move_to("2026-12-14 12:00:00+01:00")
     assert not hl.sleeping
     assert hl.ranked()[0].entity_id == "climate.gang"
+
+
+async def test_learned_budget_rises_after_cold_day(hass, calls, freezer):
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    freezer.move_to("2026-12-13 20:00:00+01:00")
+    entry = await setup_list(
+        hass, calls, list_budget_mode="learned", list_budget_pct=50
+    )
+    hl = entry.runtime_data.heater_list
+    set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
+    assert hl.budget == 2000  # 50 % av 4000 W
+    for _ in range(31):  # ca. 2,5 timer med tre kalde ovner
+        await step(hass, freezer, entry, seconds=300)
+    assert hl.budget == 2000  # står fast gjennom døgnet
+    assert hl.cold_s / 3600 > 2
+    freezer.move_to("2026-12-14 00:01:00+01:00")
+    await step(hass, freezer, entry)
+    assert hl.learned_share == 55 and hl.budget == 2200
+    assert hl.cold_s < 120
+    # Varmt døgn: ned igjen
+    for h in H:
+        set_heater(hass, h, hass.states.get(h).state, current=21.5, target=21.0)
+    freezer.move_to("2026-12-15 00:01:00+01:00")
+    await step(hass, freezer, entry)
+    assert hl.learned_share == 50

@@ -19,8 +19,10 @@ ovnene som er valgt for det (soverom), først. De gir ikke fra seg plassen, og
 mangler de plass, byttes en vanlig ovn ut uten krav om avviksforskjell.
 
 Grensen kan være effekt (W), antall ovner, eller begge (den som nås først).
-Effektgrensen kan være fast (W), en andel av den lærte merkeeffekten (%), eller
-automatisk etter det timen tåler (mellom et gulv og et tak i %). Er mange ovner
+Effektgrensen kan være fast (W), en andel av den lærte merkeeffekten (%),
+automatisk etter det timen tåler (mellom et gulv og et tak i %), eller lært:
+en andel som står fast gjennom døgnet og justeres hver natt etter hvor lenge
+mange ovner var for kalde (mellom gulvet og taket). Er mange ovner
 kalde samtidig, kan grensen økes med en boost, så langt timen tåler det.
 
 Hver ovn kan også settes til «alltid på» eller «alltid av». De holdes slik.
@@ -36,7 +38,7 @@ import asyncio
 from datetime import datetime, time
 import logging
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON
 from homeassistant.util import dt as dt_util
@@ -82,6 +84,9 @@ BOOST_ON = 1.0  # ° under settpunkt: teller som kald for boost
 BOOST_OFF = 0.5  # ° under settpunkt: boosten holdes til færre er så kalde
 BOOST_MIN_COUNT = 2  # minst så mange kalde ovner
 BOOST_SHARE = 0.25  # eller denne andelen av ovnene, det som er størst
+LEARN_STEP = 5.0  # %-poeng per døgn
+LEARN_UP_H = 2.0  # timer med mange kalde ovner i døgnet: opp
+LEARN_DOWN_H = 0.25  # under så mange timer: ned
 
 
 def parse_time(value: object) -> time | None:
@@ -106,6 +111,10 @@ class HeaterList:
         self._auto_w: float | None = None
         self.boosting = False
         self._reserved: str | None = None  # byttet inn, slås på neste steg
+        self.learned_pct: float | None = None  # Lært: andel nå
+        self.cold_s = 0.0  # sekunder i døgnet med mange kalde ovner
+        self._learn_day: str | None = None
+        self._learn_at: datetime | None = None
 
     # ------------------------------------------------------------------ verdier
 
@@ -151,6 +160,8 @@ class HeaterList:
             if self._auto_w is None:
                 return self._pct(OPT_LIST_BUDGET_PCT)
             return self._auto_w
+        if mode == "learned":
+            return self.learned_share / 100 * self.total_rated
         return float(self.rotation.option(OPT_LIST_BUDGET))
 
     @property
@@ -178,6 +189,88 @@ class HeaterList:
         if load is None or not load.heat_yield or car <= 0:
             return None
         return min(car, self.normal_budget)
+
+    @property
+    def learned_share(self) -> float:
+        """Lært andel (%), innenfor gulv og tak."""
+        start = float(self.rotation.option(OPT_LIST_BUDGET_PCT) or 0)
+        low = float(self.rotation.option(OPT_LIST_BUDGET_MIN_PCT) or 0)
+        high = max(float(self.rotation.option(OPT_LIST_BUDGET_MAX_PCT) or 0), low)
+        value = self.learned_pct if self.learned_pct is not None else start
+        return min(max(value, low), high)
+
+    def _cold_count(self) -> float:
+        """Kalde ovner nå (soverom mens noen sover teller dobbelt)."""
+        return sum(
+            2 if self.priority(h) else 1
+            for h in self.rotation.heaters.values()
+            if h.mode == "auto"
+            and h.available
+            and h.deviation is not None
+            and h.deviation <= -BOOST_ON
+        )
+
+    def _learn(self, now: datetime) -> None:
+        """Tell tid med mange kalde ovner, og juster Lært én gang i døgnet."""
+        day = dt_util.as_local(now).date().isoformat()
+        if self._learn_day is None:
+            self._learn_day = day
+        if day != self._learn_day:
+            self._close_learn_day(now)
+            self._learn_day = day
+        last, self._learn_at = self._learn_at, now
+        if last is None:
+            return
+        seconds = (now - last).total_seconds()
+        if not 0 < seconds <= 300:
+            return
+        auto = [h for h in self.rotation.heaters.values() if h.mode == "auto"]
+        need = max(BOOST_MIN_COUNT, math.ceil(BOOST_SHARE * len(auto)))
+        if self._cold_count() >= need:
+            self.cold_s += seconds
+
+    def _close_learn_day(self, now: datetime) -> None:
+        hours = self.cold_s / 3600
+        self.cold_s = 0.0
+        if self.budget_mode != "learned":
+            return
+        before = self.learned_share
+        if hours > LEARN_UP_H:
+            after = before + LEARN_STEP
+        elif hours < LEARN_DOWN_H:
+            after = before - LEARN_STEP
+        else:
+            return
+        self.learned_pct = after
+        after = self.learned_share  # innenfor gulv og tak
+        self.learned_pct = after
+        if after != before:
+            self.rotation.learn.note(
+                "heaters",
+                "Effektgrense for ovnene",
+                before,
+                after,
+                "%",
+                f"{hours:.1f} t med mange kalde ovner i går",
+                now,
+            )
+            self.rotation._save()
+
+    def learn_dict(self) -> dict[str, Any]:
+        """Til lagring."""
+        return {
+            "pct": self.learned_pct,
+            "cold_s": round(self.cold_s),
+            "day": self._learn_day,
+        }
+
+    def restore_learn(self, data: dict[str, Any] | None) -> None:
+        """Fra lagring."""
+        data = data or {}
+        pct = data.get("pct")
+        self.learned_pct = float(pct) if pct is not None else None
+        self.cold_s = float(data.get("cold_s") or 0)
+        self._learn_day = data.get("day")
 
     def _update_budget(self) -> None:
         """Automatisk grense og boost, med litt treghet så det ikke flimrer."""
@@ -435,6 +528,7 @@ class HeaterList:
             return
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
+        self._learn(now)
         self._update_budget()
 
         candidates = [

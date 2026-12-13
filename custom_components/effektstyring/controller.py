@@ -579,6 +579,7 @@ class RotationController:
         self.energy.restore(data.get("energy") or {})
         self.learn.restore(data.get("learn") or {})
         self.heater_list.restore(data.get("list_changed") or {})
+        self.heater_list.restore_learn(data.get("list_learned"))
         self._hour_seen = (self.hour.hour_start, self.hour.energy)
 
     def _as_dict(self) -> dict[str, Any]:
@@ -607,6 +608,7 @@ class RotationController:
             "energy": self.energy.as_dict(),
             "learn": self.learn.as_dict(),
             "list_changed": self.heater_list.as_dict(),
+            "list_learned": self.heater_list.learn_dict(),
             "modes": {
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
