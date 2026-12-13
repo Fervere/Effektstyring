@@ -1507,3 +1507,70 @@ async def test_try_lower_tier_at_month_start(hass, full_entry, freezer, monkeypa
     # Langt over grensen: blir i trinnet
     load.daily_peaks = {"2026-11-28": 8.0, "2026-11-29": 9.0, "2026-11-30": 7.0}
     assert load.start_tier(now) == 2
+
+
+# ------------------------------------------------------------------ brann og TTS-soner
+
+
+def _tts_entry(hass, **options):
+    """TTS-soner er lastet med disse innstillingene."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    entry = MockConfigEntry(
+        domain="tts_soner", title="TTS-soner", state=ConfigEntryState.LOADED,
+        options=options,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_fire_alarm_comes_from_tts_soner(hass, full_entry, easee, freezer):
+    c = full_entry.runtime_data
+    _tts_entry(hass, brann_sensorer=["binary_sensor.royk_kjeller"])
+    hass.states.async_set("binary_sensor.royk_kjeller", "off")
+    await tick(hass, freezer, 60, 3000, 7000)  # neste runde følger røykvarsleren
+    assert "binary_sensor.royk_kjeller" in c.smoke_sensors
+    full_entry.messages.clear()
+    hass.states.async_set("binary_sensor.royk_kjeller", "on", {"device_class": "smoke"})
+    await hass.async_block_till_done()
+    for _ in range(3):
+        await tick(hass, freezer, 30, 3000, 7000)
+    assert c.fire
+    assert easee[-1]["current_p1"] == 0
+    # Selve alarmen kommer fra TTS-soner: her bare en stille info om utkoblingen
+    titles = [m["tittel"] for m in full_entry.messages]
+    assert "🔥 Brannalarm" not in titles
+    cut = next(m for m in full_entry.messages if "Strømmen koblet ut" in m["tittel"])
+    assert cut["prioritet"] == "info"
+    assert cut["varsle_tts"] is False and cut["tale"] is False
+    assert "kvittering" not in cut
+
+
+async def test_smoke_detector_missing_is_left_to_the_device_watch(
+    hass, full_entry, freezer
+):
+    c = full_entry.runtime_data
+    load = c.load
+    c.data["smoke_sensors"] = ["binary_sensor.royk"]
+    _tts_entry(hass, ev_pa=True)
+    load.health._started = dt_util.utcnow() - timedelta(hours=1)
+    hass.states.async_set("binary_sensor.royk", "unavailable")
+    full_entry.messages.clear()
+    for _ in range(6):
+        await tick(hass, freezer, 60)
+    assert state(hass, f"binary_sensor.{P}_sensoralarm") == "on"
+    # Enhetsvakten i TTS-soner melder den: ingen varsel herfra, men loggen har det
+    assert not any("Sensor mangler" in m["tittel"] for m in full_entry.messages)
+    assert any("Sensor mangler" in i["title"] for i in load.notifier.as_list())
+
+
+async def test_long_messages_speak_only_the_title(hass, full_entry):
+    load = full_entry.runtime_data.load
+    full_entry.messages.clear()
+    load._send("⚠️ Timen gir nytt trinn", "Lang forklaring. " * 20)
+    load._send("🚨 Sikring truet", "56 A.")
+    await hass.async_block_till_done()
+    long, short = full_entry.messages
+    assert long["tts_melding"] == "Timen gir nytt trinn"
+    assert short["tts_melding"] == "Sikring truet. 56 A."
+    assert "tale" not in short  # uten brannalarm i TTS-soner: som før
