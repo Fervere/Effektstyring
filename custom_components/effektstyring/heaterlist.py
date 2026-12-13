@@ -402,10 +402,20 @@ class HeaterList:
     @property
     def sleeping(self) -> bool:
         """Noen sover: en valgt bryter/sensor er på, eller nattvinduet."""
+        return self.sleep_signal_on or self.night_window
+
+    @property
+    def sleep_signal_on(self) -> bool:
+        """En av de felles «Noen sover»-bryterne/sensorene er på."""
         for entity_id in self.rotation.option(OPT_SLEEP_ENTITIES) or []:
             state = self.rotation.hass.states.get(entity_id)
             if state is not None and state.state == "on":
                 return True
+        return False
+
+    @property
+    def night_window(self) -> bool:
+        """Innenfor nattvinduet (hvis det teller som søvn)."""
         if not self.rotation.option(OPT_SLEEP_NIGHT):
             return False
         start = parse_time(self.rotation.option(OPT_SLEEP_START))
@@ -423,13 +433,25 @@ class HeaterList:
         return list((settings.get(entity_id) or {}).get("sleep") or [])
 
     def priority(self, heater: Heater) -> bool:
-        """Soverom mens noen sover: egne signaler, eller de felles for valgte ovner."""
-        for entity_id in self.sleep_signals(heater.entity_id):
+        """Soverom mens noen sover.
+
+        Egne signaler for ovnen («Sover når»), ellers de felles signalene for
+        de valgte soverommene. Har ovnen egne signaler, gjelder ikke de felles
+        for den, bare nattvinduet.
+        """
+        own = self.sleep_signals(heater.entity_id)
+        for entity_id in own:
             state = self.rotation.hass.states.get(entity_id)
             if state is not None and state.state == "on":
                 return True
         chosen = self.rotation.option(OPT_SLEEP_HEATERS) or []
-        return heater.entity_id in chosen and self.sleeping
+        if heater.entity_id not in chosen:
+            return False
+        if own:
+            # Egne signaler erstatter de felles («Baby sover» gjelder ikke
+            # rommet til en som har sitt eget); nattvinduet gjelder fortsatt
+            return self.night_window
+        return self.sleeping
 
     def ranked(self) -> list[Heater]:
         """Alle ovner, soverom først når noen sover, så størst avvik under settpunkt."""
