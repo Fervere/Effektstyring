@@ -15,7 +15,8 @@ settpunktet (avvik 0 eller mer) fra seg plassen. Termostaten regulerer rundt
 settpunktet, så ellers kunne de blitt stående i timevis.
 
 Når noen sover (en bryter eller sensor er på, eller i nattvinduet), kommer
-ovnene som er valgt for det (soverom), først. De gir ikke fra seg plassen, og
+ovnene som er valgt for det (soverom), først. En ovn kan også ha egne
+sove-signaler (f.eks. «Baby sover» bare for barnerommet); de gjelder bare den. De gir ikke fra seg plassen, og
 mangler de plass, byttes en vanlig ovn ut uten krav om avviksforskjell.
 
 Grensen kan være effekt (W), antall ovner, eller begge (den som nås først).
@@ -47,6 +48,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DOMAIN,
     OPT_COLD_LIMIT,
+    OPT_HEATER_CONTROL,
     OPT_LIST_BOOST,
     OPT_LIST_BUDGET,
     OPT_LIST_BUDGET_CAR,
@@ -415,8 +417,17 @@ class HeaterList:
             return start <= now < end
         return now >= start or now < end
 
+    def sleep_signals(self, entity_id: str) -> list[str]:
+        """Egne sove-signaler for én ovn (Styring per ovn)."""
+        settings = self.rotation.option(OPT_HEATER_CONTROL) or {}
+        return list((settings.get(entity_id) or {}).get("sleep") or [])
+
     def priority(self, heater: Heater) -> bool:
-        """Soverom mens noen sover."""
+        """Soverom mens noen sover: egne signaler, eller de felles for valgte ovner."""
+        for entity_id in self.sleep_signals(heater.entity_id):
+            state = self.rotation.hass.states.get(entity_id)
+            if state is not None and state.state == "on":
+                return True
         chosen = self.rotation.option(OPT_SLEEP_HEATERS) or []
         return heater.entity_id in chosen and self.sleeping
 

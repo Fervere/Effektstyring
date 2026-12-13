@@ -452,8 +452,8 @@ class EffektstyringPanel extends HTMLElement {
     root.addEventListener("input", (ev) => {
       const el = ev.target;
       // Valgt fra forslagslisten: legg til med en gang
-      if (el.matches?.('input[data-change="opt-ent-add"]') && this._hass?.states?.[el.value]) {
-        this._change("opt-ent-add", el);
+      if (el.matches?.('input[data-change$="-add"]') && this._hass?.states?.[el.value]) {
+        this._change(el.dataset.change, el);
         return;
       }
       if (!el.matches?.('input[data-change="hctl"][data-field="normal"]')) return;
@@ -551,6 +551,11 @@ class EffektstyringPanel extends HTMLElement {
       case "opt-toggle":
         this._setOption(data.key, !!data.value);
         break;
+      case "hctl-sleep-remove": {
+        const h = (this.entry?.heaters || []).find((x) => x.entity_id === data.entity);
+        this._setSleep(data.entity, (h?.sleep || []).filter((id) => id !== data.value));
+        break;
+      }
       case "opt-ent-remove": {
         const current = this.entry?.settings?.values?.[data.key] || [];
         this._setOption(data.key, current.filter((id) => id !== data.value));
@@ -748,17 +753,22 @@ class EffektstyringPanel extends HTMLElement {
         if (Number.isFinite(n)) value = n;
       }
       this._setOption(el.dataset.key, value);
+    } else if (kind === "hctl-sleep-add") {
+      const id = this._entityFrom(el.value);
+      if (!id) return;
+      const h = (this.entry?.heaters || []).find((x) => x.entity_id === el.dataset.entity);
+      const current = h?.sleep || [];
+      el.value = "";
+      el.blur(); // så brikken tegnes med en gang
+      if (!current.includes(id)) this._setSleep(el.dataset.entity, [...current, id]);
     } else if (kind === "opt-ent-add") {
-      const states = this._hass?.states || {};
-      const typed = String(el.value || "").trim();
       // Godta både entitets-id og navnet slik det vises
-      const id = states[typed]
-        ? typed
-        : Object.keys(states).find((k) => (states[k].attributes?.friendly_name || "").toLowerCase() === typed.toLowerCase());
+      const id = this._entityFrom(el.value);
       if (!id) return;
       const current = this.entry?.settings?.values?.[el.dataset.key] || [];
       if (!current.includes(id)) this._setOption(el.dataset.key, [...current, id]);
       el.value = "";
+      el.blur();
     } else if (kind === "opt-list") {
       const boxes = this.shadowRoot.querySelectorAll(`input[data-change="opt-list"][data-key="${el.dataset.key}"]`);
       this._setOption(el.dataset.key, Array.from(boxes).filter((b) => b.checked).map((b) => b.value));
@@ -1617,6 +1627,38 @@ class EffektstyringPanel extends HTMLElement {
     this._schedule(true);
   }
 
+  /** Valgte entiteter som brikker, og et søkefelt med forslag (navn eller id). */
+  _entPicker(chosen, domains, attrs, kind, listId) {
+    const states = this._hass?.states || {};
+    const name = (id) => states[id]?.attributes?.friendly_name || id;
+    const options = Object.keys(states)
+      .filter((id) => !chosen.includes(id) && (!domains.length || domains.includes(id.split(".")[0])))
+      .sort((a, b) => name(a).localeCompare(name(b), "nb"));
+    const chips = chosen
+      .map((id) => `<span class="chip" title="${esc(id)}">${esc(name(id))}<button class="chip-x" data-action="${kind}-remove" ${attrs} data-value="${esc(id)}" aria-label="Fjern">×</button></span>`)
+      .join("");
+    return `<div class="ent-pick">${chips ? `<div class="chips">${chips}</div>` : ""}<input type="search" class="wide" list="${esc(listId)}" data-change="${kind}-add" ${attrs} placeholder="Søk etter navn eller entitet …" spellcheck="false" autocomplete="off"><datalist id="${esc(listId)}">${options
+      .map((id) => `<option value="${esc(id)}">${esc(name(id))}</option>`)
+      .join("")}</datalist></div>`;
+  }
+
+  _entityFrom(typed) {
+    const states = this._hass?.states || {};
+    const text = String(typed || "").trim();
+    if (states[text]) return text;
+    return Object.keys(states).find((k) => (states[k].attributes?.friendly_name || "").toLowerCase() === text.toLowerCase());
+  }
+
+  _setSleep(entityId, list) {
+    const h = (this.entry?.heaters || []).find((x) => x.entity_id === entityId);
+    if (h) h.sleep = list;
+    this._hass
+      .callWS({ type: "effektstyring/heater_control", entry_id: this.entry.entry_id, entity_id: entityId, sleep: list })
+      .then(() => setTimeout(() => this._loadInfo(), 600))
+      .catch((err) => this._toast(`${h?.name || entityId}: ${errorText(err) || "kunne ikke lagre"}`));
+    this._schedule(true);
+  }
+
   _optField(section, f, value, settings) {
     const base = `options.step.init.sections.${section}`;
     const label = this._t(`${base}.data.${f.key}`, f.key);
@@ -1652,19 +1694,7 @@ class EffektstyringPanel extends HTMLElement {
       case "entities": {
         // Valgte entiteter som brikker, og et søkefelt med forslag (navn eller id)
         stack = true;
-        const chosen = Array.isArray(value) ? value : [];
-        const states = this._hass?.states || {};
-        const domains = f.domain || [];
-        const name = (id) => states[id]?.attributes?.friendly_name || id;
-        const options = Object.keys(states)
-          .filter((id) => !chosen.includes(id) && (!domains.length || domains.includes(id.split(".")[0])))
-          .sort((a, b) => name(a).localeCompare(name(b), "nb"));
-        const chips = chosen
-          .map((id) => `<span class="chip" title="${esc(id)}">${esc(name(id))}<button class="chip-x" data-action="opt-ent-remove" data-key="${key}" data-value="${esc(id)}" aria-label="Fjern">×</button></span>`)
-          .join("");
-        control = `<div class="ent-pick">${chips ? `<div class="chips">${chips}</div>` : ""}<input type="search" class="wide" list="dl-${key}" data-change="opt-ent-add" data-key="${key}" placeholder="Søk etter navn eller entitet …" spellcheck="false" autocomplete="off"><datalist id="dl-${key}">${options
-          .map((id) => `<option value="${esc(id)}">${esc(name(id))}</option>`)
-          .join("")}</datalist></div>`;
+        control = this._entPicker(Array.isArray(value) ? value : [], f.domain || [], `data-key="${key}"`, "opt-ent", `dl-${key}`);
         break;
       }
       case "receivers": {
@@ -1811,10 +1841,12 @@ class EffektstyringPanel extends HTMLElement {
         const door = h.has_openings
           ? `<select data-change="hctl" data-entity="${id}" data-field="door">${[["off", "Slå av"], ["log", "Bare registrer"], ["warn", "Registrer og varsle"]].map(([v, l]) => `<option value="${v}" ${v === dm ? "selected" : ""}>${l}</option>`).join("")}</select>`
           : `<span class="muted small">ingen dør</span>`;
-        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td>${lower}<td data-label="Temperatursensor">${sensorSel}</td>${boost}<td data-label="Ved åpen dør">${door}</td></tr>`;
+        const sleep = this._entPicker(h.sleep || [], ["binary_sensor", "input_boolean", "switch"], `data-entity="${id}"`, "hctl-sleep", `dl-sleep-${id}`);
+        const sleeping = h.sleep_priority ? ` <span class="muted small">prioritert nå</span>` : "";
+        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}${sleeping}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td>${lower}<td data-label="Temperatursensor">${sensorSel}</td>${boost}<td data-label="Ved åpen dør">${door}</td><td data-label="Sover når" class="sleep-cell">${sleep}</td></tr>`;
       })
       .join("");
-    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
+    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nSover når: brytere eller sensorer som betyr at noen sover i akkurat dette rommet (f.eks. «Baby sover» for barnerommet). Når en av dem er på, prioriteres denne ovnen: den kommer først i køen, gir ikke fra seg plassen, og en vanlig ovn byttes ut hvis det mangler plass. Gjelder bare denne ovnen. Felles signaler for alle soverom står under Innstillinger → Ovner.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th><th>Sover når</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
   }
 
   // ------------------------------------------------------------------ ferie
@@ -4721,6 +4753,7 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .cs-bar span { font-size: 11px; color: var(--es-muted); text-align: center; }
 .cs-held { list-style: none; margin: 12px 0 0; padding: 0; }
 .cs-held li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--es-line); font-size: 14px; }
+.cs-table td.sleep-cell { white-space: normal; min-width: 200px; }
 .ent-pick { display: flex; flex-direction: column; gap: 6px; }
 .ent-pick .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ent-pick .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--es-line); border-radius: 999px; font-size: 13px; }

@@ -864,6 +864,8 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "has_openings": bool(heater.openings),
                 "openings": heater.openings,
                 "door_mode": heater.door_mode,
+                "sleep": c.heater_list.sleep_signals(heater.entity_id),
+                "sleep_priority": c.heater_list.priority(heater),
                 "door_on_today": heater.door_on_today,
                 "opened_today": heater.opened_today,
                 "open_minutes": round(heater.open_seconds_today / 60),
@@ -1363,6 +1365,7 @@ def ws_vacation(
         vol.Optional("sensor"): vol.Any(str, None),
         vol.Optional("normal"): vol.All(vol.Coerce(float), vol.Range(min=5, max=35)),
         vol.Optional("door"): vol.In(("off", "log", "warn")),
+        vol.Optional("sleep"): [str],
     }
 )
 @websocket_api.require_admin
@@ -1411,6 +1414,12 @@ def ws_heater_control(
     for key in ("mode", "lower", "boost", "door"):
         if key in msg:
             item[key] = msg[key]
+    if "sleep" in msg:
+        signals = list(dict.fromkeys(e for e in msg["sleep"] if hass.states.get(e)))
+        if signals:
+            item["sleep"] = signals
+        else:
+            item.pop("sleep", None)
     if sensor is not ...:
         if sensor:
             item["sensor"] = sensor
@@ -1422,6 +1431,7 @@ def ws_heater_control(
         item.get("mode", "switch") == "switch"
         and not item.get("sensor")
         and not item.get("door")
+        and not item.get("sleep")
     ):
         settings.pop(entity_id, None)  # som før: ingenting lagret
     else:
