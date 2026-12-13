@@ -865,3 +865,41 @@ async def test_learned_budget_rises_after_cold_day(hass, calls, freezer):
     freezer.move_to("2026-12-15 00:01:00+01:00")
     await step(hass, freezer, entry)
     assert hl.learned_share == 50
+
+
+async def test_own_sleep_signal_only_for_that_room(
+    hass, calls, freezer, hass_ws_client
+):
+    hass.states.async_set("input_boolean.baby_sover", "off")
+    entry = await setup_list(hass, calls)
+    hl = entry.runtime_data.heater_list
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "effektstyring/heater_control",
+            "entry_id": entry.entry_id,
+            "entity_id": "climate.kjokken",
+            "sleep": ["input_boolean.baby_sover", "input_boolean.finnes_ikke"],
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert hl.sleep_signals("climate.kjokken") == ["input_boolean.baby_sover"]
+    heaters = entry.runtime_data.heaters
+    assert not hl.priority(heaters["climate.kjokken"])
+    hass.states.async_set("input_boolean.baby_sover", "on")
+    assert hl.priority(heaters["climate.kjokken"])
+    assert not hl.priority(heaters["climate.stue"])  # gjelder bare kjøkkenet
+    assert hl.ranked()[0].entity_id == "climate.kjokken"
+    # Tømt: lagres ikke
+    await client.send_json_auto_id(
+        {
+            "type": "effektstyring/heater_control",
+            "entry_id": entry.entry_id,
+            "entity_id": "climate.kjokken",
+            "sleep": [],
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert "climate.kjokken" not in (entry.options.get("heater_control") or {})
