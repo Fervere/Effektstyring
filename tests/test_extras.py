@@ -1517,7 +1517,9 @@ def _tts_entry(hass, **options):
     from homeassistant.config_entries import ConfigEntryState
 
     entry = MockConfigEntry(
-        domain="tts_soner", title="TTS-soner", state=ConfigEntryState.LOADED,
+        domain="tts_soner",
+        title="TTS-soner",
+        state=ConfigEntryState.LOADED,
         options=options,
     )
     entry.add_to_hass(hass)

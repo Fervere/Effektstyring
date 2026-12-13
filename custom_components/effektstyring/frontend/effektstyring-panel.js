@@ -451,6 +451,11 @@ class EffektstyringPanel extends HTMLElement {
     // Temperatur i tabellen: lagres et halvt sekund etter siste tastetrykk
     root.addEventListener("input", (ev) => {
       const el = ev.target;
+      // Valgt fra forslagslisten: legg til med en gang
+      if (el.matches?.('input[data-change="opt-ent-add"]') && this._hass?.states?.[el.value]) {
+        this._change("opt-ent-add", el);
+        return;
+      }
       if (!el.matches?.('input[data-change="hctl"][data-field="normal"]')) return;
       this._inputTimers = this._inputTimers || {};
       clearTimeout(this._inputTimers[el.dataset.entity]);
@@ -546,6 +551,11 @@ class EffektstyringPanel extends HTMLElement {
       case "opt-toggle":
         this._setOption(data.key, !!data.value);
         break;
+      case "opt-ent-remove": {
+        const current = this.entry?.settings?.values?.[data.key] || [];
+        this._setOption(data.key, current.filter((id) => id !== data.value));
+        break;
+      }
       case "open-settings":
         this._showSettings(true);
         break;
@@ -738,6 +748,17 @@ class EffektstyringPanel extends HTMLElement {
         if (Number.isFinite(n)) value = n;
       }
       this._setOption(el.dataset.key, value);
+    } else if (kind === "opt-ent-add") {
+      const states = this._hass?.states || {};
+      const typed = String(el.value || "").trim();
+      // Godta både entitets-id og navnet slik det vises
+      const id = states[typed]
+        ? typed
+        : Object.keys(states).find((k) => (states[k].attributes?.friendly_name || "").toLowerCase() === typed.toLowerCase());
+      if (!id) return;
+      const current = this.entry?.settings?.values?.[el.dataset.key] || [];
+      if (!current.includes(id)) this._setOption(el.dataset.key, [...current, id]);
+      el.value = "";
     } else if (kind === "opt-list") {
       const boxes = this.shadowRoot.querySelectorAll(`input[data-change="opt-list"][data-key="${el.dataset.key}"]`);
       this._setOption(el.dataset.key, Array.from(boxes).filter((b) => b.checked).map((b) => b.value));
@@ -1628,10 +1649,24 @@ class EffektstyringPanel extends HTMLElement {
           .join("")}</div>`;
         break;
       }
-      case "entities":
+      case "entities": {
+        // Valgte entiteter som brikker, og et søkefelt med forslag (navn eller id)
         stack = true;
-        control = `<input type="text" class="wide" data-change="opt" data-key="${key}" value="${esc((value || []).join(", "))}" placeholder="input_boolean.baby_sover, binary_sensor.soverom" spellcheck="false">`;
+        const chosen = Array.isArray(value) ? value : [];
+        const states = this._hass?.states || {};
+        const domains = f.domain || [];
+        const name = (id) => states[id]?.attributes?.friendly_name || id;
+        const options = Object.keys(states)
+          .filter((id) => !chosen.includes(id) && (!domains.length || domains.includes(id.split(".")[0])))
+          .sort((a, b) => name(a).localeCompare(name(b), "nb"));
+        const chips = chosen
+          .map((id) => `<span class="chip" title="${esc(id)}">${esc(name(id))}<button class="chip-x" data-action="opt-ent-remove" data-key="${key}" data-value="${esc(id)}" aria-label="Fjern">×</button></span>`)
+          .join("");
+        control = `<div class="ent-pick">${chips ? `<div class="chips">${chips}</div>` : ""}<input type="search" class="wide" list="dl-${key}" data-change="opt-ent-add" data-key="${key}" placeholder="Søk etter navn eller entitet …" spellcheck="false" autocomplete="off"><datalist id="dl-${key}">${options
+          .map((id) => `<option value="${esc(id)}">${esc(name(id))}</option>`)
+          .join("")}</datalist></div>`;
         break;
+      }
       case "receivers": {
         stack = true;
         const chosen = new Set(value || []);
@@ -4686,6 +4721,10 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .cs-bar span { font-size: 11px; color: var(--es-muted); text-align: center; }
 .cs-held { list-style: none; margin: 12px 0 0; padding: 0; }
 .cs-held li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--es-line); font-size: 14px; }
+.ent-pick { display: flex; flex-direction: column; gap: 6px; }
+.ent-pick .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ent-pick .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--es-line); border-radius: 999px; font-size: 13px; }
+.ent-pick .chip-x { border: 0; background: none; color: var(--es-muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; }
 .cs-table-wrap { overflow-x: auto; max-height: 560px; overflow-y: auto; margin-top: 8px; }
 .cs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .cs-table th { text-align: left; font-weight: 500; color: var(--es-muted); padding: 6px 8px; border-bottom: 1px solid var(--es-line); position: sticky; top: 0; background: var(--ha-card-background, var(--card-background-color)); }

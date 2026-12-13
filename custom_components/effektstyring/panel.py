@@ -201,7 +201,12 @@ def _field(key: str, field: Any, entry: Any = None) -> dict[str, Any]:
         }
     if isinstance(field, selector.EntitySelector):
         if field.config.get("multiple"):
-            return {"key": key, "type": "entities"}
+            domain = field.config.get("domain")
+            return {
+                "key": key,
+                "type": "entities",
+                "domain": domain if isinstance(domain, list) else [domain],
+            }
         return {"key": key, "type": "entity", "domain": field.config.get("domain")}
     return {"key": key, "type": "text"}
 
