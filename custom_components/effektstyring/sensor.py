@@ -477,6 +477,8 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 "low": load.label_entities(1),
                 "medium": load.label_entities(2),
                 "released_w": dict(load.drop),
+                "shed_w": dict(load.shed_w),
+                "next_out": load.shed_queue()[:8],
             },
         ),
     ]

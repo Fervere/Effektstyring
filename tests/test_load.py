@@ -482,16 +482,22 @@ async def test_state_survives_reload(hass, load_entry, easee):
     assert state(hass, "climate.stue") == "off"
 
 
-async def test_whole_label_is_kept_off(hass, load_entry, easee, freezer, calls):
+async def test_only_shed_loads_are_kept_off(hass, load_entry, easee, freezer, calls):
     hass.states.async_set("sensor.lader_status", "disconnected")
     await wait(hass, freezer, 20, 11000)
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
-    # Noe annet slår på en lav ovn i hvilende gruppe
+    load = load_entry.runtime_data.load
+    assert load.blocked_entities == {"climate.stue"}
+    # Den utkoblede holdes ute
+    set_heater(hass, "climate.stue", "heat")
+    calls.clear()
+    await wait(hass, freezer, 70, 9000)
+    assert ("turn_off", "climate.stue") in calls
+    # En annen lav ovn som ikke måtte ut, får gå så lenge det er plass
     set_heater(hass, "climate.gang", "heat")
     calls.clear()
-    await wait(hass, freezer, 10, 9000)
-    assert ("turn_off", "climate.gang") in calls
-    assert state(hass, "climate.gang") == "off"
+    await wait(hass, freezer, 70, 9000)
+    assert ("turn_off", "climate.gang") not in calls
 
 
 async def test_heaters_shed_when_car_ignores_command(hass, load_entry, easee, freezer):
@@ -761,3 +767,62 @@ async def test_day_max_resets_at_midnight(hass, load_entry, freezer):
     assert load.day_max["day"] != day
     assert load.day_max["house"] == pytest.approx(2500, abs=1)
     assert load.day_max["house_t"] != first
+
+
+async def test_gradual_shed_warmest_first_and_restore_coldest_first(
+    hass, load_entry, easee, freezer, calls
+):
+    await load_entry.runtime_data.async_set_group("heaters", False)
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    set_heater(hass, "climate.stue", "heat", current=21.5, target=21)
+    set_heater(hass, "climate.gang", "heat", current=19, target=21)
+    set_heater(hass, "climate.kjokken", "heat", current=20, target=21)
+    await wait(hass, freezer, 10, 6000)
+    calls.clear()
+    # 650 W over: bare én ovn må ut, og det er den varmeste
+    await wait(hass, freezer, 20, 11000)
+    load = load_entry.runtime_data.load
+    assert calls == [("turn_off", "climate.stue")]
+    assert load.blocked_entities == {"climate.stue"}
+    assert state(hass, "climate.gang") == "heat"
+    assert load.shed_queue()[0] == "climate.gang"
+    await wait(hass, freezer, 30, 10000)
+    assert state(hass, "climate.gang") == "heat"
+    # Mer over: neste i køen (gang), før medium (kjøkken)
+    calls.clear()
+    await wait(hass, freezer, 20, 11000)
+    assert calls == [("turn_off", "climate.gang")]
+    assert state(hass, "climate.kjokken") == "heat"
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
+    await wait(hass, freezer, 20, 10000)
+    assert load.drop[1] == 2000  # målt for begge
+    # Plass igjen: kaldeste inn først, så den neste etter kort tid
+    calls.clear()
+    await wait(hass, freezer, 620, 5000)
+    assert calls == [("turn_on", "climate.gang")]
+    await wait(hass, freezer, 130, 5000)
+    assert ("turn_on", "climate.stue") in calls
+    assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
+
+
+async def test_sleeping_bedroom_shed_last(hass, load_entry, easee, freezer, calls):
+    await load_entry.runtime_data.async_set_group("heaters", False)
+    hass.config_entries.async_update_entry(
+        load_entry,
+        options={**load_entry.options, "sleep_heaters": ["climate.stue"]},
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("input_boolean.sover", "on")
+    hass.config_entries.async_update_entry(
+        load_entry,
+        options={**load_entry.options, "sleep_entities": ["input_boolean.sover"]},
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    set_heater(hass, "climate.stue", "heat", current=21.5, target=21)
+    set_heater(hass, "climate.gang", "heat", current=19, target=21)
+    await wait(hass, freezer, 10, 6000)
+    calls.clear()
+    await wait(hass, freezer, 20, 11000)
+    # Stue er soverom der noen sover: gang ut selv om den er kaldere
+    assert calls == [("turn_off", "climate.gang")]

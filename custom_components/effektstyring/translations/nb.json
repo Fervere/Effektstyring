@@ -42,7 +42,7 @@
           "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
           "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
           "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
-          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten.",
+          "label_low": "Kobles ut først, f.eks. prioritet_lav. Én og én, varmeste ovn først, til effekten er under grensen.",
           "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium."
         },
         "title": "Sikring og prioriterte laster"
@@ -148,7 +148,7 @@
           "current_sensor": "F.eks. sensor.aidon_current_l1. Brukes mot sikringen.",
           "voltage_sensor": "Gir riktigere omregning mellom A og W. Ellers brukes 230 V.",
           "fuse_amps": "Over denne stoppes bilen og alle prioriterte laster kobles ut straks.",
-          "label_low": "Kobles ut først, f.eks. prioritet_lav. Gjelder alle med etiketten.",
+          "label_low": "Kobles ut først, f.eks. prioritet_lav. Én og én, varmeste ovn først, til effekten er under grensen.",
           "label_medium": "Kobles ut etter lav, f.eks. prioritet_medium."
         }
       },

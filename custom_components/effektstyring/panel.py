@@ -809,6 +809,11 @@ def _learning_info(c: Any) -> dict[str, Any]:
     }
 
 
+def _name(hass: HomeAssistant, entity_id: str) -> str:
+    state = hass.states.get(entity_id)
+    return state.name if state else entity_id
+
+
 def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
     c = entry.runtime_data
     load = c.load
@@ -1004,6 +1009,8 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "health": load.health.as_list(),
         "charger_failed": load.charger_failed,
         "order": load.order,
+        "shed_out": [_name(hass, e) for e in sorted(load.blocked_entities)],
+        "shed_queue": [_name(hass, e) for e in load.shed_queue()[:8]],
         "daily_peaks": dict(sorted(load.daily_peaks.items())),
         "power_now": c.power_now(),
         "peak_measured": load.peak_measured,
