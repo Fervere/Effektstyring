@@ -111,7 +111,7 @@ from .controller import _number
 from .cost import CostTracker
 from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
-from .notify import Notifier
+from .notify import Notifier, tts_watch_on
 from .plan_log import PlanLog
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import (
@@ -975,6 +975,7 @@ class LoadController:
                     f"Forbruk {house:.0f} W, uten bil {base:.0f} W. {why}. "
                     + (f"Størst akkurat nå: {top}. " if top else "")
                     + f"Utkoblet: {self.names(self.snapshot.get(self.level, []))}.",
+                    priority="info",
                     kind="shed",
                 )
         else:
@@ -2486,18 +2487,28 @@ class LoadController:
                 role=missing.role,
                 consequence=missing.consequence,
             )
-        if new:
-            lines = "\n".join(f"{m.role} ({m.entity_id}): {m.consequence}" for m in new)
-            self._send("⚠️ Sensor mangler", lines, kind="sensor")
+        # Røykvarslere uten kontakt melder enhetsvakten i TTS-soner selv
+        # (som sikkerhetsutstyr): da vises de bare her, så det ikke kommer to varsler.
+        safety = self.rotation.smoke_sensors if tts_watch_on(self.hass) else []
+        for quiet in (False, True):
+            part = [m for m in new if (m.entity_id in safety) is quiet]
+            if part:
+                lines = "\n".join(
+                    f"{m.role} ({m.entity_id}): {m.consequence}" for m in part
+                )
+                self._send("⚠️ Sensor mangler", lines, kind="sensor", quiet=quiet)
         for entity_id in back:
             self._event("sensor_back", entity_id=entity_id)
-        if back:
-            self._send(
-                "✅ Sensor tilbake",
-                ", ".join(back),
-                kind="sensor",
-                resolves=not self.health.as_list(),
-            )
+        for quiet in (False, True):
+            part = [e for e in back if (e in safety) is quiet]
+            if part:
+                self._send(
+                    "✅ Sensor tilbake",
+                    ", ".join(part),
+                    kind="sensor",
+                    resolves=not self.health.as_list(),
+                    quiet=quiet,
+                )
         if new or back:
             self._notify()
 
@@ -2611,9 +2622,13 @@ class LoadController:
         kind: str | None = None,
         group: str | None = None,
         resolves: bool = False,
+        speak: bool = True,
+        quiet: bool = False,
     ) -> None:
         """Logg på siden og varsle valgte mottakere."""
-        self.notifier.send(title, message, priority, kind, group, resolves)
+        self.notifier.send(
+            title, message, priority, kind, group, resolves, speak=speak, quiet=quiet
+        )
 
     @callback
     def async_options_updated(self) -> None:

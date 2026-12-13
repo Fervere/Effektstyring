@@ -44,6 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PRIORITIES = NOTIFY_PRIORITIES
 LOG_SIZE = 50
+SPEAK_MAX = 160  # tegn som leses opp; lengre meldinger: bare tittelen
 PAGE = f"/{PANEL_URL}"
 # Undertittel i push etter hva som har skjedd
 KIND_NAMES = {
@@ -109,6 +110,21 @@ def _tts_entry(hass: HomeAssistant) -> Any:
 def tts_available(hass: HomeAssistant) -> bool:
     """TTS-soner er satt opp og har handlingen varsle."""
     return hass.services.has_service(TTS_DOMAIN, "varsle")
+
+
+def _tts_options(hass: HomeAssistant) -> dict[str, Any]:
+    entry = _tts_entry(hass)
+    return {} if entry is None else {**entry.data, **entry.options}
+
+
+def tts_fire_sensors(hass: HomeAssistant) -> list[str]:
+    """Røykvarslerne TTS-soner gir brannalarm for (tom: TTS-soner har ingen brannalarm)."""
+    return [str(e) for e in (_tts_options(hass).get("brann_sensorer") or [])]
+
+
+def tts_watch_on(hass: HomeAssistant) -> bool:
+    """Enhetsvakten i TTS-soner er på og melder sikkerhetsutstyr som mister kontakten."""
+    return bool(_tts_options(hass).get("ev_pa"))
 
 
 def tts_receivers(hass: HomeAssistant) -> list[str]:
@@ -196,12 +212,15 @@ class Notifier:
         kind: str | None = None,
         group: str | None = None,
         resolves: bool = False,
+        speak: bool = True,
+        quiet: bool = False,
     ) -> None:
         """Logg, send hendelse og varsle med TTS-soner.
 
         kind velger om varselet sendes ut (alt logges på siden). group knytter
         et problem og «løst»-varselet sammen: samme tag i push, og en alarm som
-        må kvitteres, kvitteres når problemet er løst.
+        må kvitteres, kvitteres når problemet er løst. speak=False: bare push,
+        ingen høyttaler. quiet=True: bare på siden (TTS-soner sier fra selv).
         """
         priority = priority or priority_of(title)
         entry = {
@@ -222,12 +241,15 @@ class Notifier:
         wanted = kind is None or kinds is None or kind in kinds
         group = group or kind
         calls: list[tuple[str, dict[str, Any]]] = []
-        if option(OPT_NOTIFY_ENABLED):
+        if option(OPT_NOTIFY_ENABLED) and not quiet:
             if resolves and group and option(OPT_NOTIFY_AUTO_ACK):
                 calls.append(("kvitter", {"alarm_id": alarm_id(group)}))
             if wanted and rank(priority) >= rank(str(option(OPT_NOTIFY_MIN))):
                 calls.append(
-                    ("varsle", self.varsle_data(title, message, priority, kind, group))
+                    (
+                        "varsle",
+                        self.varsle_data(title, message, priority, kind, group, speak),
+                    )
                 )
         if calls:
             if tts_available(self.hass):
@@ -250,16 +272,21 @@ class Notifier:
         priority: str,
         kind: str | None = None,
         group: str | None = None,
+        speak: bool = True,
     ) -> dict[str, Any]:
         """Feltene til tts_soner.varsle etter valgene for prioriteten."""
         option = self.load.option
         receivers = self.receivers(priority)
+        spoken = f"{_plain(title)}. {message}" if message else _plain(title)
+        if len(spoken) > SPEAK_MAX:
+            # Lange meldinger (lister, tall) hører hjemme på telefonen
+            spoken = _plain(title)
         data: dict[str, Any] = {
             "message": message or title,
             "tittel": title,
             "prioritet": priority,
-            "varsle_tts": priority in self._levels(OPT_NOTIFY_SPEAKERS),
-            "tts_melding": f"{_plain(title)}. {message}" if message else _plain(title),
+            "varsle_tts": speak and priority in self._levels(OPT_NOTIFY_SPEAKERS),
+            "tts_melding": spoken,
             "ignorer_sovn": priority in self._levels(OPT_NOTIFY_IGNORE_SLEEP),
             "push": bool(receivers),
             "mottakere": receivers,
@@ -283,6 +310,9 @@ class Notifier:
                 data["gjenta_hvert"] = repeat
             if (longest := self._minutes(option(OPT_NOTIFY_MAX))) is not None:
                 data["maks_varighet"] = longest
+        if not speak and tts_fire_sensors(self.hass):
+            # TTS-soner 0.17 og nyere (har brannalarm): ingen høyttaler, heller ikke ekstra
+            data["tale"] = False
         speakers = str(option(OPT_NOTIFY_ALARM_SPEAKERS) or "standard")
         if priority == "alarm" and speakers != "standard":
             data["alarm_hoyttalere"] = speakers

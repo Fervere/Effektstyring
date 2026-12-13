@@ -109,6 +109,7 @@ from .forecast import (
 from .heaterlist import HeaterList
 from .learn import PowerLearner
 from .learning import LearnLog
+from .notify import tts_fire_sensors
 from .prices import Price, PriceSettings, PricesNow, price, prices_now, support
 from .tariff import parse_numbers
 from .vacation import Vacation
@@ -428,6 +429,8 @@ class RotationController:
         self._stopping = asyncio.Event()
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
+        self._smoke_unsub: CALLBACK_TYPE | None = None
+        self._smoke_watched: list[str] = []
 
     # ------------------------------------------------------------------ oppsett
 
@@ -445,7 +448,8 @@ class RotationController:
         stored = await self._store.async_load()
         if stored:
             self._restore(stored)
-        watched = {*self.heaters, *self.power_sources, *self.smoke_sensors}
+        watched = {*self.heaters, *self.power_sources}
+        self._watch_smoke()
         for heater in self.heaters.values():
             watched.update(heater.openings)
         if self.house_source:
@@ -486,6 +490,9 @@ class RotationController:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        if self._smoke_unsub is not None:
+            self._smoke_unsub()
+            self._smoke_unsub = None
         try:
             await self.floor_alt.async_restore_all()
         except Exception:  # noqa: BLE001
@@ -688,6 +695,7 @@ class RotationController:
 
     @callback
     def _handle_tick(self, now: datetime) -> None:
+        self._watch_smoke()
         self.refresh()
         if self.vacation.configured:
             self.entry.async_create_background_task(
@@ -1745,8 +1753,30 @@ class RotationController:
 
     @property
     def smoke_sensors(self) -> list[str]:
-        """Røykvarslerne som stopper alt."""
-        return list(self.data.get(CONF_SMOKE) or [])
+        """Røykvarslerne som stopper alt: egne og de TTS-soner gir brannalarm for."""
+        return list(
+            dict.fromkeys([*(self.data.get(CONF_SMOKE) or []), *tts_fire_sensors(self.hass)])
+        )
+
+    @property
+    def tts_fire_alarm(self) -> bool:
+        """TTS-soner har brannalarmen: der kommer alarmen, her bare utkoblingen."""
+        return bool(tts_fire_sensors(self.hass))
+
+    @callback
+    def _watch_smoke(self) -> None:
+        """Følg røykvarslerne, også når de endres i TTS-soner."""
+        sensors = self.smoke_sensors
+        if sensors == self._smoke_watched:
+            return
+        if self._smoke_unsub is not None:
+            self._smoke_unsub()
+            self._smoke_unsub = None
+        self._smoke_watched = sensors
+        if sensors:
+            self._smoke_unsub = async_track_state_change_event(
+                self.hass, sensors, self._handle_state
+            )
 
     def smoke_active(self) -> list[str]:
         """Røykvarslere som er utløst nå."""
@@ -1779,13 +1809,24 @@ class RotationController:
         names = ", ".join(self._where(e) for e in active)
         if self.load is not None:
             self.load._event("fire", sensors=active)
-            self.load._send(
-                "🔥 Brannalarm",
-                f"{names} er utløst. Lader, ovner og bereder er slått av. "
-                "Trykk «Gjenopprett etter brannalarm» på Effektstyring-siden når alt er trygt.",
-                priority="alarm",
-                group="fire",
-            )
+            if self.tts_fire_alarm:
+                # Alarmen (høyttalere, kritisk push, kvittering) kommer fra TTS-soner
+                self.load._send(
+                    "🔌 Strømmen koblet ut ved brannalarm",
+                    f"{names}: lader, ovner og bereder er slått av. "
+                    "Trykk «Gjenopprett etter brannalarm» på Effektstyring-siden når alt er trygt.",
+                    priority="info",
+                    group="fire",
+                    speak=False,
+                )
+            else:
+                self.load._send(
+                    "🔥 Brannalarm",
+                    f"{names} er utløst. Lader, ovner og bereder er slått av. "
+                    "Trykk «Gjenopprett etter brannalarm» på Effektstyring-siden når alt er trygt.",
+                    priority="alarm",
+                    group="fire",
+                )
             self.load.request()
         self.heater_list.request()
         self._save()
@@ -1877,9 +1918,10 @@ class RotationController:
             self.load._send(
                 "✅ Brannalarm avsluttet",
                 "Effektstyringen styrer som vanlig igjen.",
-                priority="alarm",
+                priority="info" if self.tts_fire_alarm else "alarm",
                 group="fire",
                 resolves=True,
+                speak=not self.tts_fire_alarm,
             )
             await self.load.async_restore_all()
         self.heater_list.request()
