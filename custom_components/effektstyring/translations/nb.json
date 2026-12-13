@@ -295,7 +295,12 @@
               "list_budget_car_pct": "Effektgrense når bilen trenger plassen (%)",
               "list_budget_min_pct": "Automatisk: minst (%)",
               "list_budget_max_pct": "Automatisk: mest (%)",
-              "list_boost_w": "Boost når mange ovner er kalde"
+              "list_boost_w": "Boost når mange ovner er kalde",
+              "sleep_heaters": "Prioriter når noen sover",
+              "sleep_entities": "Noen sover når disse er på",
+              "sleep_night": "Nattvinduet teller som søvn",
+              "sleep_start": "Natt fra",
+              "sleep_end": "Natt til"
             },
             "data_description": {
               "list_limit": "Effekt: summen av merkeeffekten. Antall: de N kaldeste. Begge: den som nås først.",
@@ -319,7 +324,12 @@
               "list_budget_car_pct": "Som «Effektgrense for ovnene når bilen trenger plassen», men i prosent av lært merkeeffekt. 0 slår det av.",
               "list_budget_min_pct": "Gulvet for Automatisk, i prosent av lært merkeeffekt.",
               "list_budget_max_pct": "Taket for Automatisk, i prosent av lært merkeeffekt.",
-              "list_boost_w": "Ekstra effekt til ovnene når minst 2 ovner (eller en firedel av dem) er mer enn 1 grad under settpunktet. Aldri mer enn timen tåler. Varer til færre enn det er en halv grad under. 0 slår av."
+              "list_boost_w": "Ekstra effekt til ovnene når minst 2 ovner (eller en firedel av dem) er mer enn 1 grad under settpunktet. Aldri mer enn timen tåler. Varer til færre enn det er en halv grad under. 0 slår av.",
+              "sleep_heaters": "Ovnene på soverommene. Når noen sover, kommer de først i køen, gir ikke fra seg plassen, og mangler de plass, byttes en vanlig ovn ut uten krav om avviksforskjell.",
+              "sleep_entities": "Brytere eller sensorer som betyr at noen sover, f.eks. «Baby sover» eller tilstedeværelse på soverommet.",
+              "sleep_night": "På: soverommene prioriteres også i nattvinduet under.",
+              "sleep_start": "Starten på nattvinduet.",
+              "sleep_end": "Slutten på nattvinduet."
             },
             "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."
           },

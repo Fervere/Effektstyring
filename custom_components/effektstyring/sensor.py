@@ -106,6 +106,7 @@ def _descriptions(
                 "used_w": round(c.heater_list.used),
                 "budget_mode": c.heater_list.budget_mode,
                 "boost_w": round(c.heater_list.boost_w),
+                "sleeping": c.heater_list.sleeping,
                 "rated_total_w": round(c.heater_list.total_rated),
                 "last_action": c.heater_list.last_action,
             },

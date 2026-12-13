@@ -46,6 +46,7 @@ from .const import (
     OPT_HEATER_CONTROL,
     OPT_LIST_FIXED_COUNTS,
     OPT_NORGES_CAP,
+    OPT_SLEEP_HEATERS,
     OPT_STABLE_AUTO,
     OPT_STEP_AUTO,
     OPT_SUPPLIER_NAME,
@@ -189,7 +190,18 @@ def _field(key: str, field: Any, entry: Any = None) -> dict[str, Any]:
         return {"key": key, "type": "boolean"}
     if isinstance(field, selector.TimeSelector):
         return {"key": key, "type": "time"}
+    if key == OPT_SLEEP_HEATERS and entry is not None:
+        c = entry.runtime_data
+        heaters = list(c.heaters)
+        return {
+            "key": key,
+            "type": "multi",
+            "options": heaters,
+            "labels": {h: c.load.name(h) if c.load is not None else h for h in heaters},
+        }
     if isinstance(field, selector.EntitySelector):
+        if field.config.get("multiple"):
+            return {"key": key, "type": "entities"}
         return {"key": key, "type": "entity", "domain": field.config.get("domain")}
     return {"key": key, "type": "text"}
 
@@ -279,6 +291,12 @@ def _validate_option(key: str, value: Any) -> Any:
         return _windows(value)
     if isinstance(field, selector.TimeSelector):
         return _clock(value)
+    if (
+        isinstance(field, selector.EntitySelector)
+        and field.config.get("multiple")
+        and isinstance(value, str)
+    ):
+        value = [v.strip() for v in value.replace(";", ",").split(",") if v.strip()]
     if isinstance(field, selector.NumberSelector) and isinstance(value, str):
         value = value.replace(",", ".").strip()
     result = field(value)

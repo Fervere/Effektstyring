@@ -14,6 +14,10 @@ Når en kald ovn venter og det ikke er plass, gir ovner som har nådd
 settpunktet (avvik 0 eller mer) fra seg plassen. Termostaten regulerer rundt
 settpunktet, så ellers kunne de blitt stående i timevis.
 
+Når noen sover (en bryter eller sensor er på, eller i nattvinduet), kommer
+ovnene som er valgt for det (soverom), først. De gir ikke fra seg plassen, og
+mangler de plass, byttes en vanlig ovn ut uten krav om avviksforskjell.
+
 Grensen kan være effekt (W), antall ovner, eller begge (den som nås først).
 Effektgrensen kan være fast (W), en andel av den lærte merkeeffekten (%), eller
 automatisk etter det timen tåler (mellom et gulv og et tak i %). Er mange ovner
@@ -29,7 +33,7 @@ sikringsvernet ligger over dette og kan koble ut alt.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, time
 import logging
 import math
 from typing import TYPE_CHECKING
@@ -54,6 +58,11 @@ from .const import (
     OPT_LIST_SWAP,
     OPT_LIST_SWAP_DIFF,
     OPT_NEED,
+    OPT_SLEEP_END,
+    OPT_SLEEP_ENTITIES,
+    OPT_SLEEP_HEATERS,
+    OPT_SLEEP_NIGHT,
+    OPT_SLEEP_START,
 )
 
 if TYPE_CHECKING:
@@ -73,6 +82,15 @@ BOOST_ON = 1.0  # ° under settpunkt: teller som kald for boost
 BOOST_OFF = 0.5  # ° under settpunkt: boosten holdes til færre er så kalde
 BOOST_MIN_COUNT = 2  # minst så mange kalde ovner
 BOOST_SHARE = 0.25  # eller denne andelen av ovnene, det som er størst
+
+
+def parse_time(value: object) -> time | None:
+    """«22:00» eller «22:00:00» -> time."""
+    try:
+        parts = [int(x) for x in str(value).split(":")[:2]]
+        return time(parts[0], parts[1] if len(parts) > 1 else 0)
+    except ValueError, IndexError:
+        return None
 
 
 class HeaterList:
@@ -274,11 +292,37 @@ class HeaterList:
             if (h := self.rotation.heaters[e]).mode == "auto" or counts
         )
 
+    @property
+    def sleeping(self) -> bool:
+        """Noen sover: en valgt bryter/sensor er på, eller nattvinduet."""
+        for entity_id in self.rotation.option(OPT_SLEEP_ENTITIES) or []:
+            state = self.rotation.hass.states.get(entity_id)
+            if state is not None and state.state == "on":
+                return True
+        if not self.rotation.option(OPT_SLEEP_NIGHT):
+            return False
+        start = parse_time(self.rotation.option(OPT_SLEEP_START))
+        end = parse_time(self.rotation.option(OPT_SLEEP_END))
+        if start is None or end is None or start == end:
+            return False
+        now = dt_util.now().time()
+        if start < end:
+            return start <= now < end
+        return now >= start or now < end
+
+    def priority(self, heater: Heater) -> bool:
+        """Soverom mens noen sover."""
+        chosen = self.rotation.option(OPT_SLEEP_HEATERS) or []
+        return heater.entity_id in chosen and self.sleeping
+
     def ranked(self) -> list[Heater]:
-        """Alle ovner, størst avvik under settpunkt først."""
+        """Alle ovner, soverom først når noen sover, så størst avvik under settpunkt."""
         return sorted(
             self.rotation.heaters.values(),
-            key=lambda h: h.deviation if h.deviation is not None else 99,
+            key=lambda h: (
+                not self.priority(h),
+                h.deviation if h.deviation is not None else 99,
+            ),
         )
 
     def _since(self, entity_id: str, now: datetime) -> float:
@@ -427,6 +471,7 @@ class HeaterList:
                     if h.deviation is not None
                     and h.deviation >= RELEASE_AT
                     and self._since(h.entity_id, now) >= MIN_ON
+                    and not self.priority(h)
                 ),
                 key=lambda h: h.deviation,
                 reverse=True,
@@ -441,7 +486,11 @@ class HeaterList:
         # 2. Over grensen: de varmeste av først, uansett minste tid
         rest = [h for h in on if h not in done]
         for heater in sorted(
-            rest, key=lambda h: h.deviation if h.deviation is not None else 99
+            rest,
+            key=lambda h: (
+                not self.priority(h),
+                h.deviation if h.deviation is not None else 99,
+            ),
         )[::-1]:
             if self.fits(rest, fixed):
                 break
@@ -497,8 +546,10 @@ class HeaterList:
             self.last_action = "on"
             return
 
-        # 4. Ikke plass: bytt ut en varmere hvis avviket er stort nok
-        if self.rotation.option(OPT_LIST_SWAP) != "deviation":
+        # 4. Ikke plass: bytt ut en varmere hvis avviket er stort nok.
+        # Soverom når noen sover, byttes inn også uten bytte etter avvik.
+        by_deviation = self.rotation.option(OPT_LIST_SWAP) == "deviation"
+        if not by_deviation and not self.priority(coldest):
             return
         if self._reserved is not None:
             # Fikk ikke plass likevel: prøv på nytt neste steg
@@ -506,7 +557,11 @@ class HeaterList:
             return
         diff = float(self.rotation.option(OPT_LIST_SWAP_DIFF))
         warm = sorted(
-            (h for h in rest if self._since(h.entity_id, now) >= MIN_ON),
+            (
+                h
+                for h in rest
+                if self._since(h.entity_id, now) >= MIN_ON and not self.priority(h)
+            ),
             key=lambda h: h.deviation if h.deviation is not None else 99,
             reverse=True,
         )
@@ -514,7 +569,12 @@ class HeaterList:
         for cold in candidates:
             if cold.deviation is None:
                 continue
-            need = diff * COLD_SWAP_FACTOR if self.is_cold(cold) else diff
+            if self.priority(cold):
+                need = -math.inf  # soverommet går foran, uansett avvik
+            elif not by_deviation:
+                continue
+            else:
+                need = diff * COLD_SWAP_FACTOR if self.is_cold(cold) else diff
             for heater in warm:
                 dev = heater.deviation if heater.deviation is not None else 99
                 if dev - cold.deviation < need:

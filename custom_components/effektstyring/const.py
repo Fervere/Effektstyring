@@ -211,6 +211,11 @@ OPT_LIST_BUDGET_CAR_PCT = "list_budget_car_pct"  # % når bilen trenger plassen
 OPT_LIST_BUDGET_MIN_PCT = "list_budget_min_pct"  # Automatisk: gulv
 OPT_LIST_BUDGET_MAX_PCT = "list_budget_max_pct"  # Automatisk: tak
 OPT_LIST_BOOST = "list_boost_w"  # ekstra W når mange ovner er kalde, 0 = av
+OPT_SLEEP_HEATERS = "sleep_heaters"  # ovner som prioriteres når noen sover
+OPT_SLEEP_ENTITIES = "sleep_entities"  # på = noen sover (bryter, sensor)
+OPT_SLEEP_NIGHT = "sleep_night"  # nattvinduet teller også som søvn
+OPT_SLEEP_START = "sleep_start"
+OPT_SLEEP_END = "sleep_end"
 OPT_MAX_TIER = "max_tier"  # "auto" eller trinnindeks
 OPT_AUTO_MAX_TIER = "auto_max_tier"  # tak for Automatisk: "none" eller trinnindeks
 OPT_AUTO_TRY_LOWER = "auto_try_lower"  # Automatisk: prøv trinnet under
@@ -290,6 +295,11 @@ DEFAULTS.update(
         OPT_LIST_BUDGET_MIN_PCT: 30.0,
         OPT_LIST_BUDGET_MAX_PCT: 70.0,
         OPT_LIST_BOOST: 0.0,
+        OPT_SLEEP_HEATERS: [],
+        OPT_SLEEP_ENTITIES: [],
+        OPT_SLEEP_NIGHT: False,
+        OPT_SLEEP_START: "22:00",
+        OPT_SLEEP_END: "07:00",
         OPT_DEPARTURE: "07:00",
         OPT_BATTERY_KWH: 78.0,
         OPT_BATTERY_AUTO: True,

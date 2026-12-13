@@ -150,6 +150,11 @@ from .const import (
     OPT_SETBACK_KWH,
     OPT_SETBACK_UNTIL,
     OPT_SHED_DELAY,
+    OPT_SLEEP_END,
+    OPT_SLEEP_ENTITIES,
+    OPT_SLEEP_HEATERS,
+    OPT_SLEEP_NIGHT,
+    OPT_SLEEP_START,
     OPT_SPOT_INCL_VAT,
     OPT_SPOT_TOTAL,
     OPT_STABLE_AUTO,
@@ -792,6 +797,13 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_LIST_BUDGET_MIN_PCT: _number(5, 100, 5, "%"),
         OPT_LIST_BUDGET_MAX_PCT: _number(5, 100, 5, "%"),
         OPT_LIST_BOOST: _number(0, 10000, 100, "W"),
+        vol.Optional(OPT_SLEEP_HEATERS): _entities("climate", multiple=True),
+        vol.Optional(OPT_SLEEP_ENTITIES): _entities(
+            ["binary_sensor", "input_boolean", "switch"], multiple=True
+        ),
+        OPT_SLEEP_NIGHT: selector.BooleanSelector(),
+        OPT_SLEEP_START: _time(),
+        OPT_SLEEP_END: _time(),
         OPT_LIST_SWAP: selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=LIST_SWAPS, translation_key="list_swap"
@@ -1025,7 +1037,12 @@ class EffektstyringOptionsFlow(OptionsFlow):
             for key, (first, _label) in TIER_FIRST.items():
                 if flat.get(key) in (None, ""):
                     flat[key] = first
+            for key in (OPT_SLEEP_HEATERS, OPT_SLEEP_ENTITIES):
+                if flat.get(key) in (None, ""):
+                    flat[key] = []
             for key in (
+                OPT_SLEEP_START,
+                OPT_SLEEP_END,
                 OPT_SETBACK_UNTIL,
                 *OPT_COMFORT_TIMES,
                 OPT_VAC_DEPART,

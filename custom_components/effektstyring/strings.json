@@ -295,7 +295,12 @@
               "list_budget_car_pct": "Heater power limit when the car needs the room (%)",
               "list_budget_min_pct": "Automatic: at least (%)",
               "list_budget_max_pct": "Automatic: at most (%)",
-              "list_boost_w": "Boost when many heaters are cold"
+              "list_boost_w": "Boost when many heaters are cold",
+              "sleep_heaters": "Prioritize when someone sleeps",
+              "sleep_entities": "Someone sleeps when these are on",
+              "sleep_night": "The night window counts as sleep",
+              "sleep_start": "Night from",
+              "sleep_end": "Night until"
             },
             "data_description": {
               "list_limit": "Power: sum of rated power. Count: the N coldest. Both: whichever is reached first.",
@@ -319,7 +324,12 @@
               "list_budget_car_pct": "Like “Heater power limit when the car needs the room”, but as a percentage of learned rated power. 0 turns it off.",
               "list_budget_min_pct": "The floor for Automatic, as a percentage of learned rated power.",
               "list_budget_max_pct": "The ceiling for Automatic, as a percentage of learned rated power.",
-              "list_boost_w": "Extra power for the heaters when at least 2 heaters (or a quarter of them) are more than 1 degree below setpoint. Never more than the hour allows. Lasts until fewer than that are half a degree below. 0 turns it off."
+              "list_boost_w": "Extra power for the heaters when at least 2 heaters (or a quarter of them) are more than 1 degree below setpoint. Never more than the hour allows. Lasts until fewer than that are half a degree below. 0 turns it off.",
+              "sleep_heaters": "The heaters in the bedrooms. When someone sleeps they go first in the queue, keep their place, and if they lack room an ordinary heater is swapped out without a deviation gap.",
+              "sleep_entities": "Switches or sensors that mean someone is asleep, e.g. “Baby sleeps” or bedroom presence.",
+              "sleep_night": "On: the bedrooms are also prioritized in the night window below.",
+              "sleep_start": "Start of the night window.",
+              "sleep_end": "End of the night window."
             },
             "description": "All heaters are one list. The ones furthest below setpoint turn on first, one at a time, until the limit is reached."
           },

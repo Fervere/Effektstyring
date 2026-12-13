@@ -1624,10 +1624,14 @@ class EffektstyringPanel extends HTMLElement {
         stack = true;
         const chosen = new Set(value || []);
         control = `<div class="checks">${f.options
-          .map((o) => `<label class="check"><input type="checkbox" data-change="opt-list" data-key="${key}" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}><span>${esc(this._t(`selector.${f.translation_key}.options.${o}`, o))}</span></label>`)
+          .map((o) => `<label class="check"><input type="checkbox" data-change="opt-list" data-key="${key}" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}><span>${esc(f.labels?.[o] ?? this._t(`selector.${f.translation_key}.options.${o}`, o))}</span></label>`)
           .join("")}</div>`;
         break;
       }
+      case "entities":
+        stack = true;
+        control = `<input type="text" class="wide" data-change="opt" data-key="${key}" value="${esc((value || []).join(", "))}" placeholder="input_boolean.baby_sover, binary_sensor.soverom" spellcheck="false">`;
+        break;
       case "receivers": {
         stack = true;
         const chosen = new Set(value || []);
@@ -1710,6 +1714,7 @@ class EffektstyringPanel extends HTMLElement {
         (key === "list_count" && (settings.values.list_limit || "power") === "power") ||
         (["list_budget_w", "list_budget_car_w"].includes(key) && settings.values.list_limit === "count") ||
         (["list_budget_w", "list_budget_car_w"].includes(key) && (settings.values.list_budget_mode || "fixed") !== "fixed") ||
+        (["sleep_start", "sleep_end"].includes(key) && !settings.values.sleep_night) ||
         (key === "list_budget_pct" && (settings.values.list_budget_mode || "fixed") !== "percent") ||
         (key === "list_budget_car_pct" && (settings.values.list_budget_mode || "fixed") === "fixed") ||
         (["list_budget_min_pct", "list_budget_max_pct"].includes(key) && settings.values.list_budget_mode !== "auto") ||
