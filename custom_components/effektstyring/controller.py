@@ -1757,7 +1757,9 @@ class RotationController:
     def smoke_sensors(self) -> list[str]:
         """Røykvarslerne som stopper alt: egne og de TTS-soner gir brannalarm for."""
         return list(
-            dict.fromkeys([*(self.data.get(CONF_SMOKE) or []), *tts_fire_sensors(self.hass)])
+            dict.fromkeys(
+                [*(self.data.get(CONF_SMOKE) or []), *tts_fire_sensors(self.hass)]
+            )
         )
 
     @property

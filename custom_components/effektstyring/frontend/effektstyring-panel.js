@@ -451,6 +451,11 @@ class EffektstyringPanel extends HTMLElement {
     // Temperatur i tabellen: lagres et halvt sekund etter siste tastetrykk
     root.addEventListener("input", (ev) => {
       const el = ev.target;
+      // Valgt fra forslagslisten: legg til med en gang
+      if (el.matches?.('input[data-change="opt-ent-add"]') && this._hass?.states?.[el.value]) {
+        this._change("opt-ent-add", el);
+        return;
+      }
       if (!el.matches?.('input[data-change="hctl"][data-field="normal"]')) return;
       this._inputTimers = this._inputTimers || {};
       clearTimeout(this._inputTimers[el.dataset.entity]);
@@ -546,6 +551,11 @@ class EffektstyringPanel extends HTMLElement {
       case "opt-toggle":
         this._setOption(data.key, !!data.value);
         break;
+      case "opt-ent-remove": {
+        const current = this.entry?.settings?.values?.[data.key] || [];
+        this._setOption(data.key, current.filter((id) => id !== data.value));
+        break;
+      }
       case "open-settings":
         this._showSettings(true);
         break;
@@ -738,6 +748,17 @@ class EffektstyringPanel extends HTMLElement {
         if (Number.isFinite(n)) value = n;
       }
       this._setOption(el.dataset.key, value);
+    } else if (kind === "opt-ent-add") {
+      const states = this._hass?.states || {};
+      const typed = String(el.value || "").trim();
+      // Godta både entitets-id og navnet slik det vises
+      const id = states[typed]
+        ? typed
+        : Object.keys(states).find((k) => (states[k].attributes?.friendly_name || "").toLowerCase() === typed.toLowerCase());
+      if (!id) return;
+      const current = this.entry?.settings?.values?.[el.dataset.key] || [];
+      if (!current.includes(id)) this._setOption(el.dataset.key, [...current, id]);
+      el.value = "";
     } else if (kind === "opt-list") {
       const boxes = this.shadowRoot.querySelectorAll(`input[data-change="opt-list"][data-key="${el.dataset.key}"]`);
       this._setOption(el.dataset.key, Array.from(boxes).filter((b) => b.checked).map((b) => b.value));
@@ -1628,10 +1649,24 @@ class EffektstyringPanel extends HTMLElement {
           .join("")}</div>`;
         break;
       }
-      case "entities":
+      case "entities": {
+        // Valgte entiteter som brikker, og et søkefelt med forslag (navn eller id)
         stack = true;
-        control = `<input type="text" class="wide" data-change="opt" data-key="${key}" value="${esc((value || []).join(", "))}" placeholder="input_boolean.baby_sover, binary_sensor.soverom" spellcheck="false">`;
+        const chosen = Array.isArray(value) ? value : [];
+        const states = this._hass?.states || {};
+        const domains = f.domain || [];
+        const name = (id) => states[id]?.attributes?.friendly_name || id;
+        const options = Object.keys(states)
+          .filter((id) => !chosen.includes(id) && (!domains.length || domains.includes(id.split(".")[0])))
+          .sort((a, b) => name(a).localeCompare(name(b), "nb"));
+        const chips = chosen
+          .map((id) => `<span class="chip" title="${esc(id)}">${esc(name(id))}<button class="chip-x" data-action="opt-ent-remove" data-key="${key}" data-value="${esc(id)}" aria-label="Fjern">×</button></span>`)
+          .join("");
+        control = `<div class="ent-pick">${chips ? `<div class="chips">${chips}</div>` : ""}<input type="search" class="wide" list="dl-${key}" data-change="opt-ent-add" data-key="${key}" placeholder="Søk etter navn eller entitet …" spellcheck="false" autocomplete="off"><datalist id="dl-${key}">${options
+          .map((id) => `<option value="${esc(id)}">${esc(name(id))}</option>`)
+          .join("")}</datalist></div>`;
         break;
+      }
       case "receivers": {
         stack = true;
         const chosen = new Set(value || []);
@@ -1760,9 +1795,15 @@ class EffektstyringPanel extends HTMLElement {
       .map((h) => {
         const id = esc(h.entity_id);
         const mode = `<select data-change="hctl" data-entity="${id}" data-field="mode"><option value="switch" ${h.control !== "setpoint" ? "selected" : ""}>Av og på</option><option value="setpoint" ${h.control === "setpoint" ? "selected" : ""}>Senk settpunkt</option></select>`;
-        const lower = `<input class="vac-temp" type="number" step="0.5" min="0.5" max="10" data-change="hctl" data-entity="${id}" data-field="lower" value="${h.lower}" ${h.control === "setpoint" ? "" : "disabled"}> °`;
+        const na = (label) => `<td data-label="${label}" class="na"><span class="muted small">–</span></td>`;
+        // Senk gjelder bare «Senk settpunkt», Løft bare med egen temperatursensor
+        const lower = h.control === "setpoint"
+          ? `<td data-label="Senk"><input class="vac-temp" type="number" step="0.5" min="0.5" max="10" data-change="hctl" data-entity="${id}" data-field="lower" value="${h.lower}"> °</td>`
+          : na("Senk");
         const sensorSel = `<select data-change="hctl" data-entity="${id}" data-field="sensor"><option value="">Termostaten</option>${sensors.map(([sid, name]) => `<option value="${esc(sid)}" ${sid === h.temp_sensor ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>`;
-        const boost = `<input class="vac-temp" type="number" step="0.5" min="0.5" max="10" data-change="hctl" data-entity="${id}" data-field="boost" value="${h.boost}" ${h.temp_sensor ? "" : "disabled"}> °`;
+        const boost = h.temp_sensor
+          ? `<td data-label="Løft"><input class="vac-temp" type="number" step="0.5" min="0.5" max="10" data-change="hctl" data-entity="${id}" data-field="boost" value="${h.boost}"> °</td>`
+          : na("Løft");
         const now = h.lowered ? `<span class="muted small">senket nå</span>` : "";
         const normal = h.normal ?? h.setpoint;
         const temp = `<input class="vac-temp" type="number" step="0.5" min="5" max="35" data-change="hctl" data-entity="${id}" data-field="normal" value="${normal ?? ""}"> °`;
@@ -1770,10 +1811,10 @@ class EffektstyringPanel extends HTMLElement {
         const door = h.has_openings
           ? `<select data-change="hctl" data-entity="${id}" data-field="door">${[["off", "Slå av"], ["log", "Bare registrer"], ["warn", "Registrer og varsle"]].map(([v, l]) => `<option value="${v}" ${v === dm ? "selected" : ""}>${l}</option>`).join("")}</select>`
           : `<span class="muted small">ingen dør</span>`;
-        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td><td data-label="Senk">${lower}</td><td data-label="Temperatursensor">${sensorSel}</td><td data-label="Løft">${boost}</td><td data-label="Ved åpen dør">${door}</td></tr>`;
+        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td>${lower}<td data-label="Temperatursensor">${sensorSel}</td>${boost}<td data-label="Ved åpen dør">${door}</td></tr>`;
       })
       .join("");
-    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<div class="cs-table-wrap"><table class="cs-table vac-dev stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
+    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
   }
 
   // ------------------------------------------------------------------ ferie
@@ -1863,13 +1904,13 @@ class EffektstyringPanel extends HTMLElement {
     const rows = (v.devices || [])
       .map((r) => {
         const sel = (field, value, opts) => `<select data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="${field}">${opts.map(([o, l]) => `<option value="${o}" ${o === value ? "selected" : ""}>${l}</option>`).join("")}</select>`;
-        return `<tr><td>${esc(r.name)}</td><td data-label="Type">${sel("device_type", r.type, [["heater", "Ovn"], ["floor", "Gulvvarme"]])}</td><td data-label="Ved ferie">${sel("device_action", r.action, [["lower", "Senk"], ["off", "Av"], ["keep", "Ikke endre"]])}</td><td data-label="Bortetemp"><input class="vac-temp" type="number" step="0.5" min="5" max="30" data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="temp" value="${r.temp}" ${r.action === "lower" ? "" : "disabled"}> °</td></tr>`;
+        return `<tr><td>${esc(r.name)}</td><td data-label="Type">${sel("device_type", r.type, [["heater", "Ovn"], ["floor", "Gulvvarme"]])}</td><td data-label="Ved ferie">${sel("device_action", r.action, [["lower", "Senk"], ["off", "Av"], ["keep", "Ikke endre"]])}</td>${r.action === "lower" ? `<td data-label="Bortetemp"><input class="vac-temp" type="number" step="0.5" min="5" max="30" data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="temp" value="${r.temp}"> °</td>` : `<td data-label="Bortetemp" class="na"><span class="muted small">–</span></td>`}</tr>`;
       })
       .join("");
     const water = e.settings?.values?.vacation_water || v.water.mode;
     const waterSel = `<select data-change="opt" data-key="vacation_water"><option value="normal" ${water === "normal" ? "selected" : ""}>Som vanlig</option><option value="off" ${water === "off" ? "selected" : ""}>Av, varm før hjemkomst</option></select>`;
     return `<section class="card"><header><ha-icon icon="mdi:thermostat"></ha-icon><h2>Termostater og bereder</h2>${this._infoTip("Type: ovn varmer raskt, gulvvarme tregt. Senk: settes til bortetemperaturen (ikke for lavt, ellers tar oppvarmingen lang tid). Av: slås helt av (f.eks. sauna). Ikke endre: ferien rører den ikke. Gulvvarme legges til under Konfigurer på nytt → Ferie. Berederen: «Av, varm før hjemkomst» står av og fyller hele tanken før dere kommer hjem, og varmes helt opp hver 7. dag mot legionella.")}</header>
-      <div class="cs-table-wrap"><table class="cs-table vac-dev stack"><thead><tr><th>Termostat</th><th>Type</th><th>Ved ferie</th><th>Bortetemp</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Termostat</th><th>Type</th><th>Ved ferie</th><th>Bortetemp</th></tr></thead><tbody>${rows}</tbody></table></div>
       ${e.water?.configured !== false ? `<div class="set-row"><span>Bereder</span>${waterSel}</div>` : ""}
     </section>`;
   }
@@ -4680,6 +4721,10 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .cs-bar span { font-size: 11px; color: var(--es-muted); text-align: center; }
 .cs-held { list-style: none; margin: 12px 0 0; padding: 0; }
 .cs-held li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--es-line); font-size: 14px; }
+.ent-pick { display: flex; flex-direction: column; gap: 6px; }
+.ent-pick .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ent-pick .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--es-line); border-radius: 999px; font-size: 13px; }
+.ent-pick .chip-x { border: 0; background: none; color: var(--es-muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; }
 .cs-table-wrap { overflow-x: auto; max-height: 560px; overflow-y: auto; margin-top: 8px; }
 .cs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .cs-table th { text-align: left; font-weight: 500; color: var(--es-muted); padding: 6px 8px; border-bottom: 1px solid var(--es-line); position: sticky; top: 0; background: var(--ha-card-background, var(--card-background-color)); }
@@ -4761,12 +4806,13 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
   .opt { flex-wrap: wrap; }
   .opt-text { flex: 1 1 160px; }
   .opt-ctl { margin-left: auto; }
-  .cs-table.stack thead { display: none; }
-  .cs-table.stack, .cs-table.stack tbody, .cs-table.stack tr, .cs-table.stack td { display: block; width: 100%; }
-  .cs-table.stack tr { border-top: 1px solid var(--es-line); padding: 8px 0; }
-  .cs-table-wrap:has(.cs-table.stack) { max-height: none; }
-  .cs-table.stack td { display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; }
-  .cs-table.stack td select, .cs-table.stack td input { max-width: 60%; }
+  .cs-table.cs-stack thead { display: none; }
+  .cs-table.cs-stack, .cs-table.cs-stack tbody, .cs-table.cs-stack tr, .cs-table.cs-stack td { display: block; width: 100%; }
+  .cs-table.cs-stack tr { border-top: 1px solid var(--es-line); padding: 8px 0; }
+  .cs-table-wrap:has(.cs-table.cs-stack) { max-height: none; }
+  .cs-table.cs-stack td { display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; }
+  .cs-table.cs-stack td.na { display: none; }
+  .cs-table.cs-stack td select, .cs-table.cs-stack td input { max-width: 60%; }
   .cs-table.stack td:first-child { font-weight: 600; }
   .cs-table.stack td[data-label]::before { content: attr(data-label); color: var(--es-muted); font-size: 12px; font-weight: 400; flex: 0 0 120px; }
   .big .value { font-size: 28px; }
