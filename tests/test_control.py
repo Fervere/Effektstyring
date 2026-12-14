@@ -253,6 +253,11 @@ async def test_night_temperature_per_heater(
     await step(hass, freezer, entry)
     assert hass.states.get("climate.kjokken").attributes["temperature"] == 17
     assert c.night_comfort["climate.kjokken"] == 21.0
+    # Dagtemperaturen endret om natten: gjelder fra morgenen, ikke nå
+    await c.async_set_day("climate.kjokken", 22)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 17
+    assert c.night_info("climate.kjokken")["day"] == 22
     # Temp endret i panelet om natten: gjelder til morgenen
     await c.async_set_normal("climate.kjokken", 19.5)
     await step(hass, freezer, entry)
@@ -260,12 +265,33 @@ async def test_night_temperature_per_heater(
     # Natten er over: komforttemperaturen tilbake
     freezer.tick(timedelta(hours=2))
     await step(hass, freezer, entry)
-    assert hass.states.get("climate.kjokken").attributes["temperature"] == 21.0
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 22
     assert "climate.kjokken" not in c.night_comfort
+    assert c.night_info("climate.kjokken")["day"] == 22
     # Neste natt, og så fjernes natt-temperaturen midt på natten: komfort tilbake
     freezer.tick(timedelta(hours=22))
     await step(hass, freezer, entry)
     assert hass.states.get("climate.kjokken").attributes["temperature"] == 17
     await set_control(hass, entry, "climate.kjokken")
     await step(hass, freezer, entry)
-    assert hass.states.get("climate.kjokken").attributes["temperature"] == 21.0
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 22
+
+
+async def test_day_temperature_from_panel(hass, calls, temps, freezer, hass_ws_client):
+    entry = await setup_list(hass, calls, list_budget_w=5000)
+    set_heater(hass, "climate.kjokken", "heat", current=20.0, target=21.0)
+    await step(hass, freezer, entry)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "effektstyring/heater_control",
+            "entry_id": entry.entry_id,
+            "entity_id": "climate.kjokken",
+            "day": 22.5,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    # Ingen natt nå: dagtemperaturen gjelder med en gang
+    assert hass.states.get("climate.kjokken").attributes["temperature"] == 22.5
+    assert entry.runtime_data.night_info("climate.kjokken")["day"] == 22.5

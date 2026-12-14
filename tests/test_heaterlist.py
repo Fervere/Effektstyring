@@ -903,3 +903,23 @@ async def test_own_sleep_signal_only_for_that_room(
     assert (await client.receive_json())["success"]
     await hass.async_block_till_done()
     assert "climate.kjokken" not in (entry.options.get("heater_control") or {})
+
+
+async def test_own_sleep_signal_replaces_common_ones(hass, calls, freezer):
+    # «Baby sover» er felles for soverommene, men Sebastians rom (kjøkken her)
+    # har sitt eget signal: da gjelder ikke «Baby sover» der
+    hass.states.async_set("input_boolean.baby_sover", "on")
+    hass.states.async_set("input_boolean.sebastian_sover", "off")
+    entry = await setup_list(
+        hass,
+        calls,
+        sleep_heaters=["climate.stue", "climate.kjokken"],
+        sleep_entities=["input_boolean.baby_sover"],
+        heater_control={"climate.kjokken": {"sleep": ["input_boolean.sebastian_sover"]}},
+    )
+    hl = entry.runtime_data.heater_list
+    heaters = entry.runtime_data.heaters
+    assert hl.priority(heaters["climate.stue"])
+    assert not hl.priority(heaters["climate.kjokken"])
+    hass.states.async_set("input_boolean.sebastian_sover", "on")
+    assert hl.priority(heaters["climate.kjokken"])

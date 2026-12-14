@@ -456,7 +456,7 @@ class EffektstyringPanel extends HTMLElement {
         this._change(el.dataset.change, el);
         return;
       }
-      if (!el.matches?.('input[data-change="hctl"][data-field="normal"]')) return;
+      if (!el.matches?.('input[data-change="hctl"][data-field="normal"], input[data-change="hctl"][data-field="day"]')) return;
       this._inputTimers = this._inputTimers || {};
       clearTimeout(this._inputTimers[el.dataset.entity]);
       this._inputTimers[el.dataset.entity] = setTimeout(() => this._change("hctl", el), 500);
@@ -780,29 +780,30 @@ class EffektstyringPanel extends HTMLElement {
         const n = parseFloat(raw.replace(",", "."));
         if (raw && !Number.isFinite(n)) return;
         msg.night = raw ? n : null;
-      } else if (field === "lower" || field === "boost" || field === "normal") {
+      } else if (field === "lower" || field === "boost" || field === "normal" || field === "day") {
         const n = parseFloat(String(el.value).replace(",", "."));
         if (!Number.isFinite(n)) return;
         msg[field] = n;
       } else msg[field] = el.value || null;
-      if (field === "normal") {
+      if (field === "normal" || field === "day") {
         // Samme verdi to ganger (tastetrykk og så forlatt feltet): send én gang
         clearTimeout(this._inputTimers?.[el.dataset.entity]);
         this._sentNormal = this._sentNormal || {};
-        const last = this._sentNormal[el.dataset.entity];
-        if (last && last.v === msg.normal && Date.now() - last.t < 5000) return;
-        this._sentNormal[el.dataset.entity] = { v: msg.normal, t: Date.now() };
+        const key = `${el.dataset.entity}:${field}`;
+        const last = this._sentNormal[key];
+        if (last && last.v === msg[field] && Date.now() - last.t < 5000) return;
+        this._sentNormal[key] = { v: msg[field], t: Date.now() };
       }
       const h = (this.entry?.heaters || []).find((x) => x.entity_id === el.dataset.entity);
       const name = h?.name || el.dataset.entity;
       this._hass
         .callWS(msg)
         .then(() => {
-          if (field === "normal") this._toast(`${name}: ${fmt(msg.normal, 1, "°C")} lagret`);
+          if (field === "normal" || field === "day") this._toast(`${name}: ${fmt(msg[field], 1, "°C")} lagret`);
           setTimeout(() => this._loadInfo(), 600);
         })
         .catch((err) => {
-          if (field === "normal") delete this._sentNormal[el.dataset.entity];
+          if (field === "normal" || field === "day") delete this._sentNormal[`${el.dataset.entity}:${field}`];
           this._toast(`${name}: ${errorText(err) || "kunne ikke lagre"}`);
         });
     } else if (kind === "vac-draft") {
@@ -1858,20 +1859,32 @@ class EffektstyringPanel extends HTMLElement {
           ? `<td data-label="Løft"><input class="vac-temp" type="number" step="0.5" min="0.5" max="10" data-change="hctl" data-entity="${id}" data-field="boost" value="${h.boost}"> °</td>`
           : na("Løft");
         const now = h.lowered ? `<span class="muted small">senket nå</span>` : "";
-        const normal = h.normal ?? h.setpoint;
-        const temp = `<input class="vac-temp" type="number" step="0.5" min="5" max="35" data-change="hctl" data-entity="${id}" data-field="normal" value="${normal ?? ""}"> °`;
         const dm = h.door_mode || "off";
         const door = h.has_openings
           ? `<select data-change="hctl" data-entity="${id}" data-field="door">${[["off", "Slå av"], ["log", "Bare registrer"], ["warn", "Registrer og varsle"]].map(([v, l]) => `<option value="${v}" ${v === dm ? "selected" : ""}>${l}</option>`).join("")}</select>`
           : `<span class="muted small">ingen dør</span>`;
         const sleep = this._entPicker(h.sleep || [], ["binary_sensor", "input_boolean", "switch"], `data-entity="${id}"`, "hctl-sleep", `dl-sleep-${id}`);
         const sleeping = h.sleep_priority ? ` <span class="muted small">prioritert nå</span>` : "";
-        const nightNow = h.night_now ? ` <span class="muted small">natt nå${h.comfort != null ? `, komfort ${fmt(h.comfort, 1, "°")}` : ""}</span>` : "";
-        const night = `<td data-label="Natt" class="night-cell"><input class="vac-temp" type="number" step="0.5" min="5" max="35" placeholder="–" data-change="hctl" data-entity="${id}" data-field="night" value="${h.night ?? ""}"> ° <input type="time" data-change="hctl" data-entity="${id}" data-field="night_from" value="${esc((h.night_from || "").slice(0, 5))}" aria-label="Natt fra">–<input type="time" data-change="hctl" data-entity="${id}" data-field="night_to" value="${esc((h.night_to || "").slice(0, 5))}" aria-label="Natt til">${nightNow}</td>`;
-        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}${sleeping}</td><td data-label="Temp">${temp}</td><td data-label="Styring">${mode}</td>${lower}<td data-label="Temperatursensor">${sensorSel}</td>${boost}<td data-label="Ved åpen dør">${door}</td><td data-label="Sover når" class="sleep-cell">${sleep}</td>${night}</tr>`;
+        return `<tr><td>${esc(h.name)}${now ? ` ${now}` : ""}${sleeping}</td><td data-label="Styring">${mode}</td>${lower}<td data-label="Temperatursensor">${sensorSel}</td>${boost}<td data-label="Ved åpen dør">${door}</td><td data-label="Søvnsensor" class="sleep-cell">${sleep}</td></tr>`;
       })
       .join("");
-    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temp: det vanlige settpunktet for ovnen. Er den senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nSover når: brytere eller sensorer som betyr at noen sover i akkurat dette rommet (f.eks. «Baby sover» for barnerommet). Når en av dem er på, prioriteres denne ovnen: den kommer først i køen, gir ikke fra seg plassen, og en vanlig ovn byttes ut hvis det mangler plass. Gjelder bare denne ovnen. Felles signaler for alle soverom står under Innstillinger → Ovner.\n\nNatt: egen temperatur og egne tider for ovnen (f.eks. 18° fra 22:00 til 06:00). Når natten starter, huskes «Temp» som komforttemperatur og ovnen får natt-temperaturen. Når natten er over, settes komforttemperaturen tilbake. Endrer du «Temp» om natten (her eller på termostaten), gjelder det til morgenen, og komforttemperaturen kommer tilbake som før. Endrer du natt-temperaturen om natten, gjelder den med en gang. Tomt felt: ingen natt-temperatur.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Ovn</th><th>Temp</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th><th>Sover når</th><th>Natt</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
+    // Temperatur: dag og natt side om side, og hva som gjelder nå
+    const tempRows = e.heaters
+      .map((h) => {
+        const id = esc(h.entity_id);
+        const hasNight = h.night != null && h.night_from && h.night_to;
+        const nightNow = hasNight && h.night_now;
+        const day = h.day ?? h.normal ?? h.setpoint;
+        const current = h.normal ?? h.setpoint;
+        const dayIn = `<input class="vac-temp" type="number" step="0.5" min="5" max="35" data-change="hctl" data-entity="${id}" data-field="day" value="${day ?? ""}"> °`;
+        const nightIn = `<input class="vac-temp" type="number" step="0.5" min="5" max="35" placeholder="–" data-change="hctl" data-entity="${id}" data-field="night" value="${h.night ?? ""}"> °`;
+        const times = `<input type="time" data-change="hctl" data-entity="${id}" data-field="night_from" value="${esc((h.night_from || "").slice(0, 5))}" aria-label="Natt fra">–<input type="time" data-change="hctl" data-entity="${id}" data-field="night_to" value="${esc((h.night_to || "").slice(0, 5))}" aria-label="Natt til">`;
+        const phase = !hasNight ? "" : nightNow ? "natt" : "dag";
+        const nowText = current == null ? "–" : `<b>${fmt(current, 1, "°")}</b>${phase ? ` <span class="chip ${nightNow ? "night" : "ok"}">${phase}</span>` : ""}`;
+        return `<tr class="${nightNow ? "is-night" : "is-day"}"><td>${esc(h.name)}</td><td data-label="Gjelder nå">${nowText}</td><td data-label="Dag" class="${hasNight && !nightNow ? "active" : ""}">${dayIn}</td><td data-label="Natt" class="${nightNow ? "active" : ""}">${nightIn}</td><td data-label="Natt fra–til" class="night-cell">${times}</td></tr>`;
+      })
+      .join("");
+    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temperatur: «Gjelder nå» er det vanlige settpunktet akkurat nå. «Dag» er temperaturen ovnen har utenfor natten; den kan endres når som helst, også om natten (da gjelder den fra morgenen). Er ovnen senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nSøvnsensor: en sensor eller bryter som er «på» når noen sover i akkurat dette rommet, f.eks. «Baby sover» fra TTS-soner, «Sover på gjesterommet», leggetidsmodus på klokka eller en input_boolean du slår på selv. Mens den er på, får ovnen i rommet varme først, beholder plassen sin og kobles ut sist ved effekttopper. Du kan velge flere; det holder at én er på. Har ovnen egen søvnsensor, gjelder ikke de felles «Noen sover»-signalene (Innstillinger → Ovner) for den, bare nattvinduet. Tomt: rommet følger de felles signalene hvis det er valgt som soverom.\n\nNatt: egen temperatur og egne tider for ovnen (f.eks. 18° fra 22:00 til 06:00). Når natten starter, får ovnen natt-temperaturen, og om morgenen settes dagtemperaturen tilbake. Endrer du temperaturen på termostaten om natten, gjelder det til morgenen. Endrer du natt-temperaturen om natten, gjelder den med en gang. Tomt felt: ingen natt-temperatur.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<h3 class="cs-sub">Temperatur</h3><div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack temp-table"><thead><tr><th>Ovn</th><th>Gjelder nå</th><th>Dag</th><th>Natt</th><th>Natt fra–til</th></tr></thead><tbody>${tempRows.join("")}</tbody></table></div><h3 class="cs-sub">Styring</h3><div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Ovn</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th><th>Søvnsensor</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
   }
 
   // ------------------------------------------------------------------ ferie
@@ -4787,6 +4800,9 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .cs-held li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--es-line); font-size: 14px; }
 .cs-table td.sleep-cell { white-space: normal; min-width: 200px; }
 .cs-table td.night-cell { white-space: nowrap; }
+.set-card h3.cs-sub { margin: 12px 0 0; font-size: 13px; font-weight: 600; color: var(--es-muted); }
+.temp-table td.active { background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent); border-radius: 6px; }
+.temp-table .chip.night { background: color-mix(in srgb, #5c6bc0 20%, transparent); color: inherit; }
 .cs-table td.night-cell input[type="time"] { width: 6.5em; }
 .ent-pick { display: flex; flex-direction: column; gap: 6px; }
 .ent-pick .chips { display: flex; flex-wrap: wrap; gap: 6px; }
