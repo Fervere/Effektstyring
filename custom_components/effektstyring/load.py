@@ -155,6 +155,10 @@ SUMMARY_WEEKDAY = 6  # søndag
 SUMMARY_HOUR = 19
 SOC_RESTART = 2  # % under målet før ladingen starter igjen
 EMERGENCY_FACTOR = 1.1  # 55 A på en 50 A sikring: alt kuttes straks
+FUSE_EMERGENCY_HOLD = 300  # s sammenhengende over sikringen: nødstopp
+FUSE_GAP = 10  # s under sikringen før en periode over den regnes som slutt
+FUSE_WARN_EVERY = 600  # s mellom advarslene om at strømmen er over sikringen
+FUSE_LOG_SIZE = 50  # perioder over sikringen som huskes
 TICK = 10  # sekunder mellom kontroller uten nye målinger
 SENSOR_TIMEOUT = 30  # sekunder uten måling før billading stoppes
 STALE_AFTER = 120  # måling uten oppdatering regnes som borte
@@ -285,6 +289,11 @@ class LoadController:
         self._under_since: datetime | None = None
         self._room_since: datetime | None = None
         self._total_over_since: datetime | None = None
+        # Over sikringen nå: start, høyeste strøm og om det ble nødstopp
+        self.fuse_over: dict[str, Any] | None = None
+        self._fuse_under_since: datetime | None = None
+        self._fuse_warned_at: datetime | None = None
+        self.fuse_log: deque[dict[str, Any]] = deque(maxlen=FUSE_LOG_SIZE)
         self._enforced: dict[str, datetime] = {}
         # Stopp mens et annet kall henger: sendes ved siden av. Nummer på kallene
         # gjør at et eldre kall som blir ferdig sist ikke tas for god fisk.
@@ -428,6 +437,9 @@ class LoadController:
             self.tuner.restore(stored.get("tuning"))
             self.last_month = stored.get("last_month")
             self.day_max = stored.get("day_max") or {}
+            self.fuse_log.extend(
+                item for item in stored.get("fuse_log") or [] if isinstance(item, dict)
+            )
             # Kall til Easee siste time og pause etter «429» overlever omstart
             hour_ago = dt_util.utcnow() - timedelta(hours=1)
             self._commands.extend(
@@ -578,6 +590,7 @@ class LoadController:
             "tuning": self.tuner.as_store(),
             "last_month": self.last_month,
             "day_max": self.day_max,
+            "fuse_log": list(self.fuse_log),
             "commands": [
                 t.isoformat()
                 for t in self._commands
@@ -605,6 +618,82 @@ class LoadController:
         """Lagre med en gang (omstart)."""
         self._saved_at = time.monotonic()
         await self._store.async_save(self._as_dict())
+
+    def _track_fuse(self, now: datetime, amps: float) -> float | None:
+        """Hvor lenge strømmen har vært over sikringen (s), None når den er under.
+
+        Et kort dykk under (inntil FUSE_GAP) avslutter ikke perioden. En
+        avsluttet periode telles i ukestatistikken og i loggen.
+        """
+        if amps > self.fuse:
+            self._fuse_under_since = None
+            if self.fuse_over is None:
+                self.fuse_over = {
+                    "start": now.isoformat(),
+                    "peak_a": round(amps, 1),
+                    "peak_t": now.isoformat(),
+                    "emergency": False,
+                }
+                return 0.0
+            if amps > self.fuse_over["peak_a"]:
+                self.fuse_over["peak_a"] = round(amps, 1)
+                self.fuse_over["peak_t"] = now.isoformat()
+        elif self.fuse_over is not None:
+            self._fuse_under_since = self._fuse_under_since or now
+            if (now - self._fuse_under_since).total_seconds() < FUSE_GAP:
+                return None
+            self._end_fuse(self._fuse_under_since)
+            return None
+        else:
+            return None
+        start = dt_util.parse_datetime(self.fuse_over["start"])
+        return max((now - start).total_seconds(), 0.0) if start else 0.0
+
+    def _end_fuse(self, end: datetime) -> None:
+        """Perioden over sikringen er slutt: inn i statistikken og loggen."""
+        over = self.fuse_over
+        self.fuse_over = None
+        self._fuse_under_since = None
+        if over is None:
+            return
+        start = dt_util.parse_datetime(over["start"]) or end
+        seconds = max(round((end - start).total_seconds()), 1)
+        item = {**over, "seconds": seconds}
+        self.fuse_log.append(item)
+        self.stats.add("fuse_over")
+        self.stats.add("fuse_over_s", seconds)
+        self.stats.current["fuse_over_max_a"] = max(
+            self.stats.current.get("fuse_over_max_a", 0.0), over["peak_a"]
+        )
+        self.stats.current["fuse_over_longest_s"] = max(
+            self.stats.current.get("fuse_over_longest_s", 0), seconds
+        )
+        self._event(
+            "fuse_over",
+            peak_a=over["peak_a"],
+            seconds=seconds,
+            emergency=over["emergency"],
+        )
+
+    def _warn_fuse(self, now: datetime, amps: float) -> None:
+        """Advarsel uten høyttaler: over sikringen, men ikke nødstopp (ennå)."""
+        if (
+            self._fuse_warned_at is not None
+            and (now - self._fuse_warned_at).total_seconds() < FUSE_WARN_EVERY
+        ):
+            return
+        self._fuse_warned_at = now
+        minutes = FUSE_EMERGENCY_HOLD // 60
+        self._send(
+            "⚠️ Over sikringen",
+            f"{amps:.1f} A på {self.fuse:.0f} A sikring. Laster kobles ut etter "
+            f"prioritet. Nødstopp over {self.fuse * EMERGENCY_FACTOR:.0f} A eller "
+            f"etter {minutes} min over sikringen.",
+            priority="advarsel",
+            kind="fuse",
+            group="fuse_over",
+            speak=False,
+        )
 
     def _track_day_max(self, now: datetime, amps: float, house: float) -> None:
         """Husk høyeste strøm og effekt siden midnatt."""
@@ -921,14 +1010,25 @@ class LoadController:
         self.car_w = car_w
         self._count(now, car_w)
 
-        # Nød: godt over sikringen, eller huset alene er over den
-        if amps > self.fuse * EMERGENCY_FACTOR or base > self.fuse * voltage:
-            await self._emergency(now, amps, base)
+        # Nød: godt over sikringen (strøm eller effekt delt på spenning), eller
+        # over sikringen så lenge at utkoblingen etter prioritet ikke greier det.
+        # Korte topper rett over sikringen (et ovnselement som slår inn) løser
+        # ikke ut sikringen: de tas av den vanlige utkoblingen.
+        over_for = self._track_fuse(now, amps)
+        held = over_for is not None and over_for >= FUSE_EMERGENCY_HOLD
+        if amps > self.fuse * EMERGENCY_FACTOR or held:
+            # Første gang i perioden: alarm også når alt allerede er koblet ut
+            alarm = self.fuse_over is not None and not self.fuse_over["emergency"]
+            if self.fuse_over is not None:
+                self.fuse_over["emergency"] = True
+            await self._emergency(now, amps, base, held=held, alarm=alarm)
             self._notify()
             self._save()
             return
         # Over sikringen: bilen ned straks og ingen ventetid før neste trinn
         over_fuse = amps > self.fuse
+        if over_for is not None and over_for == 0.0:
+            self._warn_fuse(now, amps)
 
         self._update_order()
         level_before = self.level
@@ -1092,8 +1192,19 @@ class LoadController:
             self.water.reason = "shed"
         await self._set_charger(0, force=True)
 
-    async def _emergency(self, now: datetime, amps: float, base: float) -> None:
-        """Over sikringen: bilen stopper og alle trinn kobles ut med en gang."""
+    async def _emergency(
+        self,
+        now: datetime,
+        amps: float,
+        base: float,
+        held: bool = False,
+        alarm: bool = False,
+    ) -> None:
+        """Over sikringen: bilen stopper og alle trinn kobles ut med en gang.
+
+        held: over sikringen i FUSE_EMERGENCY_HOLD. alarm: første gang i
+        perioden, så alarmen går selv om alt alt er koblet ut.
+        """
         self._hour_disturbed = True
         self._over_since = self._under_since = self._room_since = None
         if self.charger:
@@ -1105,13 +1216,18 @@ class LoadController:
             await self._shed_next(now, base)
         await self._enforce(now)
         await self._set_charger(0, force=True)
-        if first:
+        if first or alarm:
             self.stats.add("emergencies")
-            self._event("emergency", amps=amps)
+            self._event("emergency", amps=amps, held=held)
             top = self.rotation.top_text()
+            why = (
+                f"{amps:.1f} A, over sikringen i {FUSE_EMERGENCY_HOLD // 60} min."
+                if held
+                else f"{amps:.1f} A."
+            )
             self._send(
                 "🚨 Sikring truet",
-                f"{amps:.1f} A. Billading stoppet og alle prioriterte laster koblet ut."
+                f"{why} Billading stoppet og alle prioriterte laster koblet ut."
                 + (f" Størst akkurat nå: {top}." if top else ""),
                 kind="fuse",
             )

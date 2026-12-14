@@ -66,6 +66,7 @@ from .const import (
 from .controller import LOSS_MIN_N
 from .forecast import MIN_DAYS as FORECAST_MIN_DAYS
 from .forecast import day_peaks
+from .load import EMERGENCY_FACTOR, FUSE_EMERGENCY_HOLD
 from .night_temp import parse_clock
 from .notify import receiver_name, tts_available, tts_receivers
 from .prices import as_info
@@ -973,6 +974,21 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "comfort": load.comfort.entity,
         },
         "fuse": load.fuse,
+        "fuse_over": {
+            "now": load.fuse_over,
+            "emergency_a": round(load.fuse * EMERGENCY_FACTOR, 1),
+            "emergency_after_s": FUSE_EMERGENCY_HOLD,
+            "week": {
+                key: load.stats.current.get(key, 0)
+                for key in (
+                    "fuse_over",
+                    "fuse_over_s",
+                    "fuse_over_max_a",
+                    "fuse_over_longest_s",
+                )
+            },
+            "log": list(reversed(load.fuse_log))[:20],
+        },
         "measured": {
             "amps": load.amps,
             "house_w": load.house,

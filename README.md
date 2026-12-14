@@ -561,9 +561,16 @@ Velg helst bare varmepumpen. Noen panelovner slår seg på når temperaturen end
 | Over *Maks strøm* (45 A) | Bilen ned. Ovner kobles ut etter 10 s hvis huset alene er over. |
 | Over sikringen (50 A) | Bilen ned straks. Ovner kobles ut uten ventetid hvis huset alene er over, eller etter 20 s hvis bilen ikke tar ned. |
 | Over *Maks strøm* i 2 min selv om bilen er bedt om å ta ned | Ovner kobles ut (laderen eller skyen svarer ikke). |
-| Over 1,1 × sikringen (55 A), eller huset uten bil over 50 A | Bilen stopper, og alle trinn kobles ut straks. |
+| Over 1,1 × sikringen (55 A), målt strøm eller effekt delt på spenning | Nødstopp: bilen stopper, og alle trinn kobles ut straks. Alarm. |
+| Over sikringen (50 A) sammenhengende i 5 min | Nødstopp som over. Kommer bare når utkoblingen etter prioritet ikke greier å få strømmen ned, f.eks. med stekeovn og annet som ikke styres. |
 | Ingen måling i 30 s | Billadingen stopper. Ovnene blir stående som de er. |
 | Ingen måling i 30 min | Utkoblede ovner slås på igjen. Billadingen er fortsatt stoppet. |
+
+Korte topper rett over sikringen (et ovnselement som slår inn) gir ikke nødstopp: en automatsikring tåler
+1,13 × merkestrømmen i minst en time. Når strømmen går over sikringen, kommer en advarsel uten høyttaler (høyst
+hvert 10. minutt), og bare nødstoppen gir alarm. Hver periode over sikringen telles i ukestatistikken (antall,
+tid til sammen, lengste og høyeste strøm) og vises på kortet **Nå**: rød ramme og tid over sikringen mens det
+pågår, ellers ukens perioder med de siste fem.
 
 Grensen som brukes, er den laveste av **Maks strøm**, **Effektgrense** (W) og det **Timesgrensen** (kWh, minus
 en buffer på 0,5 kWh) tåler resten av timen, regnet over minst 10 minutter. Timesgrensen holder kapasitetsleddet
@@ -794,7 +801,7 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `sensor.effektstyring_lading_kwh_igjen` / `_lading_kostnad` | kWh fra nettet til målet, og hva det koster med prisen nå |
 | `sensor.effektstyring_bereder_status` / `_bereder_timer` | Berederens tilstand og driftstimer i døgnet |
 | `binary_sensor.effektstyring_nattsenk` | Temperaturen er senket mens bilen lader |
-| `sensor.effektstyring_ukestatistikk` | Utkoblinger, nødstopp, billading, bereder, høyeste time og ovner som sliter |
+| `sensor.effektstyring_ukestatistikk` | Utkoblinger, nødstopp, perioder over sikringen, billading, bereder, høyeste time og ovner som sliter |
 | `sensor.effektstyring_timesforbruk` / `_estimat` | kWh denne timen |
 | `sensor.effektstyring_status` / `_ovner_pa` | Styringen går / er avslått, og antall ovner på |
 | `sensor.effektstyring_snittemperatur` / `_snittavvik` | Snitt for alle ovnene |
@@ -842,8 +849,8 @@ Alle varsler vises på **Effektstyring-siden** under bjella øverst, med priorit
 ingen mottakere er valgt. Bjella viser antall uleste, og de siste 50 varslene lagres. `sensor.effektstyring_siste_varsel`
 har siste varsel med `message`, `priority`, `time` og `unread`.
 
-Prioritetene er `alarm` (nødstopp, måling borte), `advarsel` (utkobling, nytt trinn, sensor mangler, laderen
-svarer ikke) og `info` (innkobling, lading ferdig, sensor tilbake, nattsenk, ukesoppsummering).
+Prioritetene er `alarm` (nødstopp, måling borte), `advarsel` (utkobling, nytt trinn, over sikringen, sensor
+mangler, laderen svarer ikke) og `info` (innkobling, lading ferdig, sensor tilbake, nattsenk, ukesoppsummering).
 
 ### TTS-soner
 

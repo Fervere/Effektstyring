@@ -41,7 +41,7 @@
         "data_description": {
           "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
           "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
-          "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
+          "fuse_amps": "Above this, charging is reduced and loads are shed by priority without delay. Emergency stop above 1.1 × the fuse or after 5 min above it.",
           "label_low": "Shed first, one load at a time (warmest heater first) until power is under the limit.",
           "label_medium": "Shed after low."
         },
@@ -147,7 +147,7 @@
         "data_description": {
           "current_sensor": "E.g. your meter's phase current. Used against the main fuse.",
           "voltage_sensor": "Better A↔W conversion. Defaults to 230 V.",
-          "fuse_amps": "Above this, charging stops and all prioritised loads are shed immediately.",
+          "fuse_amps": "Above this, charging is reduced and loads are shed by priority without delay. Emergency stop above 1.1 × the fuse or after 5 min above it.",
           "label_low": "Shed first, one load at a time (warmest heater first) until power is under the limit.",
           "label_medium": "Shed after low."
         }
