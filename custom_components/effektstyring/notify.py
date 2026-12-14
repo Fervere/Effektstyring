@@ -214,6 +214,7 @@ class Notifier:
         resolves: bool = False,
         speak: bool = True,
         quiet: bool = False,
+        spoken: str | None = None,
     ) -> None:
         """Logg, send hendelse og varsle med TTS-soner.
 
@@ -221,6 +222,8 @@ class Notifier:
         et problem og «løst»-varselet sammen: samme tag i push, og en alarm som
         må kvitteres, kvitteres når problemet er løst. speak=False: bare push,
         ingen høyttaler. quiet=True: bare på siden (TTS-soner sier fra selv).
+        spoken: kort, fast tekst til høyttalerne i stedet for tittel og melding
+        (alarmer: rask å lage, kan mellomlagres, og telefonen har detaljene).
         """
         priority = priority or priority_of(title)
         entry = {
@@ -248,7 +251,9 @@ class Notifier:
                 calls.append(
                     (
                         "varsle",
-                        self.varsle_data(title, message, priority, kind, group, speak),
+                        self.varsle_data(
+                            title, message, priority, kind, group, speak, spoken
+                        ),
                     )
                 )
         if calls:
@@ -273,11 +278,17 @@ class Notifier:
         kind: str | None = None,
         group: str | None = None,
         speak: bool = True,
+        spoken: str | None = None,
     ) -> dict[str, Any]:
         """Feltene til tts_soner.varsle etter valgene for prioriteten."""
         option = self.load.option
         receivers = self.receivers(priority)
-        spoken = f"{_plain(title)}. {message}" if message else _plain(title)
+        if spoken:
+            pass
+        elif message:
+            spoken = f"{_plain(title)}. {message}"
+        else:
+            spoken = _plain(title)
         if len(spoken) > SPEAK_MAX:
             # Lange meldinger (lister, tall) hører hjemme på telefonen
             spoken = _plain(title)
