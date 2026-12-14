@@ -33,6 +33,10 @@ class WeekStats:
         return {
             "sheds": 0,
             "emergencies": 0,
+            "fuse_over": 0,  # ganger over sikringen
+            "fuse_over_s": 0,  # sekunder over sikringen til sammen
+            "fuse_over_max_a": 0.0,  # høyeste strøm over sikringen
+            "fuse_over_longest_s": 0,  # lengste periode over sikringen
             "car_kwh": 0.0,
             "water_hours": 0.0,
             "peak_hour_kwh": 0.0,
@@ -100,6 +104,15 @@ class WeekStats:
         self.previous = data.get("previous")
 
 
+def _duration(seconds: float) -> str:
+    """«45 s» eller «3 min 20 s»."""
+    seconds = round(seconds or 0)
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes, rest = divmod(seconds, 60)
+    return f"{minutes} min {rest} s" if rest else f"{minutes} min"
+
+
 def summary_text(
     data: dict[str, Any], tier_label: str | None, names: dict[str, str]
 ) -> str:
@@ -113,6 +126,13 @@ def summary_text(
         f"Laststyring: {data.get('sheds', 0)} utkoblinger, "
         f"{data.get('emergencies', 0)} nødstopp"
     )
+    if data.get("fuse_over"):
+        lines.append(
+            f"Over sikringen: {data['fuse_over']} ganger, til sammen "
+            f"{_duration(data.get('fuse_over_s', 0))}, lengste "
+            f"{_duration(data.get('fuse_over_longest_s', 0))}, høyeste "
+            f"{data.get('fuse_over_max_a', 0):.1f} A"
+        )
     if data.get("car_kwh"):
         lines.append(f"Billading: {data['car_kwh']:.1f} kWh")
     if data.get("water_hours"):

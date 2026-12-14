@@ -1158,6 +1158,20 @@ class EffektstyringPanel extends HTMLElement {
     const peakText = (v, f, iso) => (v === null ? "" : `Høyeste i dag: ${f(v)}${at(iso)}`);
     const out = e.shed_out || (e.order || ["low", "medium"]).slice(0, level).map((x) => ORDER_NAMES[x] || x);
     const next = (e.shed_queue || []).slice(0, 4);
+    // Over sikringen: nå, og perioder denne uka (fra integrasjonen)
+    const fo = e.fuse_over || {};
+    const overNow = fo.now || null;
+    const overSecs = overNow ? Math.max(0, Math.round((Date.now() - Date.parse(overNow.start)) / 1000)) : 0;
+    const dur = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min${Math.round(s % 60) ? ` ${Math.round(s % 60)} s` : ""}`);
+    const fw = fo.week || {};
+    const overList = (fo.log || []).slice(0, 5)
+      .map((p) => `<li>${new Date(p.start).toLocaleDateString("nb-NO", { weekday: "short", day: "numeric" })} ${clock(new Date(p.start))} · ${dur(p.seconds)} · høyeste ${fmt(p.peak_a, 1, "A")}${p.emergency ? ` · <b class="neg">nødstopp</b>` : ""}</li>`)
+      .join("");
+    const overRow = overNow
+      ? `<div class="fuse-over now"><ha-icon icon="mdi:alert"></ha-icon><span>Over sikringen i ${dur(overSecs)} · høyeste ${fmt(overNow.peak_a, 1, "A")}. Laster kobles ut etter prioritet. Nødstopp over ${fmt(fo.emergency_a, 0, "A")} eller etter ${dur(fo.emergency_after_s || 300)}.</span></div>`
+      : fw.fuse_over
+        ? `<details class="fuse-over"><summary>Over sikringen denne uka: <b>${fw.fuse_over} ${fw.fuse_over === 1 ? "gang" : "ganger"}</b> · høyeste ${fmt(fw.fuse_over_max_a, 1, "A")} · lengste ${dur(fw.fuse_over_longest_s || 0)}</summary>${overList ? `<ul>${overList}</ul>` : ""}</details>`
+        : `<div class="row-split inline"><span>Over sikringen denne uka</span><b>aldri</b></div>`;
     const levelText =
       (out.length ? `Ute: ${out.join(", ")}` : "Ingen laster ute") +
       (next.length ? ` · Neste ut: ${next.map((n, i) => `${i + 1}. ${n}`).join(", ")}` : "");
@@ -1176,7 +1190,7 @@ class EffektstyringPanel extends HTMLElement {
       ? `<div class="row-split inline"><span>I morgen</span><b>billigst kl. ${String(tm.cheap_start).padStart(2, "0")}–${String(tm.cheap_start + 3).padStart(2, "0")} · dyrest kl. ${String(tm.dear_hour).padStart(2, "0")}</b></div>`
       : "";
     return `<section class="card wide now">
-      <header><ha-icon icon="mdi:flash"></ha-icon><h2>Nå</h2>${level ? `<span class="chip warn">Trinn ${level}</span>` : `<span class="chip ok">Normal last</span>`}</header>
+      <header><ha-icon icon="mdi:flash"></ha-icon><h2>Nå</h2>${overNow ? `<span class="chip bad">Over sikringen</span>` : ""}${level ? `<span class="chip warn">Trinn ${level}</span>` : `<span class="chip ok">Normal last</span>`}</header>
       <div class="now-grid">
         <div class="big">
           ${this._label("Forbruk", e.sources.house)}
@@ -1185,12 +1199,13 @@ class EffektstyringPanel extends HTMLElement {
           ${meter(share, share > 1 ? "bad" : share > 0.85 ? "warn" : "ok", allowed && houseMax !== null ? houseMax / allowed : null, peakText(houseMax, kw, houseMax === dm.house ? dm.house_t : null))}
           <div class="row-split inline"><span>Ledig</span><b class="${free !== null && free < 0 ? "neg" : ""}">${kw(free)}</b></div>
         </div>
-        <div class="big">
+        <div class="big${overNow ? " over" : ""}">
           ${this._label("Strøm mot sikring", e.sources.current || e.entities.amps)}
-          <div class="value">${fmt(amps, 1, "A")}</div>
+          <div class="value${overNow ? " neg" : ""}">${fmt(amps, 1, "A")}</div>
           <div class="muted">sikring ${fmt(e.fuse, 0, "A")} · ${levelText}</div>
           ${meter(ampShare, ampShare > 1 ? "bad" : ampShare > 0.9 ? "warn" : "ok", ampsMax !== null ? ampsMax / e.fuse : null, peakText(ampsMax, (v) => fmt(v, 1, "A"), ampsMax === dm.amps ? dm.amps_t : null))}
           <div class="row-split inline"><span>Spenning</span><b>${fmt(e.measured.voltage, 0, "V")}</b></div>
+          ${overRow}
         </div>
         <div class="big">
           ${this._label("Denne timen", e.entities.hour_projected || e.entities.hour_energy)}
@@ -4438,6 +4453,13 @@ small.block { display: block; font-size: 11px; }
 .hint ha-icon { --mdc-icon-size: 18px; color: var(--es-warn); flex: none; }
 .hint b { color: var(--primary-color); font-weight: 500; }
 .chip { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--es-line); color: var(--primary-text-color); white-space: nowrap; cursor: default; }
+.big.over { box-shadow: inset 0 0 0 2px var(--es-bad); border-radius: 12px; padding: 8px; }
+.value.neg { color: var(--es-bad); }
+.fuse-over { margin-top: 6px; font-size: 0.9em; }
+.fuse-over.now { display: flex; gap: 6px; align-items: flex-start; color: var(--es-bad); }
+.fuse-over.now ha-icon { --mdc-icon-size: 18px; flex: none; }
+.fuse-over summary { cursor: pointer; color: var(--secondary-text-color); }
+.fuse-over ul { margin: 4px 0 0; padding-left: 18px; color: var(--secondary-text-color); }
 .chip.ok { background: color-mix(in srgb, var(--es-ok) 18%, transparent); color: var(--es-ok); }
 .chip.warn { background: color-mix(in srgb, var(--es-warn) 20%, transparent); color: color-mix(in srgb, var(--es-warn) 80%, var(--primary-text-color)); }
 .chip.bad { background: color-mix(in srgb, var(--es-bad) 18%, transparent); color: var(--es-bad); cursor: pointer; }
