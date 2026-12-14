@@ -834,6 +834,12 @@ async def test_notification_goes_to_tts_soner(hass, full_entry):
     assert alarm["tittel"] == "🚨 Sikring truet"
     assert alarm["message"] == "56 A."
     assert alarm["tts_melding"] == "Sikring truet. 56 A."
+    # Egen kort tekst til høyttalerne, hele meldingen til telefonen
+    short = load.notifier.varsle_data(
+        "🚨 Sikring truet", "56 A. Lang tekst.", "alarm", spoken="Sikring truet."
+    )
+    assert short["tts_melding"] == "Sikring truet."
+    assert short["message"] == "56 A. Lang tekst."
     assert alarm["varsle_tts"] is True and got[1]["varsle_tts"] is False
     assert alarm["mottakere"] == ["mobile_app_test"] and alarm["push"] is True
     # Alarmer må kvitteres som standard, ett problem er én alarm

@@ -1926,6 +1926,7 @@ class RotationController:
                     "Trykk «Gjenopprett etter brannalarm» på Effektstyring-siden når alt er trygt.",
                     priority="alarm",
                     group="fire",
+                    spoken=f"Brannalarm. {names}.",
                 )
             self.load.request()
         self.heater_list.request()
@@ -1964,6 +1965,7 @@ class RotationController:
                         f"av til temperaturen er under {limit - HOT_BACK:.0f} °C igjen.",
                         priority="alarm",
                         group=f"hot_{entity_id}",
+                        spoken=f"Brannfare. {self._where(entity_id)}.",
                     )
                 self._save()
                 continue
@@ -1989,7 +1991,7 @@ class RotationController:
                 self.load._send(
                     "✅ Normal temperatur",
                     f"{self._where(entity_id)} er {temp:.0f} °C. Ovnen styres som vanlig igjen.",
-                    priority="alarm",
+                    priority="info",
                     group=f"hot_{entity_id}",
                     resolves=True,
                 )
@@ -2018,7 +2020,8 @@ class RotationController:
             self.load._send(
                 "✅ Brannalarm avsluttet",
                 "Effektstyringen styrer som vanlig igjen.",
-                priority="info" if self.tts_fire_alarm else "alarm",
+                # «Løst» som info: som alarm ville den startet en ny alarm som må kvitteres
+                priority="info",
                 group="fire",
                 resolves=True,
                 speak=not self.tts_fire_alarm,

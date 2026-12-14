@@ -156,6 +156,7 @@ SUMMARY_HOUR = 19
 SOC_RESTART = 2  # % under målet før ladingen starter igjen
 EMERGENCY_FACTOR = 1.1  # 55 A på en 50 A sikring: alt kuttes straks
 FUSE_EMERGENCY_HOLD = 300  # s sammenhengende over sikringen: nødstopp
+FUSE_SPOKEN = "Sikring truet. Billading stoppet."
 FUSE_GAP = 10  # s under sikringen før en periode over den regnes som slutt
 FUSE_WARN_EVERY = 600  # s mellom advarslene om at strømmen er over sikringen
 FUSE_LOG_SIZE = 50  # perioder over sikringen som huskes
@@ -221,6 +222,14 @@ def _straight_price(slots: list[Slot], need_kwh: float) -> float | None:
         if energy >= need_kwh:
             break
     return round(cost / energy, 3) if energy > 0 else None
+
+
+def _duration(seconds: float) -> str:
+    """`95` -> `1 min 35 s`, `40` -> `40 s`."""
+    minutes, rest = divmod(max(int(seconds), 0), 60)
+    if not minutes:
+        return f"{rest} s"
+    return f"{minutes} min {rest} s" if rest else f"{minutes} min"
 
 
 def _times(values: Any) -> list[datetime]:
@@ -674,6 +683,17 @@ class LoadController:
             seconds=seconds,
             emergency=over["emergency"],
         )
+        if over["emergency"]:
+            # Kvitterer nødstopp-alarmen, så den ikke gjentas når faren er over
+            self._send(
+                "✅ Under sikringen igjen",
+                f"Høyest {over['peak_a']:.1f} A i {_duration(seconds)}. "
+                "Lastene kobles inn igjen etter hvert.",
+                priority="info",
+                kind="fuse",
+                resolves=True,
+                speak=False,
+            )
 
     def _warn_fuse(self, now: datetime, amps: float) -> None:
         """Advarsel uten høyttaler: over sikringen, men ikke nødstopp (ennå)."""
@@ -1230,6 +1250,8 @@ class LoadController:
                 f"{why} Billading stoppet og alle prioriterte laster koblet ut."
                 + (f" Størst akkurat nå: {top}." if top else ""),
                 kind="fuse",
+                # Fast og kort: rask å lage på mange høyttalere, og kan mellomlagres
+                spoken=FUSE_SPOKEN,
             )
 
     def _restore_need(self, entity_id: str | None) -> float:
@@ -3018,10 +3040,19 @@ class LoadController:
         resolves: bool = False,
         speak: bool = True,
         quiet: bool = False,
+        spoken: str | None = None,
     ) -> None:
         """Logg på siden og varsle valgte mottakere."""
         self.notifier.send(
-            title, message, priority, kind, group, resolves, speak=speak, quiet=quiet
+            title,
+            message,
+            priority,
+            kind,
+            group,
+            resolves,
+            speak=speak,
+            quiet=quiet,
+            spoken=spoken,
         )
 
     @callback

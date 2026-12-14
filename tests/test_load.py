@@ -149,12 +149,28 @@ def _capture_sends(load) -> list[dict]:
         resolves=False,
         speak=True,
         quiet=False,
+        spoken=None,
     ):
         sent.append(
-            {"title": title, "priority": priority, "kind": kind, "speak": speak}
+            {
+                "title": title,
+                "priority": priority,
+                "kind": kind,
+                "speak": speak,
+                "resolves": resolves,
+                "spoken": spoken,
+            }
         )
         original(
-            title, message, priority, kind, group, resolves, speak=speak, quiet=quiet
+            title,
+            message,
+            priority,
+            kind,
+            group,
+            resolves,
+            speak=speak,
+            quiet=quiet,
+            spoken=spoken,
         )
 
     load.notifier.send = send
@@ -199,9 +215,20 @@ async def test_over_fuse_for_five_minutes_is_emergency(
     await wait(hass, freezer, 10, 8000)
     await wait(hass, freezer, 285, 12000)  # 52,2 A: under nødgrensen på 55 A
     assert "emergency" not in [e.data["type"] for e in events]
+    sent = _capture_sends(load)
     await wait(hass, freezer, 20, 12000)
     assert "emergency" in [e.data["type"] for e in events]
     assert load.fuse_over["emergency"] is True
+    alarm = [s for s in sent if s["title"] == "🚨 Sikring truet"]
+    # Kort, fast tekst til høyttalerne: detaljene står i push
+    assert alarm and alarm[0]["spoken"] == "Sikring truet. Billading stoppet."
+    # Under sikringen igjen: alarmen kvitteres, så den ikke gjentas
+    await wait(hass, freezer, 20, 8000)
+    assert load.fuse_over is None
+    done = [s for s in sent if s["title"] == "✅ Under sikringen igjen"]
+    assert len(done) == 1
+    assert done[0]["resolves"] is True and done[0]["speak"] is False
+    assert done[0]["kind"] == "fuse" and done[0]["priority"] == "info"
 
 
 async def test_emergency_at_55_a_from_power_alone(hass, load_entry, easee):
