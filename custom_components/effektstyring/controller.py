@@ -794,7 +794,23 @@ class RotationController:
             "night_to": item.get("night_to"),
             "night_now": self.night_phase.get(entity_id) == PHASE_NIGHT,
             "comfort": self.night_comfort.get(entity_id),
+            # Dagtemperaturen: det vanlige settpunktet, om natten det som
+            # settes tilbake om morgenen
+            "day": self.night_comfort.get(entity_id)
+            if self.night_phase.get(entity_id) == PHASE_NIGHT
+            else self.heaters[entity_id].normal
+            if entity_id in self.heaters
+            else None,
         }
+
+    async def async_set_day(self, entity_id: str, value: float) -> None:
+        """Dagtemperaturen (komfort). Om natten: settes tilbake om morgenen."""
+        if self.night_phase.get(entity_id) == PHASE_NIGHT:
+            self.night_comfort[entity_id] = value
+            self._save()
+            self._notify()
+            return
+        await self.async_set_normal(entity_id, value)
 
     def _set_normal_later(self, entity_id: str, value: float) -> None:
         self.entry.async_create_background_task(

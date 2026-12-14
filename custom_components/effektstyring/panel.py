@@ -1378,6 +1378,7 @@ def ws_vacation(
         vol.Optional("night"): vol.Any(
             None, vol.All(vol.Coerce(float), vol.Range(min=5, max=35))
         ),
+        vol.Optional("day"): vol.All(vol.Coerce(float), vol.Range(min=5, max=35)),
         vol.Optional("night_from"): vol.Any(None, str),
         vol.Optional("night_to"): vol.Any(None, str),
     }
@@ -1410,6 +1411,15 @@ def ws_heater_control(
     if entity_id not in c.heaters:
         connection.send_error(msg["id"], "not_found", "Ukjent ovn")
         return
+    if "day" in msg:
+        entry.async_create_background_task(
+            hass,
+            entry.runtime_data.async_set_day(entity_id, msg["day"]),
+            f"{DOMAIN} dagtemperatur",
+        )
+        if len(msg) <= 5:
+            connection.send_result(msg["id"], {})
+            return
     if "normal" in msg:
         entry.async_create_background_task(
             hass,
