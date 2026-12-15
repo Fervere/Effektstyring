@@ -145,6 +145,12 @@ async def test_spot_plan_waits_for_cheapest_hours(hass, full_entry, easee, freez
     assert dt_util.parse_datetime(load.plan["start"]).hour == 2
     assert load.plan["hours"] == pytest.approx(3.0)
     assert load.ready_by_departure is True
+    assert load.plan["car_cap"] is None
+    # Grense satt i bilen: planen regner med det bilen faktisk tar
+    load.car_cap = 6
+    load._plan_rule()
+    assert load.plan["car_cap"] == 6
+    assert load.plan["hours"] > 3.0
 
 
 async def test_attribute_only_changes_written_once_a_minute(
@@ -377,3 +383,48 @@ async def test_plan_log_records_trip(hass, full_entry, easee, freezer):  # noqa:
         load.plan_log.trip is None
         or load.plan_log.trip["departure"] > trip["departure"]
     )
+
+
+async def test_car_limited_in_car_warns_once_and_plans_honestly(hass, full_entry):  # noqa: F811
+    """Grensen i bilen er 6 A: varsel én gang, andelen læres ikke, planen regner med 6 A."""
+    load = full_entry.runtime_data.load
+    full_entry.messages.clear()
+    load.car_ratio, load.car_ratio_n = 1.0, 10
+    voltage = load.voltage or 230
+    now = dt_util.utcnow()
+    six = 6 * voltage
+    # Kortere enn CAP_HOLD: ingen grense ennå, men heller ingen læring
+    assert load._check_cap(now, six, 16) is True
+    assert load.car_cap is None
+    assert load._check_cap(now + timedelta(minutes=16), six, 16) is True
+    assert load.car_cap == 6
+    assert load._check_cap(now + timedelta(minutes=17), six, 16) is True
+    await hass.async_block_till_done()
+    warned = [m for m in full_entry.messages if "Bilen tar mindre" in m["tittel"]]
+    assert len(warned) == 1
+    assert warned[0]["prioritet"] == "advarsel" and warned[0]["varsle_tts"] is False
+    assert "6 A" in warned[0]["message"]
+    assert load.car_ratio == 1.0  # lærte ikke 6/16 som andel
+    # Grensen i bilen skrudd opp: bilen tar det den får igjen
+    assert load._check_cap(now + timedelta(minutes=20), 16 * voltage, 16) is False
+    assert load.car_cap is None
+
+
+async def test_car_cap_ignored_when_battery_nearly_full(hass, full_entry):  # noqa: F811
+    """Over 90 %: bilen trapper ned selv, det er ingen grense i bilen."""
+    load = full_entry.runtime_data.load
+    hass.states.async_set("sensor.soc", "95", {"unit_of_measurement": "%"})
+    load.car_ratio, load.car_ratio_n = 1.0, 10
+    voltage = load.voltage or 230
+    now = dt_util.utcnow()
+    assert load._check_cap(now, 6 * voltage, 16) is False
+    assert load._check_cap(now + timedelta(minutes=20), 6 * voltage, 16) is False
+    assert load.car_cap is None
+
+
+async def test_car_cap_needs_learned_ratio(hass, full_entry):  # noqa: F811
+    """Ny bil: andelen er ikke lært ennå (kan lade på én fase), ingen grense."""
+    load = full_entry.runtime_data.load
+    load.car_ratio, load.car_ratio_n = 1.0, 0
+    voltage = load.voltage or 230
+    assert load._check_cap(dt_util.utcnow(), 6 * voltage, 16) is False

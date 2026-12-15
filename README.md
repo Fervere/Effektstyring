@@ -717,6 +717,10 @@ Bilen er regulatoren, men den skal ikke flytte seg for hver lille topp:
 - **Rett etter en ny ladestrøm** oppdateres HAN og laderen ikke samtidig. I opptil 90 s regnes bilen med det den er satt
   til, og huset aldri lavere enn snittet, så bilen ikke settes for høyt. Når laderen viser det den ble satt til (etter
   minst 20 s), brukes målingene igjen.
+- **Grense satt i bilen**: tar bilen fast minst 2 A mindre enn den har fått i 15 minutter (under 90 % batteri), er
+  grensen satt i selve bilen. Da kommer en advarsel på push (én gang per lading), andelen av grensen bilen trekker læres
+  ikke av det, og ladeplanen regner med det bilen faktisk tar (`car_cap` på `sensor.effektstyring_ladeplan`), så
+  «Rekker avreise» stemmer. Laderen får fortsatt full strøm, så det merkes straks grensen i bilen skrus opp.
 
 **Ladestatistikk** (ikonet i Billading-kortet, eller `/effektstyring/lading`) viser justeringer siste minutt, siste
 time og i dag, søyler per time for siste døgn, hvor ofte en endring ble holdt igjen og hvorfor, og en logg med fra → til,

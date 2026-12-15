@@ -180,6 +180,12 @@ START_SETTLE_MAX = 180  # s: lengste vindu der en ny start regnes med før den m
 RAMP_DEFAULT = 60.0  # s fra start til bilen trekker det den fikk (før den har lært)
 RAMP_FOLLOW = 0.8  # andel av det forventede før bilen regnes som i gang
 RATIO_MIN, RATIO_MAX = 0.3, 1.1  # andel av grensen bilen trekker
+# Bilens egen grense (satt i bilen): trekker fast minst CAP_GAP A under det den
+# har fått, i CAP_HOLD s. Over CAP_SOC % kan det være at bilen trapper ned selv.
+CAP_GAP = 2.0
+CAP_SHARE = 0.75
+CAP_HOLD = 900
+CAP_SOC = 90
 START_MARGIN_W = 500  # W ledig utover minste ladestrøm før bilen starter
 START_PAUSE = 300  # s etter et stopp for lite plass før bilen starter igjen
 YIELD_ON = 60  # s bilen må være begrenset før ovnene gir fra seg plass
@@ -367,6 +373,10 @@ class LoadController:
         self.car_ratio_n = 0
         self._ramp_open = False
         self._ratio_at: datetime | None = None
+        # Bilen tar mindre enn den får (grense satt i bilen): A, None = ingen
+        self.car_cap: int | None = None
+        self._cap_since: datetime | None = None
+        self._cap_warned = False
         self._stop_capacity_at: datetime | None = None
         self.applied_source: str | None = None  # Easees dynamiske kursgrense
         self.heat_yield = False  # ovnene gir plass til bilen nå
@@ -1812,7 +1822,12 @@ class LoadController:
         voltage = self.voltage or NOMINAL_VOLTAGE
         car_min = int(self.option(OPT_CAR_MIN))
         car_max = int(self.option(OPT_CAR_MAX))
-        slots = self._plan_slots(now, end, voltage, car_min, car_max)
+        # Begrenset i bilen: planen regner med det bilen faktisk tar, så
+        # «Rekker avreise» stemmer. Laderen får fortsatt mer, så det merkes
+        # med en gang grensen i bilen skrus opp.
+        capped = self.car_cap is not None and self.car_cap < car_max
+        plan_max = max(self.car_cap, car_min) if capped else car_max
+        slots = self._plan_slots(now, end, voltage, car_min, plan_max)
         tolerance = float(self.option(OPT_PLAN_TOLERANCE)) / 100
         chosen = choose_slots(slots, need_kwh * PLAN_MARGIN, tolerance)
         self._plan_now_price = _straight_price(slots, need_kwh)
@@ -1837,6 +1852,8 @@ class LoadController:
             "departure": departure.isoformat(),
             "need_kwh": round(need_kwh, 2),
             "hours": round(hours, 1),
+            # Grense satt i bilen (A), når bilen tar mindre enn den får
+            "car_cap": self.car_cap if capped else None,
             "only_cheap_hours": bool(chosen)
             and all(self.is_cheap_hour(c[0]) for c in chosen),
             # Første kvarter når planen venter, ellers None (= nå).
@@ -1871,6 +1888,8 @@ class LoadController:
         per_amp = voltage * self.car_ratio / 1000
         amps = max(math.ceil(level_kw / per_amp - 0.05), car_min)
         amps = min(amps, car_max)
+        if capped and self.car_cap is not None and amps >= self.car_cap:
+            amps = car_max  # bilen tar uansett bare sitt; mer merkes straks
         # Jevnt: opp med en gang planen trenger 2 A mer (den henger etter),
         # ned bare i trinn med minst en halvtime imellom. Marginen gjør at
         # bilen ligger litt foran, så strømmen trappes ned mot slutten.
@@ -1980,6 +1999,8 @@ class LoadController:
             and (self._ratio_at is None or (now - self._ratio_at).total_seconds() >= 60)
         ):
             self._ratio_at = now
+            if self._check_cap(now, car_w, amps):
+                return  # begrenset i bilen: andelen læres ikke av det
             sample = min(
                 max(car_w / (amps * (self.voltage or NOMINAL_VOLTAGE)), RATIO_MIN),
                 RATIO_MAX,
@@ -1996,6 +2017,54 @@ class LoadController:
                 f"{car_w:.0f} W på {amps} A",
                 threshold=0.03,
             )
+
+    def _check_cap(self, now: datetime, car_w: float, amps: int) -> bool:
+        """Tar bilen fast mindre enn den har fått? Da er grensen satt i bilen.
+
+        Sammenlignes med andelen bilen pleier å trekke (lært), så en bil som
+        lader på én fase ikke regnes som begrenset. Varsler én gang per lading.
+        """
+        voltage = self.voltage or NOMINAL_VOLTAGE
+        drawn = car_w / (voltage * self.car_ratio)
+        soc = self.soc
+        limited = (
+            self.car_ratio_n >= 5
+            and amps - drawn >= CAP_GAP
+            and drawn < CAP_SHARE * amps
+            and (soc is None or soc < CAP_SOC)
+        )
+        if not limited:
+            self._cap_since = None
+            if self.car_cap is not None and drawn > self.car_cap + 1:
+                self.car_cap = None  # grensen i bilen er skrudd opp
+            return False
+        self._cap_since = self._cap_since or now
+        if (now - self._cap_since).total_seconds() < CAP_HOLD:
+            return True
+        cap = max(round(drawn), 1)
+        if self.car_cap is None or abs(cap - self.car_cap) >= 1:
+            self.car_cap = cap
+            self.rotation.learn.track(
+                "charging",
+                "car_cap",
+                "Lading: grense satt i bilen",
+                cap,
+                "A",
+                f"trekker {car_w:.0f} W på {amps} A",
+                threshold=0.1,
+            )
+        if not self._cap_warned:
+            self._cap_warned = True
+            self._send(
+                "⚠️ Bilen tar mindre strøm enn den får",
+                f"Bilen lader med ca. {cap} A, men har fått {amps} A. "
+                "Sjekk ladegrensen i bilen (appen eller skjermen i bilen).",
+                priority="advarsel",
+                kind="charger",
+                group="car_cap",
+                speak=False,
+            )
+        return True
 
     def _stable_base(
         self, now: datetime, house: float, car_w: float, voltage: float
@@ -2935,6 +3004,10 @@ class LoadController:
         self._learn_battery(now, car_w)
         if self._state(self.charger_status) == "disconnected":
             self.session_kwh = 0.0
+            # Ny lading: grensen i bilen kan være endret
+            self.car_cap = None
+            self._cap_since = None
+            self._cap_warned = False
         last = self._last_energy
         self._last_energy = now
         if last is None:
