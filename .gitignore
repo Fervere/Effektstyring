@@ -6,3 +6,4 @@ __pycache__/
 automations/
 tests/laststyring_harness.py
 tests/test_tmp_original.py
+node_modules/

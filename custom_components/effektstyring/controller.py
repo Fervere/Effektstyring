@@ -240,7 +240,7 @@ class Heater:
     loss_k: float | None = None
     loss_n: int = 0
     open_suspect: datetime | None = None  # falt mistenkelig fort: dør eller vindu?
-    open_warned: datetime | None = None  # siste varsel om dør eller vindu
+    suspect_warned: datetime | None = None  # siste varsel om mistenkt åpen dør
     heat_from: tuple[datetime, float] | None = None  # da ovnen sist begynte å varme
 
     def cool_at(
@@ -2335,11 +2335,11 @@ class RotationController:
         if self.load is None:
             return
         if (
-            heater.open_warned is not None
-            and (now - heater.open_warned).total_seconds() < OPEN_REPEAT
+            heater.suspect_warned is not None
+            and (now - heater.suspect_warned).total_seconds() < OPEN_REPEAT
         ):
             return  # varslet om samme rom nylig: ikke mas
-        heater.open_warned = now
+        heater.suspect_warned = now
         name = self.load.name(heater.entity_id)
         outdoor = self.outdoor_temp
 
