@@ -26,6 +26,8 @@ OPT_FLOOR_PEAK = "floor_peak"  # gulvvarmen venter når timen går over timesgre
 OPT_VENT_AWAY = "vent_away"  # lavere viftetrinn når alle er ute
 OPT_VENT_DELAY = "vent_away_delay"  # minutter
 OPT_ALARM_DELAY = "alarm_delay"
+# Kaldt avvik bare når ovnen ikke varmer (kulde og vind er ikke feil på ovnen)
+OPT_COLD_IDLE = "cold_only_idle"
 OPT_HOUR_LIMIT = "hour_limit"
 
 DEFAULTS = {
@@ -38,6 +40,7 @@ DEFAULTS = {
     OPT_VENT_DELAY: 15,
     OPT_WARM_LIMIT: 3.0,
     OPT_ALARM_DELAY: 45,
+    OPT_COLD_IDLE: True,
     OPT_HOUR_LIMIT: 10.0,
 }
 

@@ -64,6 +64,7 @@ from .const import (
     OPT_AGREEMENT,
     OPT_ALARM_DELAY,
     OPT_CHARGE_MODE,
+    OPT_COLD_IDLE,
     OPT_COLD_LIMIT,
     OPT_CONSUMPTION_TAX,
     OPT_ENOVA,
@@ -2088,7 +2089,11 @@ class RotationController:
             and not self.vacation.away_now(now)
         ):
             if cold > 0 and heater.deviation <= -cold:
-                kind = "cold"
+                # En ovn som varmer, virker: kulde og vind om natten kan holde
+                # rommet kaldt en stund uten at noe er galt. Da varsles det bare
+                # når det er kaldt og ovnen ikke varmer i hele forsinkelsen.
+                if not (self.option(OPT_COLD_IDLE) and self._heating(heater)):
+                    kind = "cold"
             elif warm > 0 and heater.deviation >= warm and self._heating(heater):
                 # For varmt er bare en feil når ovnen står på (termostat eller
                 # rele som ikke slår av). Er den av, kommer varmen fra noe annet.
