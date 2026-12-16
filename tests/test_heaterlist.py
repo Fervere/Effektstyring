@@ -421,6 +421,40 @@ async def test_warm_alarm_only_when_heater_is_on(hass, calls, freezer):
     assert c.heaters["climate.stue"].kind == "warm"
 
 
+async def test_cold_alarm_only_when_heater_is_not_heating(hass, calls, freezer):
+    from .conftest import set_heater, set_power
+
+    entry = await setup_list(hass, calls, alarm_delay=0)
+    c = entry.runtime_data
+    c.heater_list.request = lambda: None  # ikke la listen slå den av eller på
+    # Kald og vindfull natt: 3 under, men ovnen varmer for fullt -> ingen alarm
+    set_heater(hass, "climate.stue", "heat", current=18.0, target=21.0)
+    set_power(hass, "sensor.stue_w", 1000)
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert not c.heaters["climate.stue"].alarm
+    assert c.heaters["climate.stue"].kind is None
+    # Står på, men trekker ingen strøm (rele eller ovn død) -> alarm
+    set_power(hass, "sensor.stue_w", 0)
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert c.heaters["climate.stue"].alarm
+    assert c.heaters["climate.stue"].kind == "cold"
+
+
+async def test_cold_alarm_while_heating_when_option_off(hass, calls, freezer):
+    from .conftest import set_heater, set_power
+
+    entry = await setup_list(hass, calls, alarm_delay=0, cold_only_idle=False)
+    c = entry.runtime_data
+    c.heater_list.request = lambda: None
+    set_heater(hass, "climate.stue", "heat", current=18.0, target=21.0)
+    set_power(hass, "sensor.stue_w", 1000)
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert c.heaters["climate.stue"].alarm
+
+
 async def test_cooling_rate_learned_when_off(hass, calls, freezer):
     from .conftest import set_heater, set_power
 
