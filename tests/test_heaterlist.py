@@ -655,6 +655,8 @@ async def test_open_window_suspected_from_fast_cooling(hass, calls, freezer):
     c.load._send = lambda *a, **k: sent.append((a, k))
     h = c.heaters["climate.kjokken"]
     h.cool_rate, h.cool_n = 0.8, 6  # vanlig: 0,8°/t
+    # Varslet om en dørsensor som siden er fjernet: skal ikke blandes med mistanken
+    h.open_warned = True
     set_heater(hass, "climate.kjokken", "off", current=21.0, target=21.0)
     set_power(hass, "sensor.kjokken_w", 0)
     await step(hass, freezer, entry)

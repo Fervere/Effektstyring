@@ -31,6 +31,11 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -r requirements_test.txt ruff
+      # Panelet tegnes i jsdom (tests/test_panel_render.py)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save --no-package-lock jsdom@26
       - run: ruff check .
       - run: pytest
   release:

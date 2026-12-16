@@ -1,0 +1,68 @@
+// Tegner hver side og fane i panelet med data fra integrasjonen (laget av
+// tests/test_panel_render.py). Skriver feilene og avslutter med kode 1 hvis noen.
+// Bruk: node tests/panel/render.mjs <panel.js> <data.json>
+import fs from "node:fs";
+import { JSDOM } from "jsdom";
+
+const [, , jsPath, dataPath] = process.argv;
+const data = JSON.parse(fs.readFileSync(dataPath, "utf8"));
+const dom = new JSDOM("<!DOCTYPE html><body></body>", {
+  url: "http://localhost/effektstyring",
+  pretendToBeVisual: true,
+  runScripts: "outside-only",
+});
+const w = dom.window;
+w.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+w.scrollTo = () => {};
+const errors = [];
+w.addEventListener("error", (ev) => errors.push(String(ev.error?.stack || ev.message)));
+w.eval(`${fs.readFileSync(jsPath, "utf8")}\n;window.__S = SUBTABS; window.__V = VIEWS;`);
+
+const hass = {
+  states: data.states,
+  language: "nb",
+  locale: { language: "nb" },
+  user: { is_admin: true },
+  config: { time_zone: "Europe/Oslo" },
+  themes: {},
+  callWS: async (m) =>
+    m.type === "effektstyring/info" ? data.info : m.type === "frontend/get_translations" ? { resources: {} } : {},
+  callService: async () => {},
+  connection: { subscribeEvents: async () => () => {}, subscribeMessage: async () => () => {} },
+  formatEntityState: (s) => s?.state,
+};
+const el = w.document.createElement("effektstyring-panel");
+w.document.body.appendChild(el);
+el.panel = { url_path: "effektstyring" };
+el.hass = hass;
+await new Promise((r) => setTimeout(r, 300));
+
+const paths = [""];
+for (const [p, view] of Object.entries(w.__V)) {
+  paths.push(p);
+  for (const [sub] of w.__S[view] || []) if (sub) paths.push(`${p}/${sub}`);
+}
+for (const narrow of [false, true]) {
+  el.narrow = narrow;
+  for (const p of paths) {
+    el.route = { path: p };
+    try {
+      el._render();
+      if (!el.shadowRoot?.innerHTML && !el.innerHTML) errors.push(`${p || "/"}: tom side`);
+    } catch (err) {
+      errors.push(`${p || "/"} (smal: ${narrow}): ${String(err.stack).split("\n").slice(0, 3).join(" | ")}`);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+if (errors.length) {
+  console.log(errors.join("\n"));
+  process.exit(1);
+}
+console.log(`ok: ${paths.length} sider`);
+process.exit(0);
