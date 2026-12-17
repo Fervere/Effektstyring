@@ -222,8 +222,8 @@ class Notifier:
         et problem og «løst»-varselet sammen: samme tag i push, og en alarm som
         må kvitteres, kvitteres når problemet er løst. speak=False: bare push,
         ingen høyttaler. quiet=True: bare på siden (TTS-soner sier fra selv).
-        spoken: kort, fast tekst til høyttalerne i stedet for tittel og melding
-        (alarmer: rask å lage, kan mellomlagres, og telefonen har detaljene).
+        spoken: kort, fast tekst til høyttalerne i stedet for tittelen. Uten den
+        sier høyttalerne bare tittelen; meldingen med tall står på telefonen.
         """
         priority = priority or priority_of(title)
         entry = {
@@ -283,15 +283,11 @@ class Notifier:
         """Feltene til tts_soner.varsle etter valgene for prioriteten."""
         option = self.load.option
         receivers = self.receivers(priority)
-        if spoken:
-            pass
-        elif message:
-            spoken = f"{_plain(title)}. {message}"
-        else:
+        if not spoken:
+            # Høyttalerne sier bare tittelen: tall og detaljer står på telefonen
             spoken = _plain(title)
         if len(spoken) > SPEAK_MAX:
-            # Lange meldinger (lister, tall) hører hjemme på telefonen
-            spoken = _plain(title)
+            spoken = spoken[:SPEAK_MAX]
         data: dict[str, Any] = {
             "message": message or title,
             "tittel": title,

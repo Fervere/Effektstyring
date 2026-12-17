@@ -157,6 +157,7 @@ SOC_RESTART = 2  # % under målet før ladingen starter igjen
 EMERGENCY_FACTOR = 1.1  # 55 A på en 50 A sikring: alt kuttes straks
 FUSE_EMERGENCY_HOLD = 300  # s sammenhengende over sikringen: nødstopp
 FUSE_SPOKEN = "Sikring truet. Billading stoppet."
+SHED_SPOKEN = "Høyt strømforbruk. Noe varme er slått av."
 FUSE_GAP = 10  # s under sikringen før en periode over den regnes som slutt
 FUSE_WARN_EVERY = 600  # s mellom advarslene om at strømmen er over sikringen
 FUSE_LOG_SIZE = 50  # perioder over sikringen som huskes
@@ -1130,6 +1131,9 @@ class LoadController:
                     + f"Ute totalt: {self.names(sorted(self.blocked_entities))}.",
                     priority="info",
                     kind="shed",
+                    # Kort og uten tall, og bare ved første trinn: telefonen har resten
+                    speak=self.level <= 1,
+                    spoken=SHED_SPOKEN,
                 )
         else:
             self._over_since = None
