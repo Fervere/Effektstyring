@@ -683,6 +683,15 @@ async def test_water_heater_shed_after_heaters(hass, full_entry, calls, freezer)
     assert load.level == 3  # berederen sist
     assert state(hass, "input_boolean.bereder") == "off"
     assert load.order == ["low", "medium", "water"]
+    # Talen er kort og uten tall, og bare første trinn snakker
+    await hass.async_block_till_done()
+    shed = [m for m in full_entry.messages if "koblet ut" in (m["tittel"] or "")]
+    assert len(shed) == 3
+    assert {m["tts_melding"] for m in shed} == {
+        "Høyt strømforbruk. Noe varme er slått av."
+    }
+    assert shed[0].get("tale", True) is True
+    assert "Forbruk" in shed[0]["message"]  # tallene står på telefonen
 
 
 async def test_water_order_first_can_be_chosen(hass, full_entry, freezer):
@@ -833,7 +842,7 @@ async def test_notification_goes_to_tts_soner(hass, full_entry):
     alarm = got[0]
     assert alarm["tittel"] == "🚨 Sikring truet"
     assert alarm["message"] == "56 A."
-    assert alarm["tts_melding"] == "Sikring truet. 56 A."
+    assert alarm["tts_melding"] == "Sikring truet"
     # Egen kort tekst til høyttalerne, hele meldingen til telefonen
     short = load.notifier.varsle_data(
         "🚨 Sikring truet", "56 A. Lang tekst.", "alarm", spoken="Sikring truet."
@@ -1572,7 +1581,7 @@ async def test_smoke_detector_missing_is_left_to_the_device_watch(
     assert any("Sensor mangler" in i["title"] for i in load.notifier.as_list())
 
 
-async def test_long_messages_speak_only_the_title(hass, full_entry):
+async def test_speakers_get_only_the_title(hass, full_entry):
     load = full_entry.runtime_data.load
     full_entry.messages.clear()
     load._send("⚠️ Timen gir nytt trinn", "Lang forklaring. " * 20)
@@ -1580,5 +1589,7 @@ async def test_long_messages_speak_only_the_title(hass, full_entry):
     await hass.async_block_till_done()
     long, short = full_entry.messages
     assert long["tts_melding"] == "Timen gir nytt trinn"
-    assert short["tts_melding"] == "Sikring truet. 56 A."
+    # Tall og detaljer står på telefonen, ikke i talen
+    assert short["tts_melding"] == "Sikring truet"
+    assert short["message"] == "56 A."
     assert "tale" not in short  # uten brannalarm i TTS-soner: som før
