@@ -1,1 +1,3 @@
 pytest-homeassistant-custom-component
+# habluetooth 10 mangler recover_adapter som testpakken mocker (HA 2026.10 krever 7.1.2)
+habluetooth==7.1.2
