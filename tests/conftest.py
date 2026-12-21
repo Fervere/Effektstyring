@@ -18,6 +18,17 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture(autouse=True)
+def fixed_day(request):
+    """Tester som styrer klokka starter midt på dagen.
+
+    Ellers kan et døgnskifte midt i testen nullstille tellerne (testene går i
+    US/Pacific, så rundt kl. 08 norsk tid er det midnatt der).
+    """
+    if "freezer" in request.fixturenames:
+        request.getfixturevalue("freezer").move_to("2026-01-14 20:00:00+00:00")
+
+
+@pytest.fixture(autouse=True)
 async def unload_entries(hass: HomeAssistant):
     """Last ut alle rotasjoner etter testen så ingen timere henger igjen."""
     yield

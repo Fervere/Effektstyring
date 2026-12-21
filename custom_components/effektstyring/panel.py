@@ -16,7 +16,6 @@ from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
-from .comfort import parse_time
 from .config_flow import (
     NOTIFY_LISTS,
     OPTION_SECTIONS,
@@ -131,7 +130,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
 
 
 def _clock(value: Any) -> str:
-    when = parse_time(value)
+    when = parse_clock(value)
     if when is None:
         raise vol.Invalid("Ugyldig klokkeslett")
     return when.strftime("%H:%M")
@@ -900,7 +899,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
     status = load.tariff_status()
     comfort_points = []
     for time_key, temp_key in zip(OPT_COMFORT_TIMES, OPT_COMFORT_TEMPS, strict=True):
-        when = parse_time(load.option(time_key))
+        when = parse_clock(load.option(time_key))
         if when is not None:
             comfort_points.append(
                 {"time": when.strftime("%H:%M"), "temp": load.option(temp_key)}

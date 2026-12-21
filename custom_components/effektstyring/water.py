@@ -93,7 +93,6 @@ REASONS = [
     "checking",
     "manual",
 ]
-MODES = ["auto", "schedule", "smart", "spot", "learned"]
 # Moduser som planlegger blokker, lærer varmetid og tar sjekkrunder
 PLANNED = ("smart", "spot", "learned")
 DAY_WINDOW_START = 10  # dagblokken legges mellom kl. 10 og «ferdig til»
@@ -298,16 +297,6 @@ class WaterHeater:
         if power is not None:
             return power > RUNNING_W
         return self.is_on
-
-    @property
-    def drawing_power(self) -> float:
-        """Effekt berederen trekker nå (W)."""
-        if not self.is_on:
-            return 0.0
-        power = self.power
-        if power is None:
-            return self.rated
-        return power if power > RUNNING_W else 0.0
 
     @property
     def hours_today(self) -> float:
@@ -702,18 +691,6 @@ class WaterHeater:
             if s and e and s <= now < e:
                 return name
         return None
-
-    @property
-    def next_start(self) -> datetime | None:
-        """Neste planlagte start."""
-        now = dt_util.utcnow()
-        starts = [
-            dt_util.parse_datetime(s)
-            for s, e in self.plan.values()
-            if dt_util.parse_datetime(e) and dt_util.parse_datetime(e) > now
-        ]
-        starts = [s for s in starts if s is not None]
-        return min(starts) if starts else None
 
     def _temp_need(self) -> bool:
         """Med temperatursensor: for kaldt i forhold til full tank (eller minimum)."""

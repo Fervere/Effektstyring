@@ -506,10 +506,6 @@ class RotationController:
             _LOGGER.debug("Kunne ikke sette gulvvarmen tilbake ved stopp")
         await self._store.async_save(self._as_dict())
 
-    async def async_remove_storage(self) -> None:
-        """Slett lagrede data."""
-        await self._store.async_remove()
-
     def _restore(self, data: dict[str, Any]) -> None:
         stored = data.get("groups") or {}
         for group in GROUPS:
