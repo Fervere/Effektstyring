@@ -9,10 +9,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import RotationConfigEntry
-from .comfort import parse_time
 from .const import OPT_DEPARTURE
 from .controller import RotationController
 from .entity import LoadEntity
+from .night_temp import parse_clock
 
 
 async def async_setup_entry(
@@ -39,7 +39,7 @@ class DepartureTime(LoadEntity, TimeEntity):
     @property
     def native_value(self) -> time | None:
         """Avreise."""
-        return parse_time(self.load.option(OPT_DEPARTURE))
+        return parse_clock(self.load.option(OPT_DEPARTURE))
 
     async def async_set_value(self, value: time) -> None:
         """Lagre."""

@@ -8,12 +8,9 @@ og mindre hvis månedens topper gjør at snittet ellers ville gått over.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 
 from homeassistant.util import dt as dt_util
 
-DEFAULT_TIERS = "2,5,10,15,20"
-DEFAULT_PRICES = "170,290,465,715,965,1215"
 SEARCH_MAX = 100.0  # kWh, øvre grense for søket
 
 
@@ -175,11 +172,6 @@ def evaluate(
         likely_tier=likely,
         likely_label=tier_label(likely, tiers),
     )
-
-
-def month_key(now: datetime) -> str:
-    """«2026-12» i lokal tid."""
-    return dt_util.as_local(now).strftime("%Y-%m")
 
 
 def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:

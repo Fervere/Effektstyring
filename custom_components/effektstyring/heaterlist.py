@@ -37,7 +37,7 @@ sikringsvernet ligger over dette og kan koble ut alt.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, time
+from datetime import datetime
 import logging
 import math
 from typing import TYPE_CHECKING, Any
@@ -69,6 +69,7 @@ from .const import (
     OPT_SLEEP_NIGHT,
     OPT_SLEEP_START,
 )
+from .night_temp import in_window, parse_clock
 
 if TYPE_CHECKING:
     from .controller import Heater, RotationController
@@ -91,15 +92,6 @@ LEARN_STEP = 5.0  # %-poeng per justering
 LEARN_WINDOW_S = 3 * 3600  # opp vurderes hver 3. time
 LEARN_UP_S = 3600  # mer enn så lenge med mange kalde ovner i vinduet: opp
 LEARN_DOWN_H = 0.25  # under så mange timer i døgnet: ned om natten
-
-
-def parse_time(value: object) -> time | None:
-    """«22:00» eller «22:00:00» -> time."""
-    try:
-        parts = [int(x) for x in str(value).split(":")[:2]]
-        return time(parts[0], parts[1] if len(parts) > 1 else 0)
-    except ValueError, IndexError:
-        return None
 
 
 class HeaterList:
@@ -418,14 +410,11 @@ class HeaterList:
         """Innenfor nattvinduet (hvis det teller som søvn)."""
         if not self.rotation.option(OPT_SLEEP_NIGHT):
             return False
-        start = parse_time(self.rotation.option(OPT_SLEEP_START))
-        end = parse_time(self.rotation.option(OPT_SLEEP_END))
-        if start is None or end is None or start == end:
+        start = parse_clock(self.rotation.option(OPT_SLEEP_START))
+        end = parse_clock(self.rotation.option(OPT_SLEEP_END))
+        if start is None or end is None:
             return False
-        now = dt_util.now().time()
-        if start < end:
-            return start <= now < end
-        return now >= start or now < end
+        return in_window(dt_util.now().time(), start, end)
 
     def sleep_signals(self, entity_id: str) -> list[str]:
         """Egne sove-signaler for én ovn (Styring per ovn)."""
@@ -547,18 +536,25 @@ class HeaterList:
         powered = [
             h for e, h in heaters.items() if e not in blocked and self.is_powered(e)
         ]
-        door = [h.entity_id for h in powered if h.paused]
-        if door:
-            await self._set(door, False, now, "dør eller vindu åpent", hard=True)
-            return
-        away = [h.entity_id for h in powered if h.vacation_off]
-        if away:
-            await self._set(away, False, now, "ferie", hard=True)
-            return
-        wrong_off = [h.entity_id for h in powered if h.mode == "off"]
-        if wrong_off:
-            await self._set(wrong_off, False, now, "alltid av", hard=True)
-            return
+        # Slås av og fortsetter: en ovn som ikke lar seg slå av (termostat uten
+        # av, enhet som nekter), skal ikke stoppe varmen i resten av huset.
+        forced_off: set[str] = set()
+        for reason, test in (
+            ("dør eller vindu åpent", lambda h: h.paused),
+            ("ferie", lambda h: h.vacation_off),
+            ("alltid av", lambda h: h.mode == "off"),
+        ):
+            ids = [
+                h.entity_id
+                for h in powered
+                if h.entity_id not in forced_off and test(h)
+            ]
+            if ids:
+                await self._set(ids, False, now, reason, hard=True)
+                forced_off.update(ids)
+        if forced_off:
+            blocked = blocked | forced_off
+            on = [h for h in on if h.entity_id not in forced_off]
         wrong_on = [
             h.entity_id
             for h in heaters.values()

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -299,6 +300,38 @@ async def test_open_door_pauses_heater(hass, calls, freezer):
         await step(hass, freezer, entry)
     assert not c.heaters["climate.gang"].paused
     assert "climate.gang" in on(hass)
+
+
+async def test_stuck_heater_does_not_stall_list(hass, calls, freezer):
+    """En ovn som ikke lar seg slå av (dør åpen), stopper ikke resten av listen."""
+    hass.states.async_set("binary_sensor.dor", "off", {"device_class": "door"})
+    entry = await setup_list(
+        hass,
+        calls,
+        data={"openings": {"climate.bad": ["binary_sensor.dor"]}},
+        list_budget_w=3000,
+    )
+    set_heater(hass, "climate.bad", "heat", current=21.5, target=21.0)
+
+    async def turn_off(call):
+        entity_id = call.data["entity_id"]
+        if "climate.bad" in entity_id:
+            raise HomeAssistantError("Støtter ikke av")
+        for e in [entity_id] if isinstance(entity_id, str) else entity_id:
+            hass.states.async_set(e, "off", hass.states.get(e).attributes)
+
+    hass.services.async_register("climate", "turn_off", turn_off)
+    hass.states.async_set("binary_sensor.dor", "on", {"device_class": "door"})
+    await hass.async_block_till_done()
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    assert entry.runtime_data.heaters["climate.bad"].paused
+    assert "climate.bad" in on(hass)  # nekter å slå seg av
+    for _ in range(3):
+        await step(hass, freezer, entry)
+    # De kalde ovnene får likevel varme
+    assert "climate.gang" in on(hass)
+    assert "climate.stue" in on(hass)
 
 
 async def test_door_log_only_counts_starts(hass, calls, freezer):

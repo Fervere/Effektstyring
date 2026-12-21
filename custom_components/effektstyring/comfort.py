@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_COMFORT,
     CONF_SETBACK_ENTITIES,
+    DOMAIN,
     OPT_CHEAP_START,
     OPT_COMFORT,
     OPT_COMFORT_TEMPS,
@@ -33,6 +34,7 @@ from .const import (
     OPT_SETBACK_UNTIL,
 )
 from .controller import _number
+from .night_temp import parse_clock
 
 if TYPE_CHECKING:
     from .load import LoadController
@@ -43,15 +45,6 @@ CHARGING_W = 1000
 STOPPED_GRACE = 600  # s uten lading før temperaturen settes tilbake
 NIGHT_SPLIT_HOUR = 12
 MATCH_TOLERANCE = 0.3  # enheter runder settpunktet til sitt eget trinn
-
-
-def parse_time(value: Any) -> time | None:
-    """«05:00» eller «05:00:00» -> time."""
-    try:
-        parts = [int(x) for x in str(value).split(":")[:2]]
-        return time(parts[0], parts[1] if len(parts) > 1 else 0)
-    except ValueError, IndexError:
-        return None
 
 
 class ComfortController:
@@ -110,13 +103,15 @@ class ComfortController:
         if not self.entity:
             return
         for index, key in enumerate(OPT_COMFORT_TIMES):
-            when = parse_time(self.option(key))
+            when = parse_clock(self.option(key))
             if when is None:
                 continue
 
             @callback
             def fire(now: datetime, index: int = index) -> None:
-                self.hass.async_create_task(self._apply_point_locked(index))
+                self.load.entry.async_create_background_task(
+                    self.hass, self._apply_point_locked(index), f"{DOMAIN} komfort"
+                )
 
             self._unsubs.append(
                 async_track_time_change(
@@ -137,7 +132,7 @@ class ComfortController:
         for time_key, temp_key in zip(
             OPT_COMFORT_TIMES, OPT_COMFORT_TEMPS, strict=True
         ):
-            when = parse_time(self.option(time_key))
+            when = parse_clock(self.option(time_key))
             if when is not None:
                 points.append((when, float(self.option(temp_key))))
         if not points:
@@ -176,7 +171,7 @@ class ComfortController:
     def _in_window(self, now: datetime) -> bool:
         local = dt_util.as_local(now)
         start = int(self.load.option(OPT_CHEAP_START))
-        until = parse_time(self.option(OPT_SETBACK_UNTIL)) or time(4, 30)
+        until = parse_clock(self.option(OPT_SETBACK_UNTIL)) or time(4, 30)
         minutes = local.hour * 60 + local.minute
         return minutes >= start * 60 or minutes < until.hour * 60 + until.minute
 
