@@ -660,7 +660,9 @@
         "comfort": "Nattsenk og komfort",
         "week": "Ukesoppsummering",
         "month": "Månedsrapport",
-        "door": "Dør eller vindu åpent"
+        "door": "Dør eller vindu åpent",
+        "setpoint": "Varmepumpens temperatur er endret",
+        "noheat": "Varmepumpen varmer ikke"
       }
     },
     "agreement": {

@@ -419,7 +419,7 @@ rommet har vært 5 grader under grensen i 10 minutter. Resten av huset går som 
 
 Varslene sendes med [TTS-soner](https://github.com/Fervere/ha-tts-soner) (se [TTS-soner](#tts-soner)). Under ⚙ → Varsler
 velges mottakere og høyttalere per prioritet, og **Hva som varsles**: kapasitetstrinn, utkobling, sikring, måling,
-sensorer og måleravvik, lader, nattsenk, ukesoppsummering og månedsrapport. Alt logges på siden uansett.
+sensorer og måleravvik, lader, nattsenk, varmepumpens temperatur, varmepumpe som ikke varmer, ukesoppsummering og månedsrapport. Alt logges på siden uansett.
 Rett etter månedsskiftet kommer en **månedsrapport** med trinn, toppdøgn, strømregning, spart med Norgespris og hva
 som brukte mest.
 
@@ -547,6 +547,15 @@ som brukte mest akkurat da, f.eks. «varmepumpe 2,1 kW, bereder 2,0 kW».
 
 **Komfortplan:** Varmepumpen får tre temperaturer per døgn (standard 05:00 22°, 08:00 20°, 15:00 22°).
 Deaktiver din egen forvarmingsautomasjon når du slår dette på.
+
+Varsler for varmepumpen i komfortplanen (velges under *Hva som varsles*, bare push, ingen høyttaler):
+
+- **Temperaturen er endret** (info): når planen eller slutten på nattsenkingen stiller varmepumpen, og når noe annet
+  endrer settpunktet i Home Assistant (manuelt eller en automasjon). Endringer med fjernkontrollen til en IR-styrt
+  varmepumpe ser ikke Home Assistant.
+- **Varmepumpen varmer ikke** (advarsel): rommet er minst 0,5° under settpunktet og har steget under 0,4° på
+  20 minutter etter at planen stilte den, eller har vært så kaldt i 45 minutter. Nyttig for IR-styrte varmepumper, som
+  kan være av selv om Home Assistant viser at de varmer. Du får beskjed når rommet blir varmere igjen.
 
 **Nattsenk under lading:** Begynner bilen å lade etter kl. 22, senkes de valgte enhetene 2°. Temperaturen settes
 tilbake når bilen har fått 10 kWh, når bilen har stått uten lading i 10 minutter, eller senest kl. 04:30, før

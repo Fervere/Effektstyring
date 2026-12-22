@@ -660,7 +660,9 @@
         "comfort": "Night setback and comfort",
         "week": "Weekly summary",
         "month": "Monthly report",
-        "door": "Door or window open"
+        "door": "Door or window open",
+        "setpoint": "Heat pump temperature changed",
+        "noheat": "Heat pump not heating"
       }
     },
     "agreement": {

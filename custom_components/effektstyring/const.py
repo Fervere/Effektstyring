@@ -103,6 +103,8 @@ NOTIFY_KINDS = [
     "week",
     "month",
     "door",
+    "setpoint",
+    "noheat",
 ]
 NOTIFY_PRIORITIES = ["info", "advarsel", "alarm"]
 NOTIFY_RECEIVERS = {
