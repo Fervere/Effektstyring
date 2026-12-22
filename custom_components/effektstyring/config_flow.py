@@ -303,7 +303,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Veiviser: velg ovner, deretter sensorer, sikring, lader og ekstra."""
 
     VERSION = 2
-    MINOR_VERSION = 4
+    MINOR_VERSION = 5
 
     def __init__(self) -> None:
         """Samle data mellom stegene."""

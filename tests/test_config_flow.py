@@ -380,7 +380,7 @@ async def test_migrate_notifications_to_tts_soner(hass, calls):
     old.add_to_hass(hass)
     assert await hass.config_entries.async_setup(old.entry_id)
     await hass.async_block_till_done()
-    assert old.minor_version == 4
+    assert old.minor_version == 5
     o = old.options
     assert o["notify_to_info"] == ["mobile_app_kv"]
     assert o["notify_to_advarsel"] == ["mobile_app_kv", "mobile_app_jobb"]

@@ -1593,3 +1593,109 @@ async def test_speakers_get_only_the_title(hass, full_entry):
     assert short["tts_melding"] == "Sikring truet"
     assert short["message"] == "56 A."
     assert "tale" not in short  # uten brannalarm i TTS-soner: som før
+
+
+# ------------------------------------------------------------------ varmepumpens varsler
+
+
+async def _at(hass, freezer, when):
+    freezer.move_to(when)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+def _pump(hass, state="heat", **attrs):
+    old = hass.states.get("climate.vp")
+    hass.states.async_set("climate.vp", state, {**old.attributes, **attrs})
+
+
+def _sent(entry, text):
+    return [m for m in entry.messages if text in m["tittel"]]
+
+
+async def test_comfort_tells_when_plan_sets_temperature(hass, full_entry, freezer):
+    await _at(hass, freezer, "2026-12-03 04:59:00+01:00")
+    _pump(hass, temperature=20, current_temperature=21.5)
+    await hass.async_block_till_done()
+    await _at(hass, freezer, "2026-12-03 04:59:30+01:00")
+    full_entry.messages.clear()
+    await _at(hass, freezer, "2026-12-03 05:00:00.6+01:00")
+    (message,) = _sent(full_entry, "satt til 22°")
+    assert message["prioritet"] == "info"
+    assert message["varsle_tts"] is False
+    assert "fra 20° til 22°" in message["message"]
+    assert "21,5°" in message["message"]
+    # Vår egen endring meldes ikke som andres
+    await _at(hass, freezer, "2026-12-03 05:01:00+01:00")
+    assert not _sent(full_entry, "utenom")
+
+
+async def test_comfort_tells_when_others_change(hass, full_entry, freezer):
+    from homeassistant.core import Context
+
+    await _at(hass, freezer, "2026-12-03 05:00:00.6+01:00")
+    full_entry.messages.clear()
+    old = hass.states.get("climate.vp")
+    for temp in (23, 24, 25):
+        hass.states.async_set(
+            "climate.vp",
+            "heat",
+            {**old.attributes, "temperature": temp},
+            context=Context(user_id="bruker"),
+        )
+        await hass.async_block_till_done()
+    assert not _sent(full_entry, "utenom")
+    await _at(hass, freezer, "2026-12-03 05:00:15+01:00")
+    (message,) = _sent(full_entry, "utenom")  # flere trykk, ett varsel
+    assert "manuelt fra 22° til 25°" in message["message"]
+    # Tilbake til planen: ikke noe å melde
+    full_entry.messages.clear()
+    _pump(hass, temperature=22)
+    await hass.async_block_till_done()
+    await _at(hass, freezer, "2026-12-03 05:00:40+01:00")
+    assert not _sent(full_entry, "utenom")
+
+
+async def test_pump_that_does_not_heat(hass, full_entry, freezer):
+    await _at(hass, freezer, "2026-12-03 04:59:00+01:00")
+    _pump(hass, temperature=20, current_temperature=19.5)
+    await _at(hass, freezer, "2026-12-03 05:00:00.6+01:00")
+    for minute in range(1, 20):
+        await _at(hass, freezer, f"2026-12-03 05:{minute:02}:30+01:00")
+    assert not _sent(full_entry, "varmer ikke")
+    for minute in range(20, 60):
+        await _at(hass, freezer, f"2026-12-03 05:{minute:02}:30+01:00")
+    (message,) = _sent(full_entry, "varmer ikke")  # bare én gang
+    assert message["prioritet"] == "advarsel"
+    assert "22°" in message["message"] and "19,5°" in message["message"]
+    _pump(hass, current_temperature=20)
+    await _at(hass, freezer, "2026-12-03 06:01:30+01:00")
+    assert len(_sent(full_entry, "varmer igjen")) == 1
+
+
+async def test_pump_that_heats_normally(hass, full_entry, freezer):
+    await _at(hass, freezer, "2026-12-03 04:59:00+01:00")
+    _pump(hass, temperature=20, current_temperature=19.5)
+    await _at(hass, freezer, "2026-12-03 05:00:00.6+01:00")
+    for minute in range(1, 60):
+        _pump(hass, current_temperature=round(min(19.5 + minute * 0.08, 22.3), 1))
+        await _at(hass, freezer, f"2026-12-03 05:{minute:02}:30+01:00")
+    assert not _sent(full_entry, "varmer ikke")
+
+
+async def test_pump_goes_cold_between_points(hass, full_entry, freezer):
+    await _at(hass, freezer, "2026-12-03 18:00:00+01:00")
+    full_entry.messages.clear()
+    _pump(hass, temperature=22, current_temperature=21.5)
+    for minute in range(1, 44):
+        await _at(hass, freezer, f"2026-12-03 18:{minute:02}:30+01:00")
+    assert not _sent(full_entry, "varmer ikke")
+    for minute in range(44, 50):
+        await _at(hass, freezer, f"2026-12-03 18:{minute:02}:30+01:00")
+    assert len(_sent(full_entry, "varmer ikke")) == 1
+    # Av i Home Assistant er ikke en feil
+    _pump(hass, state="off")
+    full_entry.messages.clear()
+    for minute in range(0, 50):
+        await _at(hass, freezer, f"2026-12-03 19:{minute:02}:30+01:00")
+    assert not _sent(full_entry, "varmer")

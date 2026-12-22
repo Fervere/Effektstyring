@@ -83,7 +83,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Versjon 1 (to grupper) til 2 (én liste), 2.2: beløp per kWh i øre,
-    2.4: varsler med TTS-soner."""
+    2.4: varsler med TTS-soner, 2.5: varseltyper for varmepumpen."""
     if entry.version > 2:
         return False
     if entry.version == 1:
@@ -132,6 +132,14 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version == 2 and entry.minor_version < 4:
         options = _tts_options(dict(entry.options))
         hass.config_entries.async_update_entry(entry, options=options, minor_version=4)
+    if entry.version == 2 and entry.minor_version < 5:
+        # Nye varseltyper for varmepumpen (på for de som har valgt typer)
+        options = dict(entry.options)
+        kinds = options.get(OPT_NOTIFY_KINDS)
+        if isinstance(kinds, list):
+            new = [k for k in ("setpoint", "noheat") if k not in kinds]
+            options[OPT_NOTIFY_KINDS] = [*kinds, *new]
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=5)
     return True
 
 

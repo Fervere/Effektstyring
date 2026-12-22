@@ -58,6 +58,8 @@ KIND_NAMES = {
     "week": "Ukesoppsummering",
     "month": "Månedsoppsummering",
     "door": "Dør og vindu",
+    "setpoint": "Temperatur endret",
+    "noheat": "Varmepumpe",
 }
 
 

@@ -7,6 +7,11 @@ Nattsenking: når bilen begynner å lade om natten, senkes temperaturen på de
 valgte enhetene. Den settes tilbake når bilen har fått nok kWh, når bilen har
 sluttet å lade i 10 minutter, eller senest på klokkeslettet «senest til».
 Har noen endret temperaturen underveis, røres den ikke.
+
+Varsler: info når planen eller nattsenkingen stiller varmepumpen, info når noe
+annet endrer settpunktet, og advarsel når rommet ikke blir varmt. Det siste er
+nyttig for IR-styrte pumper: de gir ingen tilbakemelding og kan være av selv om
+Home Assistant viser «varme».
 """
 
 from __future__ import annotations
@@ -16,8 +21,20 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE
-from homeassistant.core import CALLBACK_TYPE, callback
-from homeassistant.helpers.event import async_track_time_change
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Context,
+    Event,
+    EventStateChangedData,
+    State,
+    callback,
+)
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -45,6 +62,19 @@ CHARGING_W = 1000
 STOPPED_GRACE = 600  # s uten lading før temperaturen settes tilbake
 NIGHT_SPLIT_HOUR = 12
 MATCH_TOLERANCE = 0.3  # enheter runder settpunktet til sitt eget trinn
+CHANGE_TOLERANCE = 0.5  # hele grader: 21,5 blir 22 på enheten
+CHANGE_SETTLE = 10  # s ro før en endring meldes (flere trykk blir ett varsel)
+# Varmer pumpen? Normal oppvarming 20 -> 23° tar rundt en halvtime
+COLD_GAP = 0.5  # så mye under settpunktet er for kaldt
+MIN_RISE = 0.4  # så mye skal rommet stige når pumpen varmer
+RAISE_CHECK = timedelta(minutes=20)  # etter at planen har stilt pumpen
+COLD_CHECK = timedelta(minutes=45)  # ellers
+HEAT_STATES = ("heat", "heat_cool", "auto")
+
+
+def _deg(value: float) -> str:
+    """22.0 -> «22°», 21.5 -> «21,5°»."""
+    return f"{value:g}".replace(".", ",") + "°"
 
 
 class ComfortController:
@@ -65,6 +95,15 @@ class ComfortController:
         self.ended_reason: str | None = None
         self._stopped_since: datetime | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
+        # Settpunktet vi sist ga varmepumpen, for å kjenne igjen andres endringer
+        self.expected: float | None = None
+        self._own_context: str | None = None
+        self._change_from: float | None = None
+        self._change_unsub: CALLBACK_TYPE | None = None
+        self._raise: tuple[datetime, float] | None = None  # når, romtemperatur
+        self._cold_since: datetime | None = None
+        self._cold_warned = False
+        self._lowest: float | None = None  # laveste romtemperatur etter advarselen
 
     @property
     def configured(self) -> bool:
@@ -85,6 +124,7 @@ class ComfortController:
             "lowered": self.lowered,
             "start_kwh": self.start_kwh,
             "done_night": self.done_night,
+            "expected": self.expected,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -94,6 +134,7 @@ class ComfortController:
         self.lowered = data.get("lowered", {})
         self.start_kwh = data.get("start_kwh", 0.0)
         self.done_night = data.get("done_night")
+        self.expected = _number(data.get("expected"))
 
     # ------------------------------------------------------------------ plan
 
@@ -118,12 +159,23 @@ class ComfortController:
                     self.hass, fire, hour=when.hour, minute=when.minute, second=0
                 )
             )
+        self._unsubs.append(
+            async_track_state_change_event(self.hass, self.entity, self._changed)
+        )
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._check_heating, timedelta(minutes=1)
+            )
+        )
 
     def stop(self) -> None:
         """Fjern planlagte tidspunkter."""
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        if self._change_unsub:
+            self._change_unsub()
+            self._change_unsub = None
 
     def scheduled_temp(self, now: datetime | None = None) -> float | None:
         """Temperaturen planen sier nå."""
@@ -157,8 +209,12 @@ class ComfortController:
             self.base[self.entity] = temp
             self.lowered[self.entity] = temp - deg
             temp -= deg
-        await self._set_temp(self.entity, temp)
+        before = self._current(self.entity)
+        sent = await self._set_temp(self.entity, temp)
         self.load._event("comfort", entity=self.entity, temperature=temp)
+        if sent:
+            self._tell_set("Komfortplanen", before, temp)
+            self._watch_raise()
 
     # ------------------------------------------------------------------ nattsenk
 
@@ -256,7 +312,9 @@ class ComfortController:
                 target = self.base.get(entity_id, lowered)
                 if entity_id == self.entity and self.option(OPT_COMFORT):
                     target = self.scheduled_temp() or target
-                await self._set_temp(entity_id, target)
+                if await self._set_temp(entity_id, target) and entity_id == self.entity:
+                    self._tell_set("Nattsenk er slutt. Effektstyring", current, target)
+                    self._watch_raise()
                 restored.append(entity_id)
             # Endret av noen andre underveis: la det være
             self.lowered.pop(entity_id, None)
@@ -276,15 +334,172 @@ class ComfortController:
             return None
         return _number(state.attributes.get(ATTR_TEMPERATURE))
 
-    async def _set_temp(self, entity_id: str, temperature: float) -> None:
+    # ------------------------------------------------------------------ varsler
+
+    def _room(self) -> float | None:
+        """Romtemperaturen varmepumpen melder."""
+        state = self.hass.states.get(self.entity) if self.entity else None
+        if state is None:
+            return None
+        return _number(state.attributes.get("current_temperature"))
+
+    def _tell_set(self, source: str, before: float | None, temp: float) -> None:
+        """Info: Effektstyring har stilt varmepumpen."""
+        if before is not None and abs(before - temp) < 0.05:
+            return  # samme settpunkt som før
+        name = self.load.name(self.entity)
+        text = f"{source} endret temperaturen"
+        if before is not None:
+            text += f" fra {_deg(before)}"
+        text += f" til {_deg(temp)}."
+        if (room := self._room()) is not None:
+            text += f" Det er {_deg(room)} i rommet."
+        state = self.hass.states.get(self.entity)
+        if state is not None and state.state == "off":
+            text += " Den er slått av i Home Assistant."
+        self.load._send(
+            f"🌡️ {name} satt til {_deg(temp)}", text, kind="setpoint", speak=False
+        )
+
+    def _own_change(self, state: State, temp: float) -> bool:
+        """Er settpunktet det Effektstyring selv har satt?"""
+        if state.context.id == self._own_context:
+            return True
+        planned = self.expected
+        if planned is None:
+            planned = self.scheduled_temp()
+        return planned is None or abs(temp - planned) <= CHANGE_TOLERANCE
+
+    @callback
+    def _changed(self, event: Event[EventStateChangedData]) -> None:
+        """Settpunktet er endret: vent til det er ro, og meld fra hvis det ikke var oss."""
+        old, new = event.data["old_state"], event.data["new_state"]
+        if old is None or new is None:
+            return
+        before = _number(old.attributes.get(ATTR_TEMPERATURE))
+        after = _number(new.attributes.get(ATTR_TEMPERATURE))
+        if before is None or after is None or before == after:
+            return
+        if self._change_unsub:
+            self._change_unsub()
+            self._change_unsub = None
+        else:
+            self._change_from = before
+        if self._own_change(new, after):
+            return
+        context = new.context
+
+        @callback
+        def settled(_now: datetime) -> None:
+            self._change_unsub = None
+            self._tell_other(self._change_from, after, context)
+
+        self._change_unsub = async_call_later(self.hass, CHANGE_SETTLE, settled)
+
+    def _tell_other(self, before: float | None, temp: float, context: Context) -> None:
+        """Info: noe annet enn Effektstyring har stilt varmepumpen."""
+        if not self.option(OPT_COMFORT) or before is None or before == temp:
+            return
+        vacation = self.load.rotation.vacation
+        if vacation.active(dt_util.utcnow()) is not None:
+            return  # ferien stiller termostatene selv
+        if context.user_id:
+            who = "manuelt"
+        elif context.parent_id:
+            who = "av en automasjon"
+        else:
+            who = "av noe annet enn Effektstyring"
+        text = f"Endret {who} fra {_deg(before)} til {_deg(temp)}."
+        if (planned := self.scheduled_temp()) is not None:
+            text += f" Komfortplanen sier {_deg(planned)} nå, og setter temperaturen igjen ved neste tidspunkt."
+        self.load._send(
+            f"🌡️ {self.load.name(self.entity)} endret utenom Effektstyring",
+            text,
+            kind="setpoint",
+            speak=False,
+        )
+
+    def _watch_raise(self) -> None:
+        """Planen har stilt pumpen: se om rommet blir varmere."""
+        room = self._room()
+        self._raise = None if room is None else (dt_util.utcnow(), room)
+
+    @callback
+    def _check_heating(self, _now: datetime) -> None:
+        """Advarsel når rommet er for kaldt og ikke blir varmere."""
+        now = dt_util.utcnow()
+        state = self.hass.states.get(self.entity) if self.entity else None
+        room = self._room()
+        target = self._current(self.entity) if self.entity else None
+        if (
+            state is None
+            or state.state not in HEAT_STATES
+            or room is None
+            or target is None
+            or not self.option(OPT_COMFORT)
+        ):
+            self._raise = self._cold_since = self._lowest = None
+            self._cold_warned = False
+            return
+        cold = round(target - room, 2) >= COLD_GAP
+        if self._cold_warned:
+            self._lowest = room if self._lowest is None else min(self._lowest, room)
+            if round(room - self._lowest, 2) >= MIN_RISE:
+                self._cold_warned = False
+                self._cold_since = now if cold else None
+                self._raise = None
+                self.load._send(
+                    f"✅ {self.load.name(self.entity)} varmer igjen",
+                    f"Det er {_deg(room)} i rommet, og settpunktet er {_deg(target)}.",
+                    kind="noheat",
+                    resolves=True,
+                    speak=False,
+                )
+            elif not cold:
+                self._cold_warned = False  # settpunktet er senket: ikke noe problem nå
+                self._raise = self._cold_since = None
+            return
+        if not cold:
+            self._raise = self._cold_since = None
+            return
+        self._cold_since = self._cold_since or now
+        slow = now - self._cold_since >= COLD_CHECK
+        if self._raise is not None and now - self._raise[0] >= RAISE_CHECK:
+            slow = slow or round(room - self._raise[1], 2) < MIN_RISE
+            self._raise = None
+        if not slow:
+            return
+        self._cold_warned = True
+        self._lowest = room
+        self.load._send(
+            f"⚠️ {self.load.name(self.entity)} varmer ikke",
+            f"Settpunktet er {_deg(target)}, men det er {_deg(room)} i rommet. "
+            "Sjekk om varmepumpen er av. Styres den med IR, kan den være av selv om "
+            "Home Assistant viser at den varmer.",
+            kind="noheat",
+            speak=False,
+        )
+
+    async def _set_temp(self, entity_id: str, temperature: float) -> bool:
+        """Sett temperaturen. False når kallet feilet."""
+        context = Context()
+        previous = self.expected
+        if entity_id == self.entity:
+            self._own_context = context.id
+            self.expected = round(temperature, 1)
         try:
             await self.hass.services.async_call(
                 "climate",
                 "set_temperature",
                 {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: round(temperature, 1)},
                 blocking=True,
+                context=context,
             )
         except Exception as err:  # noqa: BLE001 - tredjeparts integrasjoner
             _LOGGER.warning(
                 "Kunne ikke sette %s til %s: %s", entity_id, temperature, err
             )
+            if entity_id == self.entity:
+                self.expected = previous
+            return False
+        return True
