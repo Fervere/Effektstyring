@@ -6,13 +6,16 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
 from .const import (
+    DOMAIN,
     GROUPS,
     OPT_COMFORT,
+    OPT_COOKING_AUTO,
     OPT_NOTIFY_ENABLED,
     OPT_SETBACK,
     OPT_WATER_YIELD,
@@ -31,8 +34,15 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = [
         RotationSwitch(controller),
         VacationSwitch(controller),
+        CookingSwitch(controller),
         OptionSwitch(controller, "notify", "varsler_til_tts_soner", OPT_NOTIFY_ENABLED),
     ]
+    if controller.has_stove:
+        entities.append(
+            OptionSwitch(
+                controller, "cooking_auto", "lager_mat_automatisk", OPT_COOKING_AUTO
+            )
+        )
     present = controller.present_groups
     entities.extend(GroupSwitch(controller, g) for g in GROUPS if g in present)
     load = controller.load
@@ -178,3 +188,43 @@ class VacationSwitch(RotationEntity, SwitchEntity):
         self.controller.vacation.stop_now()
         await self.controller.vacation.async_step(dt_util.utcnow())
         self.controller.refresh()
+
+
+class CookingSwitch(RotationEntity, SwitchEntity):
+    """Lager mat: bil, bereder og ovner viker for komfyren i den valgte tiden."""
+
+    _attr_translation_key = "cooking"
+    _live_attributes = True  # slutten og det som viker skal vises straks
+
+    def __init__(self, controller: RotationController) -> None:
+        """Opprett."""
+        super().__init__(controller, "switch", "cooking", "lager_mat")
+
+    @property
+    def is_on(self) -> bool:
+        """I gang."""
+        return self.controller.cooking.active
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Når den er over, og hva som viker nå."""
+        cooking = self.controller.cooking
+        active = cooking.active
+        return {
+            "until": cooking.until if active else None,
+            "paused": cooking.paused,
+            # Startet av komfyren: varer til den er av (da er «until» tom til den er det)
+            "automatic": cooking.automatic,
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start (eller begynn tiden på nytt)."""
+        if self.controller.fire:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="fire_active"
+            )
+        self.controller.cooking.start()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Avslutt nå."""
+        self.controller.cooking.end()

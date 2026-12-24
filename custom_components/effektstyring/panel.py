@@ -1139,6 +1139,12 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "previous": load.stats.previous,
             "struggling": load.stats.struggling(),
         },
+        "cooking": {
+            "active": c.cooking.active,
+            "week": c.cooking.stats.week(dt_util.utcnow()),
+            "month": c.cooking.stats.days(dt_util.utcnow(), 30),
+            "sessions": c.cooking.stats.sessions[-10:][::-1],
+        },
         "settings": _settings(hass, entry),
         "timeline": load.timeline.as_list(),
         "last_month": load.last_month,
@@ -1466,7 +1472,9 @@ def ws_heater_control(
         if key != "night" and value not in (None, ""):
             clock = parse_clock(value)
             if clock is None:
-                connection.send_error(msg["id"], "invalid_format", "Ugyldig klokkeslett")
+                connection.send_error(
+                    msg["id"], "invalid_format", "Ugyldig klokkeslett"
+                )
                 return
             value = clock.strftime("%H:%M")
         if value in (None, ""):

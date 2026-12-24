@@ -51,6 +51,8 @@ from .const import (
     CONF_OUTDOOR_TEMP,
     CONF_SMOKE,
     CONF_SPOT,
+    CONF_STOVE,
+    CONF_STOVE_DEVICES,
     CONF_VAC_EXTRA,
     CONF_VENT_OUTDOOR,
     CONF_WORKDAY,
@@ -96,6 +98,7 @@ from .const import (
     OPT_WARM_LIMIT,
     OPT_WATER_MODE,
 )
+from .cooking import Cooking
 from .cost import CostTracker
 from .energy import EnergyCounter
 from .floors import FloorAlternator, Peak
@@ -420,6 +423,7 @@ class RotationController:
         self.load: Any = None
         # Ovnene i én liste etter avvik
         self.heater_list = HeaterList(self)
+        self.cooking = Cooking(self)
         self._learners: dict[str, PowerLearner] = {}
 
         self._day = dt_util.now().date().isoformat()
@@ -461,6 +465,8 @@ class RotationController:
             watched.update(heater.openings)
         if self.house_source:
             watched.add(self.house_source)
+        for sensors in self._stove_candidates().values():
+            watched.update(sensors)
         self._unsubs.append(
             async_track_state_change_event(self.hass, list(watched), self._handle_state)
         )
@@ -481,6 +487,7 @@ class RotationController:
         )
         self.apply_rated()
         self.apply_control(initial=True)
+        self.cooking.schedule()
         self.refresh()
 
     async def _handle_stop(self, _event: Event) -> None:
@@ -492,6 +499,7 @@ class RotationController:
     async def async_stop(self) -> None:
         """Fullfør pågående kommandoer, stopp lyttere og lagre."""
         self._stopping.set()
+        self.cooking.cancel()
         async with self._lock:
             pass
         for unsub in self._unsubs:
@@ -516,6 +524,7 @@ class RotationController:
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
+        self.cooking.restore(data.get("cooking"))
         self.floor_alt.restore(data.get("floor_alt"))
         self.ventilation.restore(data.get("ventilation"))
         heat = data.get("heat") or {}
@@ -657,6 +666,7 @@ class RotationController:
                 if h.cool_rate is not None or h.loss_k is not None
             },
             "vacation": self.vacation.as_dict(),
+            "cooking": self.cooking.as_dict(),
             "floor_alt": self.floor_alt.as_dict(),
             "ventilation": self.ventilation.as_dict(),
             "heat": {
@@ -675,6 +685,10 @@ class RotationController:
 
     def _save(self) -> None:
         self._store.async_delay_save(self._as_dict, 10)
+
+    def save_now(self) -> None:
+        """Lagre med en gang (det som må overleve en omstart)."""
+        self._store.async_delay_save(self._as_dict, 0)
 
     # ------------------------------------------------------------------ lyttere
 
@@ -822,6 +836,8 @@ class RotationController:
         self._check_fire(now)
         for heater in self.heaters.values():
             self._update_heater(heater, now)
+        if self.load is not None:
+            self.cooking.check_stove(now)
         self._notify()
 
     # ------------------------------------------------------------------ målinger
@@ -1174,11 +1190,48 @@ class RotationController:
             out["water"] = (load.water.power_source, "Bereder")
         if load is not None and load.charger_power_source:
             out["charger"] = (load.charger_power_source, "Billader")
+        out.update(self.stove_sources())
         used = {source for source, _ in out.values()}
         for source in self.data.get(CONF_CONSUMERS) or []:
             if source not in used:
                 out[source] = (source, self._device_name(source))
         return out
+
+    def _stove_candidates(self) -> dict[str, list[str]]:
+        """Komfyr, platetopp og stekeovn: valgt sensor eller enhet -> effektsensorer."""
+        out = {source: [source] for source in self.data.get(CONF_STOVE) or []}
+        registry = er.async_get(self.hass)
+        for device_id in self.data.get(CONF_STOVE_DEVICES) or []:
+            sensors = sorted(
+                e.entity_id
+                for e in er.async_entries_for_device(registry, device_id)
+                if e.domain == "sensor"
+                and (e.device_class or e.original_device_class) == "power"
+            )
+            if sensors and not any(s in out for s in sensors):
+                out[device_id] = sensors  # ikke hvis en av dem er valgt for seg
+        return out
+
+    def stove_sources(self) -> dict[str, tuple[str, str]]:
+        """Valgt sensor eller enhet -> (sensoren som brukes nå, navn)."""
+        out: dict[str, tuple[str, str]] = {}
+        for key, sensors in self._stove_candidates().items():
+            # Noen enheter måler hver fase eller sone i tillegg til summen
+            source = max(sensors, key=lambda s: self._power_of(s) or 0.0)
+            out[key] = (source, self._device_name(source))
+        return out
+
+    @property
+    def has_stove(self) -> bool:
+        """Komfyr, platetopp eller stekeovn er valgt."""
+        return bool(self.data.get(CONF_STOVE) or self.data.get(CONF_STOVE_DEVICES))
+
+    @property
+    def stove_power(self) -> float | None:
+        """Effekten til komfyr, platetopp og stekeovn nå (W), None når ukjent."""
+        values = [self._power_of(s) for s, _ in self.stove_sources().values()]
+        known = [max(v, 0.0) for v in values if v is not None]
+        return round(sum(known), 1) if known else None
 
     def top_consumers(
         self, exclude: tuple[str, ...] = (), limit: int = 3, min_w: float = 500.0
@@ -1204,11 +1257,14 @@ class RotationController:
             group = groups.setdefault(key, {"key": key, "name": name, "w": 0.0})
             group["w"] += watts
 
+        stove = self.stove_sources()
         for key, (source, name) in self.consumers().items():
             watts = self._power_of(source)
             if watts is None or watts <= 0:
                 continue
-            if key in self.heaters:
+            if key in stove:
+                add("stove", "Komfyr", watts)
+            elif key in self.heaters:
                 add("heaters", "Ovner", watts)
             elif key in self.floors:
                 add("floors", "Gulvvarme", watts)
@@ -2662,5 +2718,6 @@ class RotationController:
         """Ta i bruk nye innstillinger uten omstart."""
         self.apply_rated()
         self.apply_control()
+        self.cooking.options_updated()
         self.refresh()
         self.heater_list.request()

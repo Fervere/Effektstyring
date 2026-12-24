@@ -19,7 +19,9 @@
           "norgespris_sensor": "Norgespris total price (optional)",
           "consumers": "Consumers to track",
           "meter_energy": "Meter kWh counter (optional)",
-          "meter_mode": "The meter updates"
+          "meter_mode": "The meter updates",
+          "stove_power": "Stove and oven (power sensor)",
+          "stove_devices": "Stove and oven (device)"
         },
         "data_description": {
           "house_power": "Current power from the HAN meter (W). Used for all control and for «this hour».",
@@ -27,7 +29,9 @@
           "norgespris_sensor": "Only if you have your own sensor for the total price with Norgespris. Otherwise it is calculated from the settings under Electricity price.",
           "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
           "meter_energy": "Total imported energy (kWh) from the HAN meter. Makes the capacity peaks, «House energy» and the cost match the meter and the bill.",
-          "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously."
+          "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously.",
+          "stove_power": "Optional. Pick several if the cooktop and the oven are measured separately.",
+          "stove_devices": "Optional. Pick the device instead of the sensor. If it has several power sensors, the highest is used."
         }
       },
       "load": {
@@ -124,7 +128,9 @@
           "norgespris_sensor": "Norgespris total price (optional)",
           "consumers": "Consumers to track",
           "meter_energy": "Meter kWh counter (optional)",
-          "meter_mode": "The meter updates"
+          "meter_mode": "The meter updates",
+          "stove_power": "Stove and oven (power sensor)",
+          "stove_devices": "Stove and oven (device)"
         },
         "data_description": {
           "house_power": "Current power from the HAN meter (W). Used for all control and for «this hour».",
@@ -132,7 +138,9 @@
           "norgespris_sensor": "Only if you have your own sensor for the total price with Norgespris. Otherwise it is calculated from the settings under Electricity price.",
           "consumers": "Power sensors (W) for appliances to show usage and cost for, e.g. a washing machine. Heaters, water heater and charger are included automatically.",
           "meter_energy": "Total imported energy (kWh) from the HAN meter. Makes the capacity peaks, «House energy» and the cost match the meter and the bill.",
-          "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously."
+          "meter_mode": "HAN from Aidon, Kaifa and Kamstrup sends the counter once an hour, just after the hour. Choose «live» only if the reader updates the counter continuously.",
+          "stove_power": "Optional. Pick several if the cooktop and the oven are measured separately.",
+          "stove_devices": "Optional. Pick the device instead of the sensor. If it has several power sensors, the highest is used."
         }
       },
       "re_load": {
@@ -783,7 +791,8 @@
           "full": "Charged",
           "planned": "Charging to plan",
           "fire": "Fire alarm",
-          "manual": "Not controlled"
+          "manual": "Not controlled",
+          "cooking": "Making room for the stove"
         }
       },
       "capacity_tier": {
@@ -819,7 +828,8 @@
           "vacation_boost": "Filling before return",
           "extending": "Finishing after the block",
           "checking": "Checking if it needs heat",
-          "manual": "Not controlled (thermostat)"
+          "manual": "Not controlled (thermostat)",
+          "cooking": "Making room for the stove"
         }
       },
       "water_hours": {
@@ -905,6 +915,12 @@
       },
       "saved_today": {
         "name": "Saved with Norgespris today"
+      },
+      "stove_power": {
+        "name": "Stove power"
+      },
+      "cooking_uses": {
+        "name": "Cooking last 7 days"
       }
     },
     "binary_sensor": {
@@ -966,6 +982,12 @@
       },
       "notify": {
         "name": "Notifications to TTS-soner"
+      },
+      "cooking": {
+        "name": "Cooking"
+      },
+      "cooking_auto": {
+        "name": "Cooking automatically"
       }
     },
     "select": {
@@ -1038,6 +1060,9 @@
       },
       "heater_rated": {
         "name": "Rated power {heater}"
+      },
+      "cooking_minutes": {
+        "name": "Cooking duration"
       }
     },
     "time": {

@@ -141,6 +141,35 @@ Brannalarm og nødstopp over sikringen virker alltid. Statusen viser «Delvis p�
 Bryteren **Automatikk** nederst i Ovner-kortet slår listen av og på. Når den er av, vises **Alle på**, som slår på
 alle ovner unntatt de som er alltid av eller utkoblet av laststyringen.
 
+### Lager mat
+
+Slå på **Lager mat** (`switch.effektstyring_lager_mat`) når komfyren trenger plassen. Da holdes 3 kW ledig til neste
+plate eller stekeovnen, og bil, bereder og ovner deler det som er igjen under strømgrensen og det timen tåler. **Er
+forbruket lavt, slås ingenting av.**
+
+- **Bilen** lader med det som er til overs, og stopper når det er for lite.
+- **Berederen** slås av når den ikke får plass ved siden av komfyren, med en gang, også mens den varmer.
+- **Ovnene** trappes ned én etter én: de varmeste rommene først, og bare så mange som trengs. Rekkefølgen mellom
+  bereder og ovner følger **Berederen kobles ut**.
+- Alt kommer tilbake når det er plass igjen. Det høyeste resten av huset har brukt de siste 10 minuttene gjelder, så
+  ovnene ikke går av og på i takt med termostaten i stekeovnen.
+- **Tiden** velges med `number.effektstyring_lager_mat_tid` (15–180 minutter, standard 60). Endres den underveis,
+  flyttes slutten. Slås bryteren på igjen, begynner tiden på nytt.
+- Rom som er kaldere enn **Grense for kaldt avvik**, og soverom der noen sover, varmes likevel. Ovner som er «alltid på»,
+  gulvvarme og varmepumpe røres ikke, og heller ikke grupper der automatikken er av.
+- **Egen måling av komfyren** (valgfritt): velg effektsensor eller enhet for komfyr, platetopp og stekeovn under
+  Konfigurer på nytt → **Måling, priser og forbrukere**. Da vises den som «Komfyr» i `sensor.effektstyring_komfyr_effekt`,
+  i oversikten over hva som bruker strøm, i kostnadene og i varslene. Uten måling virker «Lager mat» likevel, ut fra
+  husets samlede forbruk.
+- **Automatisk start** (krever måling av komfyren): slå på `switch.effektstyring_lager_mat_automatisk`. Da starter «Lager
+  mat» når komfyren har trukket over 300 W i 30 sekunder, og slutter når den har vært av i 20 minutter, uansett valgt tid.
+  Avslutter du selv, starter det ikke igjen før komfyren har vært av i 20 minutter. Varer høyst 3 timer i strekk.
+- **Statistikk:** `sensor.effektstyring_lager_mat_siste_7_dager` viser hvor mange ganger det er brukt, med tid, snitt, lengste,
+  hvor mange komfyren startet, hvor ofte noe måtte vike, og hvor lenge bil, bereder og ovner ventet, for 7, 30 og 365
+  dager. Siden viser det samme med de siste 10 gangene, og ukesoppsummeringen får en egen linje. Under ett minutt
+  telles ikke.
+- Overlever omstart. Laststyringen, brannalarm og nødstopp over sikringen virker som ellers.
+
 ### Varmtvannsbereder
 
 | | Med temperatursensor | Uten temperatursensor |
@@ -498,7 +527,8 @@ Strøm-fanen viser også **Timeforbruk** for i dag og i går: hver time som søy
 timen nå som estimat og streken for det timen tåler. De første tre døgnene i måneden viser kortet og Nå-kortet
 hvilket trinn du **ligger an til** (snittet av døgnene så langt), i tillegg til trinnet så langt.
 
-Du får varsel når timen ligger an til å gi nytt trinn (fra 10 minutter ut i timen), og når trinnet endres.
+Du får varsel når timen ligger an til å gi nytt trinn (fra 20 minutter ut i timen, så en
+kort topp tidlig i timen ikke varsles), og når trinnet endres.
 
 ### Klar til avreise
 
@@ -779,6 +809,11 @@ Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggrega
 | `number.effektstyring_lade_til` | Stopper ved dette batterinivået, starter igjen 2 % under |
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
+| `switch.effektstyring_lager_mat` | Holder av plass til komfyren. `until` er når det er over, `paused` er det som viker nå |
+| `sensor.effektstyring_lager_mat_siste_7_dager` | Hvor ofte «Lager mat» er brukt, med tid og hva som måtte vike |
+| `switch.effektstyring_lager_mat_automatisk` | Komfyren starter «Lager mat» selv, når måling er valgt (av som standard) |
+| `sensor.effektstyring_komfyr_effekt` | Komfyr, platetopp og stekeovn til sammen (W), når måling er valgt |
+| `number.effektstyring_lager_mat_tid` | Hvor lenge «Lager mat» varer (15–180 minutter) |
 | `switch.effektstyring_automatikk` | Automatikk for alle grupper: på når minst én står på, slår alle av eller på |
 | `switch.effektstyring_automatikk_ovner` | Automatikk for ovnene (listen og settpunktene) |
 | `switch.effektstyring_automatikk_gulvvarme` | Automatikk for gulvvarmen (bytte på, vente ved effekttopp) |

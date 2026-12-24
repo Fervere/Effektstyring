@@ -108,6 +108,7 @@ from .const import (
     TRY_LOWER_KWH,
 )
 from .controller import _number
+from .cooking_stats import summary_line as cooking_line
 from .cost import CostTracker
 from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
@@ -187,6 +188,10 @@ CAP_GAP = 2.0
 CAP_SHARE = 0.75
 CAP_HOLD = 900
 CAP_SOC = 90
+# Timen ligger an til nytt trinn: varsle tidligst så mange minutter ut i timen.
+# Estimatet regner med effekten akkurat nå resten av timen, så tidlig i timen gir
+# en kort topp (koking, dusj) et tall langt over det timen ender på.
+TIER_WARN_FROM = 20
 START_MARGIN_W = 500  # W ledig utover minste ladestrøm før bilen starter
 START_PAUSE = 300  # s etter et stopp for lite plass før bilen starter igjen
 YIELD_ON = 60  # s bilen må være begrenset før ovnene gir fra seg plass
@@ -213,6 +218,7 @@ REASONS = [
     "sensor_fault",
     "emergency",
     "fire",
+    "cooking",
     "manual",
 ]
 
@@ -825,6 +831,9 @@ class LoadController:
             )
             data["extra_on"] = data.get("extra_on", 0) + heater.extra_today
         text = summary_text(data, status.label if status else None, names)
+        cooking = self.rotation.cooking.stats.week(dt_util.utcnow())
+        if line := cooking_line(cooking):
+            text += f"\n{line}"
         self._event("summary", **self.stats.current)
         self._send("📊 Ukesoppsummering", text, kind="week")
 
@@ -1039,6 +1048,8 @@ class LoadController:
         self.base, self.allowed = base, allowed
         self._track_day_max(now, amps, house)
         self.car_w = car_w
+        self.rotation.cooking.sample(now, base)
+        self.rotation.cooking.check_stove(now)
         self._count(now, car_w)
 
         # Nød: godt over sikringen (strøm eller effekt delt på spenning), eller
@@ -1208,6 +1219,9 @@ class LoadController:
             self.reason = "manual"  # laderen lader som den selv vil
         if self.comfort.configured:
             await self.comfort.async_step(now, car_w)
+        self.rotation.cooking.track(now)
+        if self.rotation.cooking.active:
+            self.rotation.heater_list.request()  # følg komfyren, ikke hvert minutt
         self._notify()
         self._save()
 
@@ -1649,6 +1663,8 @@ class LoadController:
         if self.water.configured and entity_id == self.water.entity_id:
             return not rotation.auto("water")
         heater = rotation.heaters.get(entity_id)
+        if rotation.cooking.list_decides(entity_id):
+            return False  # listen slår den på når det er plass
         if heater is None or heater.mode == "on":
             return True
         return not (
@@ -1669,6 +1685,9 @@ class LoadController:
         rotation = self.rotation
         for entity_id in self.label_entities(level):
             heater = rotation.heaters.get(entity_id)
+            if rotation.cooking.list_decides(entity_id):
+                entities.discard(entity_id)
+                continue
             if heater is None or heater.mode == "on":
                 continue
             if heater.mode == "off" or (
@@ -2184,6 +2203,10 @@ class LoadController:
         wanted, reason = self._rules()
         self.charger_wanted = int(wanted)
         now = now or dt_util.utcnow()
+        cooking = self.rotation.cooking.active
+        # Lager mat: la plassen til komfyren stå
+        reserve += self.rotation.cooking.car_reserve
+        no_room = "cooking" if cooking else "no_capacity"
         instant = self.instant_allowed or allowed
         bounds = {
             "wanted": wanted,
@@ -2216,7 +2239,8 @@ class LoadController:
         mode = self.option(OPT_CHARGE_MODE)
         # Ovnene gir plass når «lad nå» er på, eller planen ikke rekker frem
         behind = reason == "planned" and target < wanted / PLAN_MARGIN
-        self._update_yield(now, target < wanted - 1 and (mode == "on" or behind))
+        squeezed = target < wanted - 1 and (mode == "on" or behind)
+        self._update_yield(now, squeezed and not cooking)
         if not self.charger_amps and target >= car_min:
             # Start: litt luft, ikke rett etter et stopp, og ikke mens laster
             # er utkoblet (med mindre «lad nå» eller avreise snart)
@@ -2228,11 +2252,11 @@ class LoadController:
             )
             shed = self.level > 0 and mode != "on" and not soon
             if headroom < car_min + margin or paused or shed:
-                self.reason = "no_capacity"
+                self.reason = no_room
                 self.adjust_cause = "shed" if shed else "start"
                 return 0
         if target < car_min:
-            self.reason = "no_capacity"
+            self.reason = no_room
             return 0
         if target < wanted:
             self.reason = "limited"
@@ -2463,7 +2487,15 @@ class LoadController:
         self._cmd_from_w = self.car_w
         self._cmd_delta_w = (amps - (current or 0)) * voltage
         self._ramp_open = self.car_w < voltage and amps > (current or 0)
-        if amps == 0 and (current or 0) > 0 and self.reason == "no_capacity":
+        if (
+            amps == 0
+            and (current or 0) > 0
+            and self.reason
+            in (
+                "no_capacity",
+                "cooking",
+            )
+        ):
             self._stop_capacity_at = now
         self.charge_stats.add(
             now,
@@ -2951,7 +2983,7 @@ class LoadController:
             and projected is not None
             and projected > status.hour_allows
             and self._warned_hour != hour_key
-            and dt_util.as_local(now).minute >= 10
+            and dt_util.as_local(now).minute >= TIER_WARN_FROM
         ):
             self._warned_hour = hour_key
             over = projected - status.hour_allows

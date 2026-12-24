@@ -43,6 +43,8 @@ from .const import (
     CONF_SMOKE,
     CONF_SOC,
     CONF_SPOT,
+    CONF_STOVE,
+    CONF_STOVE_DEVICES,
     CONF_VAC_CALENDAR,
     CONF_VAC_EXTRA,
     CONF_VAC_KEYWORD,
@@ -222,6 +224,14 @@ SENSOR_SCHEMA = vol.Schema(
         vol.Optional(CONF_NORGES_SENSOR): _entities("sensor"),
         vol.Optional(CONF_CONSUMERS): _entities(
             "sensor", device_class="power", multiple=True
+        ),
+        vol.Optional(CONF_STOVE): _entities(
+            "sensor", device_class="power", multiple=True
+        ),
+        vol.Optional(CONF_STOVE_DEVICES): selector.DeviceSelector(
+            selector.DeviceSelectorConfig(
+                entity=[{"domain": "sensor", "device_class": "power"}], multiple=True
+            )
         ),
     }
 )
