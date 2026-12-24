@@ -176,9 +176,7 @@ async def test_survives_restart(hass, full_entry, easee, freezer):  # noqa: F811
     assert state(hass, SWITCH) == "off"
 
 
-async def test_group_without_automation_is_not_touched(
-    hass, full_entry, easee, freezer
-):  # noqa: F811
+async def test_untouched_without_automation(hass, full_entry, easee, freezer):  # noqa: F811
     await turn(hass, f"switch.{P}_automatikk_billader", False)
     await run(hass, freezer, 1, car=20)
     assert amps(easee) == 32
