@@ -143,15 +143,21 @@ alle ovner unntatt de som er alltid av eller utkoblet av laststyringen.
 
 ### Lager mat
 
-Slå på **Lager mat** (`switch.effektstyring_lager_mat`) når komfyren trenger plassen. Da settes bil, bereder og
-ovner på pause med en gang, og alt kommer tilbake av seg selv, én last om gangen, når tiden er ute eller du slår
-bryteren av.
+Slå på **Lager mat** (`switch.effektstyring_lager_mat`) når komfyren trenger plassen. Da holdes 3 kW ledig til neste
+plate eller stekeovnen, og bil, bereder og ovner deler det som er igjen under strømgrensen og det timen tåler. **Er
+forbruket lavt, slås ingenting av.**
 
-- **Tiden** velges med `number.effektstyring_lager_mat_tid` (15–180 minutter, standard 60). Endres den mens pausen går,
+- **Bilen** lader med det som er til overs, og stopper når det er for lite.
+- **Berederen** slås av når den ikke får plass ved siden av komfyren, med en gang, også mens den varmer.
+- **Ovnene** trappes ned én etter én: de varmeste rommene først, og bare så mange som trengs. Rekkefølgen mellom
+  bereder og ovner følger **Berederen kobles ut**.
+- Alt kommer tilbake når det er plass igjen. Det høyeste resten av huset har brukt de siste 10 minuttene gjelder, så
+  ovnene ikke går av og på i takt med termostaten i stekeovnen.
+- **Tiden** velges med `number.effektstyring_lager_mat_tid` (15–180 minutter, standard 60). Endres den underveis,
   flyttes slutten. Slås bryteren på igjen, begynner tiden på nytt.
-- Rom som er kaldere enn kuldegrensen (**Grense for kaldt avvik**), og soverom der noen sover, varmes likevel.
-- Bare grupper der automatikken er på, settes på pause. Gulvvarme og varmepumpe røres ikke.
-- Pausen overlever omstart. Brannalarm og nødstopp over sikringen går foran.
+- Rom som er kaldere enn **Grense for kaldt avvik**, og soverom der noen sover, varmes likevel. Ovner som er «alltid på»,
+  gulvvarme og varmepumpe røres ikke, og heller ikke grupper der automatikken er av.
+- Overlever omstart. Laststyringen, brannalarm og nødstopp over sikringen virker som ellers.
 
 ### Varmtvannsbereder
 
@@ -792,8 +798,8 @@ Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggrega
 | `number.effektstyring_lade_til` | Stopper ved dette batterinivået, starter igjen 2 % under |
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
-| `switch.effektstyring_lager_mat` | Bil, bereder og ovner på pause mens dere lager mat. `until` er når den er over |
-| `number.effektstyring_lager_mat_tid` | Hvor lenge pausen varer (15–180 minutter) |
+| `switch.effektstyring_lager_mat` | Holder av plass til komfyren. `until` er når det er over, `paused` er det som viker nå |
+| `number.effektstyring_lager_mat_tid` | Hvor lenge «Lager mat» varer (15–180 minutter) |
 | `switch.effektstyring_automatikk` | Automatikk for alle grupper: på når minst én står på, slår alle av eller på |
 | `switch.effektstyring_automatikk_ovner` | Automatikk for ovnene (listen og settpunktene) |
 | `switch.effektstyring_automatikk_gulvvarme` | Automatikk for gulvvarmen (bytte på, vente ved effekttopp) |

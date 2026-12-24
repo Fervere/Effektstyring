@@ -161,7 +161,7 @@ class WaterHeater:
         self._last_sample: datetime | None = None
         self._was_running = False
         self._finish_start: datetime | None = None
-        self._cooking = False  # slått av for matlaging
+        self.cooking_cut = False  # slått av for å gi plass til komfyren
         self.yielding = False
         # Smart/spot: lært behov (sekunder varming per blokk), plan og økt
         self.needs: dict[str, list[float]] = {
@@ -400,13 +400,17 @@ class WaterHeater:
         rated = self.rated
         own = rated if on and self.running else (self.power or 0.0)
         room = allowed - (base - own)  # plass for berederen
-        if load.rotation.cooking.active:
-            await self._cooking_step(now, on, held)
-            return
-        self._cooking = False
+        cooking = load.rotation.cooking.active
+        if cooking:
+            limit = await self._cooking_step(now, on, held, room)
+            if limit is None:
+                return
+            room = limit
+        else:
+            self.cooking_cut = False
         if await self._vacation_step(now, on, held, room, rated):
             return
-        if await self._yield_to_car(now, on):
+        if not cooking and await self._yield_to_car(now, on):
             self._count_blocked(now)
             return
         mode = self.option(OPT_WATER_MODE)
@@ -755,17 +759,28 @@ class WaterHeater:
         if s is not None and not s["done"] and 0 < dt <= 300:
             s["blocked"] += dt
 
-    async def _cooking_step(self, now: datetime, on: bool, held: bool) -> None:
-        """Lager mat: av med en gang, også mens den varmer. Vannet holder varmen.
+    async def _cooking_step(
+        self, now: datetime, on: bool, held: bool, room: float
+    ) -> float | None:
+        """Lager mat: viker når det ikke er plass til den ved siden av komfyren.
 
-        Slår noe annet den på igjen, skånes releet som ellers.
+        Gir plassen den har å gå på, eller None når den må vike. Da slås den av
+        med en gang, også mens den varmer: vannet holder varmen, og den vanlige
+        myke utkoblingen kan vente i en time.
         """
-        first, self._cooking = not self._cooking, True
+        limit = self.load.rotation.cooking.water_room
+        if limit is None:
+            return room  # ukjent forbruk: som vanlig
+        if limit >= self.rated + (0 if on else MARGIN_W):
+            self.cooking_cut = False
+            return min(room, limit)
         self.reason = "cooking"
         self._finish_start = None
         self._count_blocked(now)
-        if on and (first or not held):
+        if on and not held:
+            self.cooking_cut = True
             await self._set(False, now)
+        return None
 
     async def _vacation_step(
         self, now: datetime, on: bool, held: bool, room: float, rated: float

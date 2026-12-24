@@ -212,7 +212,6 @@ class Heater:
     on_seconds_today: float = 0.0  # tid på i dag (varmer)
     was_on: bool = False  # varmet ved forrige måling
     vacation_off: bool = False  # av mens dere er på ferie
-    cooking_off: bool = False  # på pause mens dere lager mat
     hot: bool = False  # av for brannfare (rommet over grensen)
     # Styring: «switch» (av og på) eller «setpoint» (senk settpunktet)
     control: str = "switch"
@@ -273,8 +272,8 @@ class Heater:
 
     @property
     def held_off(self) -> bool:
-        """Holdes av: dør eller vindu åpent, ferie, brannfare eller matlaging."""
-        return self.paused or self.vacation_off or self.hot or self.cooking_off
+        """Holdes av: dør eller vindu åpent, eller ferie."""
+        return self.paused or self.vacation_off or self.hot
 
     @property
     def max_power(self) -> float | None:
@@ -485,7 +484,6 @@ class RotationController:
         self.apply_rated()
         self.apply_control(initial=True)
         self.cooking.schedule()
-        self.cooking.update()
         self.refresh()
 
     async def _handle_stop(self, _event: Event) -> None:
@@ -2588,10 +2586,7 @@ class RotationController:
                 [
                     e
                     for e, h in self.heaters.items()
-                    if e not in blocked
-                    and h.mode != "off"
-                    and not h.paused
-                    and not h.cooking_off
+                    if e not in blocked and h.mode != "off" and not h.paused
                 ],
                 SERVICE_TURN_ON,
                 manual=True,
@@ -2611,8 +2606,7 @@ class RotationController:
                 "heater_mode", f"{name}: {text}", entity_id=entity_id
             )
         blocked = self.load.blocked_entities if self.load is not None else set()
-        held = entity_id in blocked or heater.cooking_off
-        if mode == "off" or (mode == "on" and not held):
+        if mode == "off" or (mode == "on" and entity_id not in blocked):
             service = SERVICE_TURN_ON if mode == "on" else SERVICE_TURN_OFF
             async with self._lock:
                 await self.async_command([entity_id], service)

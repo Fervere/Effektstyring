@@ -336,6 +336,13 @@ class HeaterList:
         counted = list(heaters)
         if self.rotation.option(OPT_LIST_FIXED_COUNTS):
             counted += fixed
+        # Lager mat: ovnene deler det komfyren og resten av huset ikke trenger
+        cooking = self.rotation.cooking.heater_budget
+        if cooking is not None:
+            exempt = self.rotation.cooking.exempt
+            keep = sum(self.rated(h) for h in heaters if exempt(h))
+            if sum(self.rated(h) for h in heaters) > max(cooking, keep):
+                return False
         mode = self.limit_mode
         if mode in ("power", "both"):
             total = sum(self.rated(h) for h in counted)
@@ -510,7 +517,6 @@ class HeaterList:
         if r._lock.locked() or r._stopping.is_set():
             return
         now = dt_util.utcnow()
-        r.cooking.update()
         if r.fire:
             # Brannalarm: alle ovner av, også de som står «alltid på»
             burning = [e for e in r.heaters if self.is_powered(e)]
@@ -553,13 +559,6 @@ class HeaterList:
             if ids:
                 await self._set(ids, False, now, reason, hard=True)
                 forced_off.update(ids)
-        # Lager mat: på pause. Termostater med senk-styring senkes, ikke av.
-        cooking = [
-            h.entity_id for h in on if h.cooking_off and h.entity_id not in forced_off
-        ]
-        if cooking:
-            await self._set(cooking, False, now, "lager mat")
-            forced_off.update(cooking)
         if forced_off:
             blocked = blocked | forced_off
             on = [h for h in on if h.entity_id not in forced_off]
@@ -578,7 +577,7 @@ class HeaterList:
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
         if not r.cooking.active:
-            self._learn(now)  # kalde rom under pausen er ikke for lite effekt
+            self._learn(now)  # kaldere rom da er ikke for lite effekt
         self._update_budget()
 
         candidates = [
@@ -595,6 +594,19 @@ class HeaterList:
                 candidates = [*reserved, *(h for h in candidates if h not in reserved)]
             else:
                 self._reserved = None
+
+        cooking = r.cooking
+        if cooking.active:
+            # For kalde rom og soverom der noen sover får plassen først
+            candidates.sort(key=lambda h: not cooking.exempt(h))
+        # Ovner som ga plass til komfyren: ferdige med det når det er plass igjen
+        cooking.waiting = {
+            e
+            for e in cooking.waiting
+            if e in heaters
+            and not self.fits([*on, heaters[e]], fixed)
+            and (heaters[e].deviation or 0) < WARM_ABOVE
+        }
 
         # 1. Ferdige ovner av (har nådd settpunktet)
         done = [
@@ -633,6 +645,7 @@ class HeaterList:
             rest,
             key=lambda h: (
                 not self.priority(h),
+                not cooking.exempt(h),
                 h.deviation if h.deviation is not None else 99,
             ),
         )[::-1]:
@@ -658,11 +671,17 @@ class HeaterList:
                 reached += [h.entity_id for h in released]
             over = [h.entity_id for h in done if h.entity_id not in reached]
             if over:
+                limit = cooking.heater_budget
+                for_stove = limit is not None and limit < self.budget
+                if for_stove:
+                    cooking.waiting.update(over)
                 await self._set(
                     over,
                     False,
                     now,
-                    "over antallet"
+                    "gir plass til komfyren"
+                    if for_stove
+                    else "over antallet"
                     if self.limit_mode == "count"
                     else "gir plass til bilen"
                     if self.car_budget is not None
@@ -673,6 +692,11 @@ class HeaterList:
 
         if not candidates:
             return
+        limit = cooking.heater_budget
+        if limit is not None and limit < self.budget:
+            cooking.waiting.update(
+                h.entity_id for h in candidates if not self.fits([*rest, h], fixed)
+            )
         coldest = candidates[0]
 
         # 3. Plass: slå på den kaldeste (én om gangen, myk innkobling)

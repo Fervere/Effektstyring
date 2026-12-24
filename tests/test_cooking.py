@@ -1,4 +1,4 @@
-"""Lager mat: bil, bereder og ovner på pause i den valgte tiden."""
+"""Lager mat: bil, bereder og ovner viker for komfyren, men bare når det trengs."""
 
 from datetime import timedelta
 
@@ -6,6 +6,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.effektstyring.cooking import COOKING_RESERVE_W
 
 from .conftest import set_heater
 from .test_extras import full_entry, tick  # noqa: F401 - fikstur
@@ -15,6 +17,9 @@ from .test_load import amps, load_entry, state, wait  # noqa: F401 - fikstur
 P = "effektstyring"
 SWITCH = f"switch.{P}_lager_mat"
 MINUTES = f"number.{P}_lager_mat_tid"
+WATER = "input_boolean.bereder"
+STUE, KJOKKEN, GANG = "climate.stue", "climate.kjokken", "climate.gang"
+LOW, HIGH = 3000, 10000  # huset uten bil: rolig, og med komfyren på
 
 
 async def set_minutes(hass, value):
@@ -24,149 +29,241 @@ async def set_minutes(hass, value):
     await hass.async_block_till_done()
 
 
-async def run(hass, freezer, minutes, base=3000, car=0):
-    """La tiden gå med målinger hvert 30. sekund."""
-    for _ in range(int(minutes * 2)):
-        await tick(hass, freezer, 30, base, car)
+async def run(hass, freezer, minutes, base=LOW, car=0):
+    """La tiden gå med målinger hvert 10. sekund."""
+    for _ in range(round(minutes * 6)):
+        await tick(hass, freezer, 10, base, car)
 
 
-def until(hass):
-    return hass.states.get(SWITCH).attributes["until"]
+def attr(hass, name):
+    return hass.states.get(SWITCH).attributes[name]
 
 
-async def test_pauses_car_water_and_heaters(hass, full_entry, easee, freezer):  # noqa: F811
-    assert state(hass, SWITCH) == "off"
-    assert state(hass, MINUTES) == "60.0"
-    assert amps(easee) > 0
-    # Berederen varmer nå: den skal av med en gang, ikke vente på termostaten
-    assert state(hass, "input_boolean.bereder") == "on"
+async def warm_up(hass, freezer):
+    """Berederen varmer og har stått på over minstetiden; ovnene er litt under."""
     hass.states.async_set("sensor.bereder_w", "1950", {"unit_of_measurement": "W"})
+    for entity_id in (STUE, KJOKKEN):
+        set_heater(hass, entity_id, "heat", current=20.8)
+    await run(hass, freezer, 6)
+    assert state(hass, WATER) == "on"
+
+
+async def test_nothing_is_turned_off_when_there_is_room(
+    hass,
+    full_entry,  # noqa: F811
+    easee,
+    freezer,
+):
+    await warm_up(hass, freezer)
+    before = amps(easee)
     await turn(hass, SWITCH, True)
-    await tick(hass, freezer, 10)
+    await run(hass, freezer, 15)
     assert state(hass, SWITCH) == "on"
-    assert set(hass.states.get(SWITCH).attributes["groups"]) == {
-        "charger",
-        "water",
-        "heaters",
-    }
+    assert state(hass, WATER) == "on"
+    assert state(hass, STUE) == state(hass, KJOKKEN) == "heat"
+    assert attr(hass, "paused") == []
+    # Bilen lader videre, men lar plassen til komfyren stå
+    assert 0 < amps(easee) <= before - COOKING_RESERVE_W / 230 + 2
+
+
+async def test_makes_room_when_the_stove_is_on(hass, full_entry, easee, freezer):  # noqa: F811
+    await warm_up(hass, freezer)
+    await turn(hass, SWITCH, True)
+    await run(hass, freezer, 2)
+    await run(hass, freezer, 1.5, HIGH)
     assert amps(easee) == 0
     assert state(hass, f"sensor.{P}_ladestatus") == "cooking"
-    assert state(hass, "input_boolean.bereder") == "off"
+    # Berederen varmer, men skal ikke vente på termostaten
+    assert state(hass, WATER) == "off"
     assert state(hass, f"sensor.{P}_bereder_status") == "cooking"
-    for entity_id in ("climate.stue", "climate.kjokken", "climate.gang"):
-        assert state(hass, entity_id) == "off"
-    # Litt kalde rom og et tomt hus: fortsatt pause
-    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
-    set_heater(hass, "climate.stue", "off", current=20.2)
-    await run(hass, freezer, 30)
-    assert state(hass, "climate.stue") == "off"
-    assert state(hass, "input_boolean.bereder") == "off"
-    assert amps(easee) == 0
+    assert state(hass, STUE) == state(hass, KJOKKEN) == "off"
+    assert attr(hass, "paused") == ["charger", "water", KJOKKEN, STUE]
 
 
-async def test_everything_comes_back_by_itself(hass, full_entry, easee, freezer):  # noqa: F811
-    await set_minutes(hass, 15)
-    set_heater(hass, "climate.stue", "heat", current=20.2)
+async def test_heaters_step_down_one_by_one(hass, full_entry, freezer):  # noqa: F811
+    """Ovnene trappes ned: den kaldeste beholder plassen når det er plass til én."""
+    c = full_entry.runtime_data
+    await turn(hass, f"switch.{P}_automatikk_bereder", False)
+    for entity_id in (STUE, KJOKKEN):
+        c.heaters[entity_id].learned_power = 1000
+    set_heater(hass, STUE, "heat", current=20.2)
+    set_heater(hass, KJOKKEN, "heat", current=20.8)
+    await run(hass, freezer, 6)
     await turn(hass, SWITCH, True)
-    await run(hass, freezer, 14)
+    # 10350 - 3000 i reserve - 5800 til resten av huset = plass til én på 1000 W
+    for _ in range(18):
+        on = [e for e in (STUE, KJOKKEN, GANG) if state(hass, e) == "heat"]
+        await tick(hass, freezer, 10, 5800 + 1000 * len(on))
+    assert state(hass, STUE) == "heat"
+    assert state(hass, KJOKKEN) == "off"
+    assert attr(hass, "paused")[-1] == KJOKKEN
+    assert STUE not in attr(hass, "paused")
+
+
+async def test_does_not_follow_the_oven_thermostat(
+    hass,
+    full_entry,  # noqa: F811
+    calls,
+    freezer,
+):
+    """Stekeovnen går av og på: ovnene og berederen gjør det ikke."""
+    await warm_up(hass, freezer)
+    for entity_id in (STUE, KJOKKEN):
+        set_heater(hass, entity_id, "heat", current=20.2)
+    await turn(hass, SWITCH, True)
+    await run(hass, freezer, 2, HIGH)
+    assert state(hass, STUE) == state(hass, WATER) == "off"
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    calls.clear()
+    for _ in range(3):
+        await run(hass, freezer, 6, LOW)
+        await run(hass, freezer, 3, HIGH)
+    assert [c for c in calls if "turn_on" in c[0]] == []
+    # Komfyren er av en stund: alt kommer tilbake selv om tiden ikke er ute
+    await run(hass, freezer, 18, LOW)
     assert state(hass, SWITCH) == "on"
-    assert state(hass, "climate.stue") == "off"
-    await run(hass, freezer, 8)
+    assert state(hass, STUE) == state(hass, KJOKKEN) == "heat"
+    assert state(hass, WATER) == "on"
+    assert attr(hass, "paused") == []
+
+
+async def test_short_spike_when_a_load_switches_off_is_ignored(
+    hass,
+    full_entry,  # noqa: F811
+    freezer,
+):
+    """Husets måler henger etter lasten som slo seg av: det er ikke komfyren."""
+    await warm_up(hass, freezer)
+    cooking = full_entry.runtime_data.cooking
+    before = max(v for _, v in cooking._peaks)
+    hass.states.async_set("sensor.bereder_w", "0", {"unit_of_measurement": "W"})
+    await run(hass, freezer, 1 / 6, LOW)
+    await run(hass, freezer, 1, LOW - 1950)
+    assert max(v for _, v in cooking._peaks) == before
+
+
+async def test_everything_comes_back_when_time_is_up(
+    hass,
+    full_entry,  # noqa: F811
+    easee,
+    freezer,
+):
+    await warm_up(hass, freezer)
+    await set_minutes(hass, 15)
+    set_heater(hass, STUE, "heat", current=20.2)
+    await turn(hass, SWITCH, True)
+    await run(hass, freezer, 14, HIGH)
+    assert state(hass, SWITCH) == "on"
+    assert state(hass, STUE) == state(hass, WATER) == "off"
+    await run(hass, freezer, 8, LOW)
     assert state(hass, SWITCH) == "off"
-    assert until(hass) is None
+    assert attr(hass, "until") is None
+    assert attr(hass, "paused") == []
     assert amps(easee) > 0
-    assert state(hass, "input_boolean.bereder") == "on"
-    assert state(hass, "climate.stue") == "heat"
+    assert state(hass, WATER) == "on"
+    assert state(hass, STUE) == "heat"
 
 
 async def test_can_be_ended_early(hass, full_entry, easee, freezer):  # noqa: F811
+    await warm_up(hass, freezer)
     await turn(hass, SWITCH, True)
-    await run(hass, freezer, 6)
+    await run(hass, freezer, 3, HIGH)
     assert amps(easee) == 0
     await turn(hass, SWITCH, False)
     assert state(hass, SWITCH) == "off"
-    await run(hass, freezer, 7)
+    await run(hass, freezer, 7, LOW)
     assert amps(easee) > 0
-    assert state(hass, "input_boolean.bereder") == "on"
+    assert state(hass, WATER) == "on"
 
 
 async def test_time_can_be_changed_while_running(hass, full_entry, freezer):  # noqa: F811
+    assert state(hass, MINUTES) == "60.0"
     start = dt_util.utcnow()
     await turn(hass, SWITCH, True)
-    assert until(hass) == start + timedelta(minutes=60)
+    assert attr(hass, "until") == start + timedelta(minutes=60)
     await run(hass, freezer, 20)
     await set_minutes(hass, 90)
-    assert until(hass) == start + timedelta(minutes=90)
+    assert attr(hass, "until") == start + timedelta(minutes=90)
     await run(hass, freezer, 45)
     assert state(hass, SWITCH) == "on"
     # Kortere enn det som alt er gått: ferdig nå
     await set_minutes(hass, 30)
     assert state(hass, SWITCH) == "off"
-    # Andre innstillinger rører ikke pausen
+    # Andre innstillinger rører ikke tiden
     await turn(hass, SWITCH, True)
-    end = until(hass)
+    end = attr(hass, "until")
     await turn(hass, f"switch.{P}_komfortplan", False)
-    assert until(hass) == end
+    assert attr(hass, "until") == end
 
 
 async def test_cold_room_is_heated_and_stays_on(hass, full_entry, freezer):  # noqa: F811
+    await warm_up(hass, freezer)
     await turn(hass, SWITCH, True)
-    await run(hass, freezer, 6)
-    set_heater(hass, "climate.stue", "off", current=18.8)  # 2,2° under
-    await run(hass, freezer, 3)
-    assert state(hass, "climate.stue") == "heat"
-    # Litt varmere: ikke av og på mens pausen går
-    set_heater(hass, "climate.stue", "heat", current=19.5)
-    await run(hass, freezer, 10)
-    assert state(hass, "climate.stue") == "heat"
-    assert state(hass, "climate.kjokken") == "off"
+    await run(hass, freezer, 7, HIGH)
+    assert state(hass, STUE) == "off"
+    set_heater(hass, STUE, "off", current=18.8)  # 2,2° under
+    await run(hass, freezer, 3, HIGH)
+    assert state(hass, STUE) == "heat"
+    # Litt varmere: ikke av og på mens komfyren er på
+    set_heater(hass, STUE, "heat", current=19.5)
+    set_heater(hass, KJOKKEN, "off", current=19.2)
+    await run(hass, freezer, 10, HIGH)
+    assert state(hass, STUE) == "heat"
+    assert state(hass, KJOKKEN) == "off"
 
 
 async def test_sleeping_room_is_left_alone(hass, full_entry, freezer):  # noqa: F811
+    await warm_up(hass, freezer)
     hass.states.async_set("switch.baby_sover", "on")
     hass.config_entries.async_update_entry(
         full_entry,
         options={
             **full_entry.options,
-            "sleep_heaters": ["climate.stue"],
+            "sleep_heaters": [STUE],
             "sleep_entities": ["switch.baby_sover"],
         },
     )
     await hass.async_block_till_done()
-    set_heater(hass, "climate.stue", "heat", current=20.5)
     await turn(hass, SWITCH, True)
-    await run(hass, freezer, 5)
-    assert state(hass, "climate.stue") == "heat"
-    assert state(hass, "climate.kjokken") == "off"
+    await run(hass, freezer, 5, HIGH)
+    assert state(hass, STUE) == "heat"
+    assert state(hass, KJOKKEN) == "off"
 
 
-async def test_always_on_heater_pauses_and_returns(hass, full_entry, freezer):  # noqa: F811
-    c = full_entry.runtime_data
-    await c.async_set_mode("climate.stue", "on")
-    await set_minutes(hass, 15)
+async def test_always_on_heater_is_left_alone(hass, full_entry, freezer):  # noqa: F811
+    await warm_up(hass, freezer)
+    await full_entry.runtime_data.async_set_mode(STUE, "on")
     await turn(hass, SWITCH, True)
-    await run(hass, freezer, 2)
-    assert state(hass, "climate.stue") == "off"
-    # Valgt på nytt under pausen: venter til den er over
-    await c.async_set_mode("climate.kjokken", "on")
-    assert state(hass, "climate.kjokken") == "off"
-    await c.async_all_on()
-    assert state(hass, "climate.stue") == "off"
-    await run(hass, freezer, 15)
-    assert state(hass, "climate.stue") == "heat"
-    assert state(hass, "climate.kjokken") == "heat"
+    await run(hass, freezer, 5, HIGH)
+    assert state(hass, STUE) == "heat"
+    assert state(hass, KJOKKEN) == "off"
 
 
-async def test_survives_restart(hass, full_entry, easee, freezer):  # noqa: F811
+async def test_unknown_usage_turns_nothing_off(hass, full_entry, freezer):  # noqa: F811
+    """Måleren svarer ikke: ovnene styres som vanlig, ikke av for sikkerhets skyld."""
+    await warm_up(hass, freezer)
     await turn(hass, SWITCH, True)
-    await run(hass, freezer, 5)
-    end = until(hass)
+    for entity_id in ("sensor.hus", "sensor.l1"):
+        hass.states.async_set(entity_id, "unavailable")
+    for _ in range(20):
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert full_entry.runtime_data.cooking.room is None
+    assert state(hass, STUE) == state(hass, KJOKKEN) == "heat"
+
+
+async def test_survives_restart(hass, full_entry, freezer):  # noqa: F811
+    await warm_up(hass, freezer)
+    await turn(hass, SWITCH, True)
+    await run(hass, freezer, 5, HIGH)
+    end = attr(hass, "until")
     assert await hass.config_entries.async_reload(full_entry.entry_id)
     await hass.async_block_till_done()
     assert state(hass, SWITCH) == "on"
-    assert until(hass) == end
-    await run(hass, freezer, 5)
-    assert state(hass, "input_boolean.bereder") == "off"
+    assert attr(hass, "until") == end
+    await run(hass, freezer, 6, HIGH)
+    assert state(hass, WATER) == state(hass, STUE) == "off"
     # Gikk ut mens Home Assistant var nede: ikke på igjen
     assert await hass.config_entries.async_unload(full_entry.entry_id)
     freezer.tick(timedelta(hours=2))
@@ -176,39 +273,36 @@ async def test_survives_restart(hass, full_entry, easee, freezer):  # noqa: F811
     assert state(hass, SWITCH) == "off"
 
 
-async def test_untouched_without_automation(hass, full_entry, easee, freezer):  # noqa: F811
-    await turn(hass, f"switch.{P}_automatikk_billader", False)
-    await run(hass, freezer, 1, car=20)
-    assert amps(easee) == 32
+async def test_untouched_without_automation(hass, full_entry, freezer):  # noqa: F811
+    await warm_up(hass, freezer)
+    await turn(hass, f"switch.{P}_automatikk_bereder", False)
     await turn(hass, SWITCH, True)
-    await run(hass, freezer, 5, car=20)
-    assert "charger" not in hass.states.get(SWITCH).attributes["groups"]
-    assert amps(easee) == 32
-    assert state(hass, "input_boolean.bereder") == "off"
+    await run(hass, freezer, 7, HIGH)
+    assert state(hass, WATER) == "on"
+    assert "water" not in attr(hass, "paused")
+    assert state(hass, STUE) == "off"
 
 
-async def test_load_shedding_does_not_turn_paused_heaters_on(
+async def test_load_shedding_does_not_turn_waiting_heaters_on(
     hass,
     load_entry,  # noqa: F811
     calls,
     freezer,
 ):
     hass.states.async_set("sensor.lader_status", "disconnected")
-    set_heater(hass, "climate.stue", "heat", current=20.0)
+    set_heater(hass, STUE, "heat", current=20.0)
     await wait(hass, freezer, 20, 11000)
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "1"
-    assert state(hass, "climate.stue") == "off"
+    assert state(hass, STUE) == "off"
     await turn(hass, SWITCH, True)
     calls.clear()
-    # God plass igjen: laststyringen slipper trinnet, men pausen gjelder
-    await wait(hass, freezer, 15 * 60, 1000)
+    # Plass nok for laststyringen, men ikke ved siden av komfyren
+    await wait(hass, freezer, 32 * 60, 7500)
     assert state(hass, f"sensor.{P}_laststyring_trinn") == "0"
-    assert state(hass, "climate.stue") == "off"
-    # Ikke på et øyeblikk heller
-    assert ("turn_on", "climate.stue") not in calls
+    assert ("turn_on", STUE) not in calls
     await turn(hass, SWITCH, False)
     await wait(hass, freezer, 180, 1000)
-    assert state(hass, "climate.stue") == "heat"
+    assert state(hass, STUE) == "heat"
 
 
 async def test_not_during_fire(hass, full_entry):  # noqa: F811

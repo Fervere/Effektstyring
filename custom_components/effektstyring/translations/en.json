@@ -784,7 +784,7 @@
           "planned": "Charging to plan",
           "fire": "Fire alarm",
           "manual": "Not controlled",
-          "cooking": "Paused while cooking"
+          "cooking": "Making room for the stove"
         }
       },
       "capacity_tier": {
@@ -821,7 +821,7 @@
           "extending": "Finishing after the block",
           "checking": "Checking if it needs heat",
           "manual": "Not controlled (thermostat)",
-          "cooking": "Paused while cooking"
+          "cooking": "Making room for the stove"
         }
       },
       "water_hours": {

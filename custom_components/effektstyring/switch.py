@@ -184,10 +184,10 @@ class VacationSwitch(RotationEntity, SwitchEntity):
 
 
 class CookingSwitch(RotationEntity, SwitchEntity):
-    """Lager mat: bil, bereder og ovner på pause i den valgte tiden."""
+    """Lager mat: bil, bereder og ovner viker for komfyren i den valgte tiden."""
 
     _attr_translation_key = "cooking"
-    _live_attributes = True  # slutten skal vises straks når den flyttes
+    _live_attributes = True  # slutten og det som viker skal vises straks
 
     def __init__(self, controller: RotationController) -> None:
         """Opprett."""
@@ -195,17 +195,17 @@ class CookingSwitch(RotationEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool:
-        """Pausen pågår."""
+        """I gang."""
         return self.controller.cooking.active
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Når den er over, og hva som er på pause."""
+        """Når den er over, og hva som viker nå."""
         cooking = self.controller.cooking
         active = cooking.active
         return {
             "until": cooking.until if active else None,
-            "groups": cooking.groups if active else [],
+            "paused": cooking.paused,
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:

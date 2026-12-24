@@ -784,7 +784,7 @@
           "planned": "Lader etter plan",
           "fire": "Brannalarm",
           "manual": "Styres ikke",
-          "cooking": "Pause mens dere lager mat"
+          "cooking": "Gir plass til komfyren"
         }
       },
       "capacity_tier": {
@@ -821,7 +821,7 @@
           "extending": "Varmer ferdig etter blokken",
           "checking": "Sjekker om den trenger varme",
           "manual": "Styres ikke (termostaten)",
-          "cooking": "Pause mens dere lager mat"
+          "cooking": "Gir plass til komfyren"
         }
       },
       "water_hours": {
