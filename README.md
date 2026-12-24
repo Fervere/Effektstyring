@@ -157,6 +157,10 @@ forbruket lavt, slås ingenting av.**
   flyttes slutten. Slås bryteren på igjen, begynner tiden på nytt.
 - Rom som er kaldere enn **Grense for kaldt avvik**, og soverom der noen sover, varmes likevel. Ovner som er «alltid på»,
   gulvvarme og varmepumpe røres ikke, og heller ikke grupper der automatikken er av.
+- **Egen måling av komfyren** (valgfritt): velg effektsensor eller enhet for komfyr, platetopp og stekeovn under
+  Konfigurer på nytt → **Måling, priser og forbrukere**. Da vises den som «Komfyr» i `sensor.effektstyring_komfyr_effekt`,
+  i oversikten over hva som bruker strøm, i kostnadene og i varslene. Uten måling virker «Lager mat» likevel, ut fra
+  husets samlede forbruk.
 - Overlever omstart. Laststyringen, brannalarm og nødstopp over sikringen virker som ellers.
 
 ### Varmtvannsbereder
@@ -799,6 +803,7 @@ Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggrega
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
 | `switch.effektstyring_lager_mat` | Holder av plass til komfyren. `until` er når det er over, `paused` er det som viker nå |
+| `sensor.effektstyring_komfyr_effekt` | Komfyr, platetopp og stekeovn til sammen (W), når måling er valgt |
 | `number.effektstyring_lager_mat_tid` | Hvor lenge «Lager mat» varer (15–180 minutter) |
 | `switch.effektstyring_automatikk` | Automatikk for alle grupper: på når minst én står på, slår alle av eller på |
 | `switch.effektstyring_automatikk_ovner` | Automatikk for ovnene (listen og settpunktene) |

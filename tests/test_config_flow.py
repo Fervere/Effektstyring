@@ -233,6 +233,8 @@ async def test_reconfigure_menu(hass, entry):
             "house_power": "sensor.hus",
             "meter_energy": "sensor.han",
             "meter_mode": "hourly",
+            "stove_power": ["sensor.platetopp"],
+            "stove_devices": ["enhet"],
         },
     )
     assert result["type"] == "menu"
@@ -252,6 +254,8 @@ async def test_reconfigure_menu(hass, entry):
     assert result["type"] == "abort"
     assert result["reason"] == "reconfigure_successful"
     assert entry.data["meter_energy"] == "sensor.han"
+    assert entry.data["stove_power"] == ["sensor.platetopp"]
+    assert entry.data["stove_devices"] == ["enhet"]
     assert entry.data["heaters"] == A
     assert entry.data["house_power"] == "sensor.hus"
 

@@ -177,7 +177,10 @@ DEFAULTS.update({OPT_NEED: 0.3, OPT_TARGET_SOC: 100.0, OPT_HOUR_BUFFER: 0.5})
 EVENT_DEVIATION = f"{DOMAIN}_deviation"
 
 # ------------------------------------------------------------- lager mat
-OPT_COOKING_MINUTES = "cooking_minutes"  # hvor lenge bil, bereder og ovner har pause
+# Komfyr, platetopp og stekeovn med egen måling: effektsensorer, eller enheter
+CONF_STOVE = "stove_power"
+CONF_STOVE_DEVICES = "stove_devices"
+OPT_COOKING_MINUTES = "cooking_minutes"  # hvor lenge det holdes av plass
 COOKING_MIN, COOKING_MAX, COOKING_STEP = 15, 180, 15
 DEFAULTS.update({OPT_COOKING_MINUTES: 60.0})
 

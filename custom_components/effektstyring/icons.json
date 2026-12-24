@@ -142,6 +142,9 @@
       },
       "saved_today": {
         "default": "mdi:piggy-bank-outline"
+      },
+      "stove_power": {
+        "default": "mdi:stove"
       }
     },
     "number": {

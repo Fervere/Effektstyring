@@ -3,6 +3,8 @@
 from datetime import timedelta
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
@@ -310,3 +312,88 @@ async def test_not_during_fire(hass, full_entry):  # noqa: F811
     with pytest.raises(HomeAssistantError):
         await turn(hass, SWITCH, True)
     full_entry.runtime_data.fire = False
+
+
+# ---------------------------------------------------------------- måling av komfyren
+
+STOVE = f"sensor.{P}_komfyr_effekt"
+
+
+def watts(hass, entity_id, value):
+    hass.states.async_set(
+        entity_id, str(value), {"unit_of_measurement": "W", "device_class": "power"}
+    )
+
+
+async def reconfigure(hass, entry, **data):
+    hass.config_entries.async_update_entry(entry, data={**entry.data, **data})
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_no_stove_sensor_until_it_is_chosen(hass, full_entry):  # noqa: F811
+    assert hass.states.get(STOVE) is None
+    assert full_entry.runtime_data.stove_power is None
+
+
+async def test_stove_from_sensors(hass, full_entry, freezer):  # noqa: F811
+    watts(hass, "sensor.platetopp", 2400)
+    watts(hass, "sensor.stekeovn", 1600)
+    await reconfigure(
+        hass,
+        full_entry,
+        stove_power=["sensor.platetopp", "sensor.stekeovn"],
+        consumers=["sensor.stekeovn"],
+    )
+    await tick(hass, freezer, 10, 8000)
+    assert float(state(hass, STOVE)) == 4000
+    # Samlet som «Komfyr», og bare talt én gang
+    c = full_entry.runtime_data
+    groups = {g["name"]: g["w"] for g in c.power_now()["groups"]}
+    assert groups["Komfyr"] == 4000
+    assert ("platetopp", 2400) in c.top_consumers()
+    # Én av dem svarer ikke: det som er kjent. Ingen svarer: ukjent, ikke 0
+    # (og med en gang, uten å vente på husets måler)
+    hass.states.async_set("sensor.stekeovn", "unavailable")
+    await hass.async_block_till_done()
+    assert float(state(hass, STOVE)) == 2400
+    hass.states.async_set("sensor.platetopp", "unavailable")
+    await hass.async_block_till_done()
+    assert state(hass, STOVE) == "unknown"
+
+
+async def test_stove_from_device(hass, full_entry, freezer):  # noqa: F811
+    """Enhet med effekt per fase og samlet: summen brukes, ikke alt lagt sammen."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=full_entry.entry_id,
+        identifiers={("test", "komfyr")},
+        name="Komfyr kjøkken",
+    )
+    registry = er.async_get(hass)
+    for name, value, kind in (
+        ("fase_1", 1500, "power"),
+        ("fase_2", 1500, "power"),
+        ("samlet", 3000, "power"),
+        ("temperatur", 9000, "temperature"),
+    ):
+        entity = registry.async_get_or_create(
+            "sensor",
+            "test",
+            name,
+            suggested_object_id=f"komfyr_{name}",
+            device_id=device.id,
+            original_device_class=kind,
+        )
+        watts(hass, entity.entity_id, value)
+    await reconfigure(hass, full_entry, stove_devices=[device.id])
+    await tick(hass, freezer, 10, 8000)
+    assert float(state(hass, STOVE)) == 3000
+    c = full_entry.runtime_data
+    assert c.stove_sources() == {device.id: ("sensor.komfyr_samlet", "Komfyr kjøkken")}
+    # Enheten og en av sensorene valgt: ikke dobbelt
+    await reconfigure(hass, full_entry, stove_power=["sensor.komfyr_samlet"])
+    assert full_entry.runtime_data.stove_power == 3000
+    # Enheten er slettet: ukjent, uten feil
+    await reconfigure(hass, full_entry, stove_power=[], stove_devices=["borte"])
+    assert state(hass, STOVE) == "unknown"

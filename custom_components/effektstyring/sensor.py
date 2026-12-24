@@ -25,7 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import RotationConfigEntry
-from .const import CONF_METER_ENERGY, CONF_SPOT
+from .const import CONF_METER_ENERGY, CONF_SPOT, CONF_STOVE, CONF_STOVE_DEVICES
 from .controller import RotationController
 from .entity import LoadEntity, RotationEntity, heater_name
 from .load import REASONS, LoadController
@@ -152,6 +152,22 @@ def _descriptions(
             value=lambda c: c.average("deviation"),
         ),
     ]
+    if c.data.get(CONF_STOVE) or c.data.get(CONF_STOVE_DEVICES):
+        items.append(
+            RotationSensorDescription(
+                key="stove_power",
+                object_id="komfyr_effekt",
+                translation_key="stove_power",
+                device_class=SensorDeviceClass.POWER,
+                native_unit_of_measurement=UnitOfPower.WATT,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=0,
+                value=lambda c: c.stove_power,
+                attributes=lambda c: {
+                    "sources": [s for s, _ in c.stove_sources().values()]
+                },
+            )
+        )
     if c.power_sources:
         items += [
             RotationSensorDescription(

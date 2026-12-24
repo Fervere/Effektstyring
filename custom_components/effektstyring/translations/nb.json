@@ -19,7 +19,9 @@
           "norgespris_sensor": "Norgespris totalpris (valgfritt)",
           "consumers": "Forbrukere å følge",
           "meter_energy": "Målerens kWh-teller (valgfritt)",
-          "meter_mode": "Måleren oppdaterer"
+          "meter_mode": "Måleren oppdaterer",
+          "stove_power": "Komfyr og stekeovn (effektsensor)",
+          "stove_devices": "Komfyr og stekeovn (enhet)"
         },
         "data_description": {
           "house_power": "Effekten nå fra HAN-måleren (W). Brukes til all styring og til «denne timen».",
@@ -27,7 +29,9 @@
           "norgespris_sensor": "Bare hvis du har en egen sensor for totalprisen med Norgespris. Ellers regner integrasjonen den ut fra innstillingene under Strømpris.",
           "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
           "meter_energy": "Total importert energi (kWh) fra HAN-måleren. Gjør døgntoppene i kapasitetsleddet, «Husets energi» og kostnaden lik måleren og fakturaen.",
-          "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende."
+          "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende.",
+          "stove_power": "Valgfri. Velg flere hvis platetopp og stekeovn måles hver for seg. Vises som «Komfyr».",
+          "stove_devices": "Valgfri. Velg enheten i stedet for sensoren. Har den flere effektsensorer, brukes den høyeste."
         }
       },
       "load": {
@@ -124,7 +128,9 @@
           "norgespris_sensor": "Norgespris totalpris (valgfritt)",
           "consumers": "Forbrukere å følge",
           "meter_energy": "Målerens kWh-teller (valgfritt)",
-          "meter_mode": "Måleren oppdaterer"
+          "meter_mode": "Måleren oppdaterer",
+          "stove_power": "Komfyr og stekeovn (effektsensor)",
+          "stove_devices": "Komfyr og stekeovn (enhet)"
         },
         "data_description": {
           "house_power": "Effekten nå fra HAN-måleren (W). Brukes til all styring og til «denne timen».",
@@ -132,7 +138,9 @@
           "norgespris_sensor": "Bare hvis du har en egen sensor for totalprisen med Norgespris. Ellers regner integrasjonen den ut fra innstillingene under Strømpris.",
           "consumers": "Effektsensorer (W) for apparater du vil se forbruk og kostnad for, f.eks. vaskemaskin. Ovner, bereder og lader tas med automatisk.",
           "meter_energy": "Total importert energi (kWh) fra HAN-måleren. Gjør døgntoppene i kapasitetsleddet, «Husets energi» og kostnaden lik måleren og fakturaen.",
-          "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende."
+          "meter_mode": "HAN fra Aidon, Kaifa og Kamstrup sender telleren én gang i timen, like etter timeskiftet. Velg «løpende» bare hvis leseren regner ut telleren fortløpende.",
+          "stove_power": "Valgfri. Velg flere hvis platetopp og stekeovn måles hver for seg. Vises som «Komfyr».",
+          "stove_devices": "Valgfri. Velg enheten i stedet for sensoren. Har den flere effektsensorer, brukes den høyeste."
         }
       },
       "re_load": {
@@ -907,6 +915,9 @@
       },
       "saved_today": {
         "name": "Spart med Norgespris i dag"
+      },
+      "stove_power": {
+        "name": "Komfyr effekt"
       }
     },
     "binary_sensor": {

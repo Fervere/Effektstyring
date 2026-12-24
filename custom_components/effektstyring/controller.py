@@ -51,6 +51,8 @@ from .const import (
     CONF_OUTDOOR_TEMP,
     CONF_SMOKE,
     CONF_SPOT,
+    CONF_STOVE,
+    CONF_STOVE_DEVICES,
     CONF_VAC_EXTRA,
     CONF_VENT_OUTDOOR,
     CONF_WORKDAY,
@@ -463,6 +465,8 @@ class RotationController:
             watched.update(heater.openings)
         if self.house_source:
             watched.add(self.house_source)
+        for sensors in self._stove_candidates().values():
+            watched.update(sensors)
         self._unsubs.append(
             async_track_state_change_event(self.hass, list(watched), self._handle_state)
         )
@@ -1184,11 +1188,43 @@ class RotationController:
             out["water"] = (load.water.power_source, "Bereder")
         if load is not None and load.charger_power_source:
             out["charger"] = (load.charger_power_source, "Billader")
+        out.update(self.stove_sources())
         used = {source for source, _ in out.values()}
         for source in self.data.get(CONF_CONSUMERS) or []:
             if source not in used:
                 out[source] = (source, self._device_name(source))
         return out
+
+    def _stove_candidates(self) -> dict[str, list[str]]:
+        """Komfyr, platetopp og stekeovn: valgt sensor eller enhet -> effektsensorer."""
+        out = {source: [source] for source in self.data.get(CONF_STOVE) or []}
+        registry = er.async_get(self.hass)
+        for device_id in self.data.get(CONF_STOVE_DEVICES) or []:
+            sensors = sorted(
+                e.entity_id
+                for e in er.async_entries_for_device(registry, device_id)
+                if e.domain == "sensor"
+                and (e.device_class or e.original_device_class) == "power"
+            )
+            if sensors and not any(s in out for s in sensors):
+                out[device_id] = sensors  # ikke hvis en av dem er valgt for seg
+        return out
+
+    def stove_sources(self) -> dict[str, tuple[str, str]]:
+        """Valgt sensor eller enhet -> (sensoren som brukes nå, navn)."""
+        out: dict[str, tuple[str, str]] = {}
+        for key, sensors in self._stove_candidates().items():
+            # Noen enheter måler hver fase eller sone i tillegg til summen
+            source = max(sensors, key=lambda s: self._power_of(s) or 0.0)
+            out[key] = (source, self._device_name(source))
+        return out
+
+    @property
+    def stove_power(self) -> float | None:
+        """Effekten til komfyr, platetopp og stekeovn nå (W), None når ukjent."""
+        values = [self._power_of(s) for s, _ in self.stove_sources().values()]
+        known = [max(v, 0.0) for v in values if v is not None]
+        return round(sum(known), 1) if known else None
 
     def top_consumers(
         self, exclude: tuple[str, ...] = (), limit: int = 3, min_w: float = 500.0
@@ -1214,11 +1250,14 @@ class RotationController:
             group = groups.setdefault(key, {"key": key, "name": name, "w": 0.0})
             group["w"] += watts
 
+        stove = self.stove_sources()
         for key, (source, name) in self.consumers().items():
             watts = self._power_of(source)
             if watts is None or watts <= 0:
                 continue
-            if key in self.heaters:
+            if key in stove:
+                add("stove", "Komfyr", watts)
+            elif key in self.heaters:
                 add("heaters", "Ovner", watts)
             elif key in self.floors:
                 add("floors", "Gulvvarme", watts)
