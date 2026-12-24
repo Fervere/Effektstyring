@@ -163,7 +163,7 @@ forbruket lavt, slås ingenting av.**
   husets samlede forbruk.
 - **Automatisk start** (krever måling av komfyren): slå på `switch.effektstyring_lager_mat_automatisk`. Da starter «Lager
   mat» når komfyren har trukket over 300 W i 30 sekunder, og slutter når den har vært av i 20 minutter, uansett valgt tid.
-  Avslutter du selv, starter det ikke igjen før komfyren har vært av i 20 minutter. Varer høyst 8 timer i strekk.
+  Avslutter du selv, starter det ikke igjen før komfyren har vært av i 20 minutter. Varer høyst 3 timer i strekk.
 - Overlever omstart. Laststyringen, brannalarm og nødstopp over sikringen virker som ellers.
 
 ### Varmtvannsbereder

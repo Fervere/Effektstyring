@@ -519,6 +519,8 @@ async def test_automatic_has_a_limit(hass, stove_entry, freezer):
     """En måler som henger på samme tall skal ikke holde av plass for alltid."""
     watts(hass, "sensor.komfyr", 2000)
     await run(hass, freezer, 1)
-    stove_entry.runtime_data.cooking.started -= timedelta(hours=8)
-    await run(hass, freezer, 3)
+    stove_entry.runtime_data.cooking.started -= timedelta(hours=2, minutes=50)
+    await run(hass, freezer, 5)
+    assert state(hass, SWITCH) == "on"
+    await run(hass, freezer, 8)
     assert state(hass, SWITCH) == "off"

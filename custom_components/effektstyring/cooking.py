@@ -49,7 +49,7 @@ STOVE_ON_FOR = timedelta(seconds=30)
 STOVE_OFF_FOR = timedelta(minutes=20)
 STOVE_OFF_SHOW = timedelta(minutes=5)  # vis slutten først når den trolig er av
 # Aldri lenger enn dette: måleren kan ha hengt seg opp
-AUTO_MAX = timedelta(hours=8)
+AUTO_MAX = timedelta(hours=3)
 
 
 class Cooking:
