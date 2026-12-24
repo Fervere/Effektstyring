@@ -164,6 +164,10 @@ forbruket lavt, slås ingenting av.**
 - **Automatisk start** (krever måling av komfyren): slå på `switch.effektstyring_lager_mat_automatisk`. Da starter «Lager
   mat» når komfyren har trukket over 300 W i 30 sekunder, og slutter når den har vært av i 20 minutter, uansett valgt tid.
   Avslutter du selv, starter det ikke igjen før komfyren har vært av i 20 minutter. Varer høyst 3 timer i strekk.
+- **Statistikk:** `sensor.effektstyring_lager_mat_siste_7_dager` viser hvor mange ganger det er brukt, med tid, snitt, lengste,
+  hvor mange komfyren startet, hvor ofte noe måtte vike, og hvor lenge bil, bereder og ovner ventet, for 7, 30 og 365
+  dager. Siden viser det samme med de siste 10 gangene, og ukesoppsummeringen får en egen linje. Under ett minutt
+  telles ikke.
 - Overlever omstart. Laststyringen, brannalarm og nødstopp over sikringen virker som ellers.
 
 ### Varmtvannsbereder
@@ -806,6 +810,7 @@ Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggrega
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
 | `switch.effektstyring_lager_mat` | Holder av plass til komfyren. `until` er når det er over, `paused` er det som viker nå |
+| `sensor.effektstyring_lager_mat_siste_7_dager` | Hvor ofte «Lager mat» er brukt, med tid og hva som måtte vike |
 | `switch.effektstyring_lager_mat_automatisk` | Komfyren starter «Lager mat» selv, når måling er valgt (av som standard) |
 | `sensor.effektstyring_komfyr_effekt` | Komfyr, platetopp og stekeovn til sammen (W), når måling er valgt |
 | `number.effektstyring_lager_mat_tid` | Hvor lenge «Lager mat» varer (15–180 minutter) |

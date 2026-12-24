@@ -28,6 +28,7 @@ from .const import (
     OPT_COOKING_MINUTES,
     OPT_WATER_ORDER,
 )
+from .cooking_stats import CookingStats
 
 if TYPE_CHECKING:
     from .controller import Heater, RotationController
@@ -64,6 +65,7 @@ class Cooking:
         self.released: set[str] = set()
         self.waiting: set[str] = set()  # ovner som er av for å gi plass
         self._unsub: Callable[[], None] | None = None
+        self.stats = CookingStats()
         self.automatic = False  # startet av komfyren: varer til den er av
         self.blocked = False  # avsluttet for hånd: ikke start igjen før den er av
         self._stove_on: datetime | None = None
@@ -209,6 +211,7 @@ class Cooking:
         self.automatic = self.blocked = False
         self.started = dt_util.utcnow()
         self.until = self.started + self.length
+        self.stats.begin(self.started, automatic=False)
         self.released.clear()
         self._log("Lager mat: holder av plass til")
         self._changed()
@@ -219,6 +222,7 @@ class Cooking:
         self.automatic = True
         self.started = dt_util.utcnow()
         self.until = None
+        self.stats.begin(self.started, automatic=True)
         if self.rotation.load is not None:
             self.rotation.load.timeline.add("auto", "Lager mat: komfyren er på")
         self._changed()
@@ -236,6 +240,7 @@ class Cooking:
         """Avslutt. Alt kommer tilbake på vanlig måte, én last om gangen."""
         if self.started is None:
             return
+        self.stats.finish(dt_util.utcnow())
         self.started = self.until = None
         self.automatic = False
         self.released.clear()
@@ -344,10 +349,20 @@ class Cooking:
             self.until = self._stove_off + STOVE_OFF_FOR
             self._changed()
 
+    @callback
+    def track(self, now: datetime) -> None:
+        """Statistikk: hva som viker, og hvor mye huset og komfyren bruker."""
+        if self.active:
+            r = self.rotation
+            self.stats.track(now, self.paused, r.house_power, r.stove_power)
+
     # ------------------------------------------------------------------ lagring
 
     def as_dict(self) -> dict[str, Any]:
         """Til lagring."""
+        return {**self._session(), "stats": self.stats.as_dict()}
+
+    def _session(self) -> dict[str, Any]:
         if self.started is None:
             return {"blocked": True} if self.blocked else {}
         return {
@@ -360,6 +375,13 @@ class Cooking:
     def restore(self, data: dict[str, Any] | None) -> None:
         """Fortsetter etter omstart, hvis tiden ikke gikk ut imens."""
         data = data or {}
+        self.stats.restore(data.get("stats"))
+        self._resume(data)
+        if self.started is None:  # tiden gikk ut mens Home Assistant var nede
+            until = dt_util.parse_datetime(str(data.get("until") or ""))
+            self.stats.finish(until or dt_util.utcnow())
+
+    def _resume(self, data: dict[str, Any]) -> None:
         self.blocked = bool(data.get("blocked"))
         automatic = bool(data.get("automatic"))
         started = dt_util.parse_datetime(str(data.get("started") or ""))

@@ -3185,7 +3185,7 @@ class EffektstyringPanel extends HTMLElement {
       this._cardNow(e),
       this._row([this._themeCard(e, "power"), this._themeCard(e, "heat"), this._themeCard(e, "car")], "c3 even"),
       this._cardCharts(e),
-      this._row([this._cardTimeline(e), [this._cardWeek(e), e.learning ? this._learnLog(e, 6) : ""]]),
+      this._row([this._cardTimeline(e), [this._cardWeek(e), this._cardCooking(e), e.learning ? this._learnLog(e, 6) : ""]]),
     ]);
   }
 
@@ -3995,6 +3995,37 @@ class EffektstyringPanel extends HTMLElement {
       <header><ha-icon icon="mdi:timeline-clock-outline"></ha-icon><h2>Siste døgn</h2><span class="muted">${items.length} hendelser</span><span class="spacer"></span><div class="segmented small">${chips}</div></header>
       ${rows ? `<ul class="tl-list">${rows}</ul>` : `<div class="nodata">Ingen hendelser her siste døgn</div>`}
       ${items.length > limit ? `<button class="text-btn" data-action="tl-more">Vis alle ${items.length}</button>` : ""}
+    </section>`;
+  }
+
+  _cardCooking(e) {
+    const c = e.cooking;
+    if (!c || !c.month.count) return "";
+    const dur = (m) => (m >= 60 ? `${Math.floor(m / 60)} t ${String(m % 60).padStart(2, "0")} min` : `${m} min`);
+    const m = c.month;
+    const names = { charger: "bil", water: "bereder", heaters: "ovner" };
+    const rows = c.sessions
+      .map((s) => {
+        const d = new Date(s.start);
+        const held = Object.keys(names).filter((k) => s[`${k}_s`] > 0).map((k) => names[k]);
+        return `<li>${d.toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" })} ${clock(d)} · ${dur(Math.round(s.seconds / 60))}${s.automatic ? " · startet av komfyren" : ""} · ${held.length ? `${held.join(", ")} ventet` : "ingenting ventet"}</li>`;
+      })
+      .join("");
+    const held = Object.keys(names)
+      .filter((k) => m[`${k}_minutes`] > 0)
+      .map((k) => `<div><span>${names[k][0].toUpperCase()}${names[k].slice(1)} ventet</span><b>${dur(m[`${k}_minutes`])}</b></div>`)
+      .join("");
+    return `<section class="card">
+      <header><ha-icon icon="mdi:stove"></ha-icon><h2>Lager mat</h2><span class="muted">siste 30 dager</span></header>
+      <div class="stats">
+        <div><span>Brukt</span><b>${m.count} ${m.count === 1 ? "gang" : "ganger"}</b><small>denne uka ${c.week.count}</small></div>
+        <div><span>Til sammen</span><b>${dur(m.minutes)}</b><small>snitt ${dur(m.average_minutes)}</small></div>
+        <div><span>Noe måtte vike</span><b>${m.needed} av ${m.count}</b></div>
+        ${m.automatic ? `<div><span>Startet av komfyren</span><b>${m.automatic}</b></div>` : ""}
+        ${held}
+        ${m.stove_kwh !== null ? `<div><span>Komfyren brukte</span><b>${fmt(m.stove_kwh, 1, "kWh")}</b></div>` : ""}
+      </div>
+      <details class="fuse-over"><summary>Siste ${c.sessions.length === 1 ? "gang" : `${c.sessions.length} ganger`}</summary><ul>${rows}</ul></details>
     </section>`;
   }
 

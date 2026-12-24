@@ -152,6 +152,21 @@ def _descriptions(
             value=lambda c: c.average("deviation"),
         ),
     ]
+    items.append(
+        RotationSensorDescription(
+            key="cooking_uses",
+            object_id="lager_mat_siste_7_dager",
+            translation_key="cooking_uses",
+            state_class=SensorStateClass.MEASUREMENT,
+            value=lambda c: c.cooking.stats.days(dt_util.utcnow(), 7)["count"],
+            attributes=lambda c: {
+                "last_7_days": c.cooking.stats.days(dt_util.utcnow(), 7),
+                "last_30_days": c.cooking.stats.days(dt_util.utcnow(), 30),
+                "last_365_days": c.cooking.stats.days(dt_util.utcnow(), 365),
+                "last": c.cooking.stats.last,
+            },
+        )
+    )
     if c.has_stove:
         items.append(
             RotationSensorDescription(

@@ -145,6 +145,9 @@
       },
       "stove_power": {
         "default": "mdi:stove"
+      },
+      "cooking_uses": {
+        "default": "mdi:stove"
       }
     },
     "number": {

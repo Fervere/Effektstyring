@@ -918,6 +918,9 @@
       },
       "stove_power": {
         "name": "Stove power"
+      },
+      "cooking_uses": {
+        "name": "Cooking last 7 days"
       }
     },
     "binary_sensor": {

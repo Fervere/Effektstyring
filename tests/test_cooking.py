@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.effektstyring.cooking import COOKING_RESERVE_W
+from custom_components.effektstyring.cooking_stats import summary_line
 
 from .conftest import set_heater
 from .test_extras import full_entry, tick  # noqa: F401 - fikstur
@@ -524,3 +525,91 @@ async def test_automatic_has_a_limit(hass, stove_entry, freezer):
     assert state(hass, SWITCH) == "on"
     await run(hass, freezer, 8)
     assert state(hass, SWITCH) == "off"
+
+
+# ---------------------------------------------------------------- statistikk
+
+USES = f"sensor.{P}_lager_mat_siste_7_dager"
+
+
+async def test_statistics(hass, full_entry, freezer):  # noqa: F811
+    stats = full_entry.runtime_data.cooking.stats
+    assert state(hass, USES) == "0"
+    assert summary_line(stats.week(dt_util.utcnow())) is None
+    await warm_up(hass, freezer)
+    # Et feiltrykk teller ikke
+    await turn(hass, SWITCH, True)
+    await run(hass, freezer, 0.5)
+    await turn(hass, SWITCH, False)
+    assert stats.sessions == []
+    # God plass i 10 minutter, så 5 minutter med komfyren på for fullt
+    await turn(hass, SWITCH, True)
+    await run(hass, freezer, 10)
+    await run(hass, freezer, 5, HIGH)
+    await turn(hass, SWITCH, False)
+    await run(hass, freezer, 12)
+    # En gang til, uten at noe må vike
+    await turn(hass, SWITCH, True)
+    await set_minutes(hass, 30)  # ny tid er ikke en ny gang
+    await run(hass, freezer, 20)
+    await turn(hass, SWITCH, False)
+    await run(hass, freezer, 1.5)
+    assert state(hass, USES) == "2"
+    week = hass.states.get(USES).attributes["last_7_days"]
+    assert week["count"] == 2
+    assert week["needed"] == 1
+    assert week["automatic"] == 0
+    assert week["minutes"] == 35
+    assert week["average_minutes"] == 18
+    assert week["longest_minutes"] == 20
+    assert week["peak_w"] == HIGH
+    assert week["stove_kwh"] is None
+    for group in ("charger", "water", "heaters"):
+        assert 3 <= week[f"{group}_minutes"] <= 5
+    last = hass.states.get(USES).attributes["last"]
+    assert last["minutes"] == 20 and last["paused"] == []
+    # Ukesoppsummeringen
+    full_entry.runtime_data.load.send_summary()
+    await hass.async_block_till_done()
+    text = next(
+        m["message"]
+        for m in reversed(full_entry.messages)
+        if "Ukesoppsummering" in m["tittel"]
+    )
+    assert "Lager mat: 2 ganger, 35 min. Ventet: bil " in text
+    # Eldre enn 7 dager: ute av sensoren, fortsatt i 30 dager
+    later = dt_util.utcnow() + timedelta(days=8)
+    assert stats.days(later, 7)["count"] == 0
+    assert stats.days(later, 30)["count"] == 2
+
+
+async def test_statistics_with_stove(hass, stove_entry, freezer):
+    stats = stove_entry.runtime_data.cooking.stats
+    watts(hass, "sensor.komfyr", 3000)
+    await run(hass, freezer, 11)
+    # Én gang selv om Home Assistant starter på nytt midt i
+    assert await hass.config_entries.async_reload(stove_entry.entry_id)
+    await hass.async_block_till_done()
+    stats = stove_entry.runtime_data.cooking.stats
+    await run(hass, freezer, 10)
+    watts(hass, "sensor.komfyr", 0)
+    await run(hass, freezer, 21)
+    week = stats.days(dt_util.utcnow(), 7)
+    assert week["count"] == week["automatic"] == 1
+    assert 40 <= week["minutes"] <= 42
+    assert week["stove_kwh"] == pytest.approx(3.0 * 20 / 60, abs=0.1)
+    assert "(1 startet av komfyren)" in summary_line(week)
+
+
+async def test_statistics_when_time_ran_out_while_down(hass, full_entry, freezer):  # noqa: F811
+    await run(hass, freezer, 1)
+    await turn(hass, SWITCH, True)
+    await run(hass, freezer, 5)
+    assert await hass.config_entries.async_unload(full_entry.entry_id)
+    freezer.tick(timedelta(hours=5))
+    async_fire_time_changed(hass)
+    assert await hass.config_entries.async_setup(full_entry.entry_id)
+    await hass.async_block_till_done()
+    stats = full_entry.runtime_data.cooking.stats
+    assert stats.current is None
+    assert [s["seconds"] for s in stats.sessions] == [3600]

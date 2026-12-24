@@ -918,6 +918,9 @@
       },
       "stove_power": {
         "name": "Komfyr effekt"
+      },
+      "cooking_uses": {
+        "name": "Lager mat siste 7 dager"
       }
     },
     "binary_sensor": {

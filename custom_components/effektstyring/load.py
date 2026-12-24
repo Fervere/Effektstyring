@@ -108,6 +108,7 @@ from .const import (
     TRY_LOWER_KWH,
 )
 from .controller import _number
+from .cooking_stats import summary_line as cooking_line
 from .cost import CostTracker
 from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
@@ -830,6 +831,9 @@ class LoadController:
             )
             data["extra_on"] = data.get("extra_on", 0) + heater.extra_today
         text = summary_text(data, status.label if status else None, names)
+        cooking = self.rotation.cooking.stats.week(dt_util.utcnow())
+        if line := cooking_line(cooking):
+            text += f"\n{line}"
         self._event("summary", **self.stats.current)
         self._send("📊 Ukesoppsummering", text, kind="week")
 
@@ -1215,6 +1219,7 @@ class LoadController:
             self.reason = "manual"  # laderen lader som den selv vil
         if self.comfort.configured:
             await self.comfort.async_step(now, car_w)
+        self.rotation.cooking.track(now)
         if self.rotation.cooking.active:
             self.rotation.heater_list.request()  # følg komfyren, ikke hvert minutt
         self._notify()
