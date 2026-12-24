@@ -105,6 +105,7 @@ const REASONS = {
   sensor_fault: "Målefeil – stoppet",
   emergency: "Nødstopp",
   fire: "Brannalarm – stoppet",
+  cooking: "Pause mens dere lager mat",
   manual: "Styres ikke",
 };
 const WATER = {
@@ -124,6 +125,7 @@ const WATER = {
   full: "Full",
   extending: "Varmer ferdig etter blokken",
   checking: "Sjekker om den trenger varme",
+  cooking: "Pause mens dere lager mat",
   vacation: "Ferie (av)",
   vacation_boost: "Fyller før hjemkomst",
   manual: "Styres ikke (termostaten)",

@@ -17,13 +17,18 @@ from homeassistant.const import (
     UnitOfElectricCurrent,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import RotationConfigEntry
 from .const import (
+    COOKING_MAX,
+    COOKING_MIN,
+    COOKING_STEP,
     OPT_CAR_MAX,
+    OPT_COOKING_MINUTES,
     OPT_HEATER_RATED,
     OPT_HOUR_BUFFER,
     OPT_HOUR_LIMIT,
@@ -56,6 +61,7 @@ async def async_setup_entry(
         HeaterRatedNumber(hass, controller, entity_id)
         for entity_id in controller.heaters
     )
+    async_add_entities([CookingNumber(controller)])
     if not load.active:
         return
     items = [
@@ -213,4 +219,31 @@ class HeaterRatedNumber(RotationEntity, NumberEntity):
         rated = {**(entry.options.get(OPT_HEATER_RATED) or {}), self._heater_id: value}
         self.hass.config_entries.async_update_entry(
             entry, options={**entry.options, OPT_HEATER_RATED: rated}
+        )
+
+
+class CookingNumber(RotationEntity, NumberEntity):
+    """Hvor lenge «Lager mat» varer. Endres den underveis, flyttes slutten."""
+
+    _attr_translation_key = "cooking_minutes"
+    _attr_device_class = NumberDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_native_min_value = COOKING_MIN
+    _attr_native_max_value = COOKING_MAX
+    _attr_native_step = COOKING_STEP
+
+    def __init__(self, controller: RotationController) -> None:
+        """Opprett."""
+        super().__init__(controller, "number", "cooking_minutes", "lager_mat_tid")
+
+    @property
+    def native_value(self) -> float:
+        """Valgt tid."""
+        return float(self.controller.option(OPT_COOKING_MINUTES))
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Lagre."""
+        entry = self.controller.entry
+        self.hass.config_entries.async_update_entry(
+            entry, options={**entry.options, OPT_COOKING_MINUTES: value}
         )

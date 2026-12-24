@@ -1194,11 +1194,31 @@ async def test_no_hour_warning_early_month_without_history(
     monkeypatch.setattr(
         type(load.rotation), "hour_projected", property(lambda self: 6.0)
     )
-    freezer.move_to("2026-12-01 12:15:00+01:00")
+    freezer.move_to("2026-12-01 12:25:00+01:00")
     load._check_tariff(dt_util.utcnow())
     assert "⚠️ Timen gir nytt trinn" not in sent
     load._warned_hour = None
     load.last_month = {"month": "2026-11", "average": 3.0}  # trinn 2–5
+    load._check_tariff(dt_util.utcnow())
+    assert "⚠️ Timen gir nytt trinn" in sent
+
+
+async def test_hour_warning_waits_for_a_reliable_estimate(
+    hass, full_entry, freezer, monkeypatch
+):
+    """En topp tidlig i timen (koking) varsles ikke; den kan jevne seg ut."""
+    load = full_entry.runtime_data.load
+    load.daily_peaks = {}
+    load.last_month = {"month": "2026-11", "average": 3.0}
+    sent = []
+    load._send = lambda title, *a, **k: sent.append(title)
+    monkeypatch.setattr(
+        type(load.rotation), "hour_projected", property(lambda self: 6.0)
+    )
+    freezer.move_to("2026-12-01 12:19:50+01:00")
+    load._check_tariff(dt_util.utcnow())
+    assert "⚠️ Timen gir nytt trinn" not in sent
+    freezer.move_to("2026-12-01 12:20:00+01:00")
     load._check_tariff(dt_util.utcnow())
     assert "⚠️ Timen gir nytt trinn" in sent
 

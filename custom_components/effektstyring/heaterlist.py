@@ -510,6 +510,7 @@ class HeaterList:
         if r._lock.locked() or r._stopping.is_set():
             return
         now = dt_util.utcnow()
+        r.cooking.update()
         if r.fire:
             # Brannalarm: alle ovner av, også de som står «alltid på»
             burning = [e for e in r.heaters if self.is_powered(e)]
@@ -552,6 +553,13 @@ class HeaterList:
             if ids:
                 await self._set(ids, False, now, reason, hard=True)
                 forced_off.update(ids)
+        # Lager mat: på pause. Termostater med senk-styring senkes, ikke av.
+        cooking = [
+            h.entity_id for h in on if h.cooking_off and h.entity_id not in forced_off
+        ]
+        if cooking:
+            await self._set(cooking, False, now, "lager mat")
+            forced_off.update(cooking)
         if forced_off:
             blocked = blocked | forced_off
             on = [h for h in on if h.entity_id not in forced_off]
@@ -569,7 +577,8 @@ class HeaterList:
             return
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
-        self._learn(now)
+        if not r.cooking.active:
+            self._learn(now)  # kalde rom under pausen er ikke for lite effekt
         self._update_budget()
 
         candidates = [

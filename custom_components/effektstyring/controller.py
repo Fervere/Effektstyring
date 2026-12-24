@@ -96,6 +96,7 @@ from .const import (
     OPT_WARM_LIMIT,
     OPT_WATER_MODE,
 )
+from .cooking import Cooking
 from .cost import CostTracker
 from .energy import EnergyCounter
 from .floors import FloorAlternator, Peak
@@ -211,6 +212,7 @@ class Heater:
     on_seconds_today: float = 0.0  # tid på i dag (varmer)
     was_on: bool = False  # varmet ved forrige måling
     vacation_off: bool = False  # av mens dere er på ferie
+    cooking_off: bool = False  # på pause mens dere lager mat
     hot: bool = False  # av for brannfare (rommet over grensen)
     # Styring: «switch» (av og på) eller «setpoint» (senk settpunktet)
     control: str = "switch"
@@ -271,8 +273,8 @@ class Heater:
 
     @property
     def held_off(self) -> bool:
-        """Holdes av: dør eller vindu åpent, eller ferie."""
-        return self.paused or self.vacation_off or self.hot
+        """Holdes av: dør eller vindu åpent, ferie, brannfare eller matlaging."""
+        return self.paused or self.vacation_off or self.hot or self.cooking_off
 
     @property
     def max_power(self) -> float | None:
@@ -420,6 +422,7 @@ class RotationController:
         self.load: Any = None
         # Ovnene i én liste etter avvik
         self.heater_list = HeaterList(self)
+        self.cooking = Cooking(self)
         self._learners: dict[str, PowerLearner] = {}
 
         self._day = dt_util.now().date().isoformat()
@@ -481,6 +484,8 @@ class RotationController:
         )
         self.apply_rated()
         self.apply_control(initial=True)
+        self.cooking.schedule()
+        self.cooking.update()
         self.refresh()
 
     async def _handle_stop(self, _event: Event) -> None:
@@ -492,6 +497,7 @@ class RotationController:
     async def async_stop(self) -> None:
         """Fullfør pågående kommandoer, stopp lyttere og lagre."""
         self._stopping.set()
+        self.cooking.cancel()
         async with self._lock:
             pass
         for unsub in self._unsubs:
@@ -516,6 +522,7 @@ class RotationController:
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
+        self.cooking.restore(data.get("cooking"))
         self.floor_alt.restore(data.get("floor_alt"))
         self.ventilation.restore(data.get("ventilation"))
         heat = data.get("heat") or {}
@@ -657,6 +664,7 @@ class RotationController:
                 if h.cool_rate is not None or h.loss_k is not None
             },
             "vacation": self.vacation.as_dict(),
+            "cooking": self.cooking.as_dict(),
             "floor_alt": self.floor_alt.as_dict(),
             "ventilation": self.ventilation.as_dict(),
             "heat": {
@@ -675,6 +683,10 @@ class RotationController:
 
     def _save(self) -> None:
         self._store.async_delay_save(self._as_dict, 10)
+
+    def save_now(self) -> None:
+        """Lagre med en gang (det som må overleve en omstart)."""
+        self._store.async_delay_save(self._as_dict, 0)
 
     # ------------------------------------------------------------------ lyttere
 
@@ -2576,7 +2588,10 @@ class RotationController:
                 [
                     e
                     for e, h in self.heaters.items()
-                    if e not in blocked and h.mode != "off" and not h.paused
+                    if e not in blocked
+                    and h.mode != "off"
+                    and not h.paused
+                    and not h.cooking_off
                 ],
                 SERVICE_TURN_ON,
                 manual=True,
@@ -2596,7 +2611,8 @@ class RotationController:
                 "heater_mode", f"{name}: {text}", entity_id=entity_id
             )
         blocked = self.load.blocked_entities if self.load is not None else set()
-        if mode == "off" or (mode == "on" and entity_id not in blocked):
+        held = entity_id in blocked or heater.cooking_off
+        if mode == "off" or (mode == "on" and not held):
             service = SERVICE_TURN_ON if mode == "on" else SERVICE_TURN_OFF
             async with self._lock:
                 await self.async_command([entity_id], service)
@@ -2662,5 +2678,6 @@ class RotationController:
         """Ta i bruk nye innstillinger uten omstart."""
         self.apply_rated()
         self.apply_control()
+        self.cooking.options_updated()
         self.refresh()
         self.heater_list.request()

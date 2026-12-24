@@ -91,6 +91,7 @@ REASONS = [
     "vacation_boost",
     "extending",
     "checking",
+    "cooking",
     "manual",
 ]
 # Moduser som planlegger blokker, lærer varmetid og tar sjekkrunder
@@ -160,6 +161,7 @@ class WaterHeater:
         self._last_sample: datetime | None = None
         self._was_running = False
         self._finish_start: datetime | None = None
+        self._cooking = False  # slått av for matlaging
         self.yielding = False
         # Smart/spot: lært behov (sekunder varming per blokk), plan og økt
         self.needs: dict[str, list[float]] = {
@@ -398,6 +400,10 @@ class WaterHeater:
         rated = self.rated
         own = rated if on and self.running else (self.power or 0.0)
         room = allowed - (base - own)  # plass for berederen
+        if load.rotation.cooking.active:
+            await self._cooking_step(now, on, held)
+            return
+        self._cooking = False
         if await self._vacation_step(now, on, held, room, rated):
             return
         if await self._yield_to_car(now, on):
@@ -748,6 +754,18 @@ class WaterHeater:
         s = self.session
         if s is not None and not s["done"] and 0 < dt <= 300:
             s["blocked"] += dt
+
+    async def _cooking_step(self, now: datetime, on: bool, held: bool) -> None:
+        """Lager mat: av med en gang, også mens den varmer. Vannet holder varmen.
+
+        Slår noe annet den på igjen, skånes releet som ellers.
+        """
+        first, self._cooking = not self._cooking, True
+        self.reason = "cooking"
+        self._finish_start = None
+        self._count_blocked(now)
+        if on and (first or not held):
+            await self._set(False, now)
 
     async def _vacation_step(
         self, now: datetime, on: bool, held: bool, room: float, rated: float

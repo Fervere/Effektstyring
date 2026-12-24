@@ -141,6 +141,18 @@ Brannalarm og nødstopp over sikringen virker alltid. Statusen viser «Delvis p�
 Bryteren **Automatikk** nederst i Ovner-kortet slår listen av og på. Når den er av, vises **Alle på**, som slår på
 alle ovner unntatt de som er alltid av eller utkoblet av laststyringen.
 
+### Lager mat
+
+Slå på **Lager mat** (`switch.effektstyring_lager_mat`) når komfyren trenger plassen. Da settes bil, bereder og
+ovner på pause med en gang, og alt kommer tilbake av seg selv, én last om gangen, når tiden er ute eller du slår
+bryteren av.
+
+- **Tiden** velges med `number.effektstyring_lager_mat_tid` (15–180 minutter, standard 60). Endres den mens pausen går,
+  flyttes slutten. Slås bryteren på igjen, begynner tiden på nytt.
+- Rom som er kaldere enn kuldegrensen (**Grense for kaldt avvik**), og soverom der noen sover, varmes likevel.
+- Bare grupper der automatikken er på, settes på pause. Gulvvarme og varmepumpe røres ikke.
+- Pausen overlever omstart. Brannalarm og nødstopp over sikringen går foran.
+
 ### Varmtvannsbereder
 
 | | Med temperatursensor | Uten temperatursensor |
@@ -498,7 +510,8 @@ Strøm-fanen viser også **Timeforbruk** for i dag og i går: hver time som søy
 timen nå som estimat og streken for det timen tåler. De første tre døgnene i måneden viser kortet og Nå-kortet
 hvilket trinn du **ligger an til** (snittet av døgnene så langt), i tillegg til trinnet så langt.
 
-Du får varsel når timen ligger an til å gi nytt trinn (fra 10 minutter ut i timen), og når trinnet endres.
+Du får varsel når timen ligger an til å gi nytt trinn (fra 20 minutter ut i timen, så en
+kort topp tidlig i timen ikke varsles), og når trinnet endres.
 
 ### Klar til avreise
 
@@ -779,6 +792,8 @@ Under **Konfigurer på nytt → Ventilasjon** velger du viftetrinnet til aggrega
 | `number.effektstyring_lade_til` | Stopper ved dette batterinivået, starter igjen 2 % under |
 | `number.effektstyring_min_batteri` | Smart-modus lader uansett under dette batterinivået |
 | `button.effektstyring_gjenopprett_laster` | Koble inn alle trinn nå |
+| `switch.effektstyring_lager_mat` | Bil, bereder og ovner på pause mens dere lager mat. `until` er når den er over |
+| `number.effektstyring_lager_mat_tid` | Hvor lenge pausen varer (15–180 minutter) |
 | `switch.effektstyring_automatikk` | Automatikk for alle grupper: på når minst én står på, slår alle av eller på |
 | `switch.effektstyring_automatikk_ovner` | Automatikk for ovnene (listen og settpunktene) |
 | `switch.effektstyring_automatikk_gulvvarme` | Automatikk for gulvvarmen (bytte på, vente ved effekttopp) |

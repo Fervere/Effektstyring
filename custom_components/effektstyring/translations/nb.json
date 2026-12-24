@@ -783,7 +783,8 @@
           "full": "Ferdig ladet",
           "planned": "Lader etter plan",
           "fire": "Brannalarm",
-          "manual": "Styres ikke"
+          "manual": "Styres ikke",
+          "cooking": "Pause mens dere lager mat"
         }
       },
       "capacity_tier": {
@@ -819,7 +820,8 @@
           "vacation_boost": "Fyller før hjemkomst",
           "extending": "Varmer ferdig etter blokken",
           "checking": "Sjekker om den trenger varme",
-          "manual": "Styres ikke (termostaten)"
+          "manual": "Styres ikke (termostaten)",
+          "cooking": "Pause mens dere lager mat"
         }
       },
       "water_hours": {
@@ -966,6 +968,9 @@
       },
       "notify": {
         "name": "Varsler til TTS-soner"
+      },
+      "cooking": {
+        "name": "Lager mat"
       }
     },
     "select": {
@@ -1038,6 +1043,9 @@
       },
       "heater_rated": {
         "name": "Merkeeffekt {heater}"
+      },
+      "cooking_minutes": {
+        "name": "Lager mat tid"
       }
     },
     "time": {

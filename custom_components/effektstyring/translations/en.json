@@ -783,7 +783,8 @@
           "full": "Charged",
           "planned": "Charging to plan",
           "fire": "Fire alarm",
-          "manual": "Not controlled"
+          "manual": "Not controlled",
+          "cooking": "Paused while cooking"
         }
       },
       "capacity_tier": {
@@ -819,7 +820,8 @@
           "vacation_boost": "Filling before return",
           "extending": "Finishing after the block",
           "checking": "Checking if it needs heat",
-          "manual": "Not controlled (thermostat)"
+          "manual": "Not controlled (thermostat)",
+          "cooking": "Paused while cooking"
         }
       },
       "water_hours": {
@@ -966,6 +968,9 @@
       },
       "notify": {
         "name": "Notifications to TTS-soner"
+      },
+      "cooking": {
+        "name": "Cooking"
       }
     },
     "select": {
@@ -1038,6 +1043,9 @@
       },
       "heater_rated": {
         "name": "Rated power {heater}"
+      },
+      "cooking_minutes": {
+        "name": "Cooking duration"
       }
     },
     "time": {

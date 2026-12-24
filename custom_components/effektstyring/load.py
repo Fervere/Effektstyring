@@ -187,6 +187,10 @@ CAP_GAP = 2.0
 CAP_SHARE = 0.75
 CAP_HOLD = 900
 CAP_SOC = 90
+# Timen ligger an til nytt trinn: varsle tidligst så mange minutter ut i timen.
+# Estimatet regner med effekten akkurat nå resten av timen, så tidlig i timen gir
+# en kort topp (koking, dusj) et tall langt over det timen ender på.
+TIER_WARN_FROM = 20
 START_MARGIN_W = 500  # W ledig utover minste ladestrøm før bilen starter
 START_PAUSE = 300  # s etter et stopp for lite plass før bilen starter igjen
 YIELD_ON = 60  # s bilen må være begrenset før ovnene gir fra seg plass
@@ -213,6 +217,7 @@ REASONS = [
     "sensor_fault",
     "emergency",
     "fire",
+    "cooking",
     "manual",
 ]
 
@@ -1649,6 +1654,8 @@ class LoadController:
         if self.water.configured and entity_id == self.water.entity_id:
             return not rotation.auto("water")
         heater = rotation.heaters.get(entity_id)
+        if rotation.cooking.holds(entity_id):
+            return False  # listen slår den på når pausen er over
         if heater is None or heater.mode == "on":
             return True
         return not (
@@ -1669,6 +1676,9 @@ class LoadController:
         rotation = self.rotation
         for entity_id in self.label_entities(level):
             heater = rotation.heaters.get(entity_id)
+            if rotation.cooking.holds(entity_id):
+                entities.discard(entity_id)
+                continue
             if heater is None or heater.mode == "on":
                 continue
             if heater.mode == "off" or (
@@ -1764,6 +1774,8 @@ class LoadController:
         planned = self._plan_rule() if mode == "plan" else None
         if self._state(self.charger_status) == "disconnected":
             return 0, "disconnected"
+        if self.rotation.cooking.active:
+            return 0, "cooking"
         soc_now = _number(self._state(self.soc_source))
         target_soc = float(self.option(OPT_TARGET_SOC))
         if soc_now is not None and target_soc < 100:
@@ -2951,7 +2963,7 @@ class LoadController:
             and projected is not None
             and projected > status.hour_allows
             and self._warned_hour != hour_key
-            and dt_util.as_local(now).minute >= 10
+            and dt_util.as_local(now).minute >= TIER_WARN_FROM
         ):
             self._warned_hour = hour_key
             over = projected - status.hour_allows

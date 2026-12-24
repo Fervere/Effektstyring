@@ -168,6 +168,9 @@
       },
       "heater_rated": {
         "default": "mdi:flash"
+      },
+      "cooking_minutes": {
+        "default": "mdi:timer-outline"
       }
     },
     "binary_sensor": {
@@ -196,6 +199,9 @@
         "state": {
           "off": "mdi:bullhorn-outline"
         }
+      },
+      "cooking": {
+        "default": "mdi:stove"
       }
     },
     "select": {
