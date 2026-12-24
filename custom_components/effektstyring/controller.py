@@ -836,6 +836,8 @@ class RotationController:
         self._check_fire(now)
         for heater in self.heaters.values():
             self._update_heater(heater, now)
+        if self.load is not None:
+            self.cooking.check_stove(now)
         self._notify()
 
     # ------------------------------------------------------------------ målinger
@@ -1218,6 +1220,11 @@ class RotationController:
             source = max(sensors, key=lambda s: self._power_of(s) or 0.0)
             out[key] = (source, self._device_name(source))
         return out
+
+    @property
+    def has_stove(self) -> bool:
+        """Komfyr, platetopp eller stekeovn er valgt."""
+        return bool(self.data.get(CONF_STOVE) or self.data.get(CONF_STOVE_DEVICES))
 
     @property
     def stove_power(self) -> float | None:

@@ -5,8 +5,8 @@ tåler, minus en reserve til komfyren og det resten av huset bruker, er det bil,
 bereder og ovner får dele. Bilen får det som er til overs, berederen og ovnene
 tas ut etter tur når det ikke rekker, og kommer tilbake når det er plass.
 
-Gjelder bare gruppene automatikken styrer. Det varer i en valgt tid og overlever
-omstart. Rom som blir for kalde, og soverom der noen sover, varmes som vanlig.
+Gjelder bare gruppene automatikken styrer. Det varer i en valgt tid, eller så
+lenge komfyren er på når den måles og får starte det selv. Overlever omstart. Rom som blir for kalde, og soverom der noen sover, varmes som vanlig.
 """
 
 from __future__ import annotations
@@ -21,7 +21,13 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
-from .const import COOKING_MAX, COOKING_MIN, OPT_COOKING_MINUTES, OPT_WATER_ORDER
+from .const import (
+    COOKING_MAX,
+    COOKING_MIN,
+    OPT_COOKING_AUTO,
+    OPT_COOKING_MINUTES,
+    OPT_WATER_ORDER,
+)
 
 if TYPE_CHECKING:
     from .controller import Heater, RotationController
@@ -35,6 +41,15 @@ PEAK_WINDOW = timedelta(minutes=10)
 # en last nettopp er slått av og husets måler ikke har fått det med seg ennå
 SETTLE = timedelta(seconds=30)
 STALE = timedelta(minutes=2)
+# Automatisk start: komfyren er på når den trekker så mye, så lenge i strekk.
+# Klokke, viftedrift og hvilestrøm ligger langt under
+STOVE_ON_W = 300.0
+STOVE_ON_FOR = timedelta(seconds=30)
+# Ferdig når den har vært av så lenge: stekeovnens termostat slår av i minutter
+STOVE_OFF_FOR = timedelta(minutes=20)
+STOVE_OFF_SHOW = timedelta(minutes=5)  # vis slutten først når den trolig er av
+# Aldri lenger enn dette: måleren kan ha hengt seg opp
+AUTO_MAX = timedelta(hours=8)
 
 
 class Cooking:
@@ -49,6 +64,10 @@ class Cooking:
         self.released: set[str] = set()
         self.waiting: set[str] = set()  # ovner som er av for å gi plass
         self._unsub: Callable[[], None] | None = None
+        self.automatic = False  # startet av komfyren: varer til den er av
+        self.blocked = False  # avsluttet for hånd: ikke start igjen før den er av
+        self._stove_on: datetime | None = None
+        self._stove_off: datetime | None = None
         self._raw: deque[tuple[datetime, float]] = deque()
         self._peaks: deque[tuple[datetime, float]] = deque()
 
@@ -61,7 +80,14 @@ class Cooking:
     @property
     def active(self) -> bool:
         """I gang nå."""
-        return self.until is not None and dt_util.utcnow() < self.until
+        if self.until is None:
+            return self.automatic
+        return dt_util.utcnow() < self.until
+
+    @property
+    def auto_enabled(self) -> bool:
+        """Komfyren måles, og får starte det selv."""
+        return self.rotation.has_stove and bool(self.rotation.option(OPT_COOKING_AUTO))
 
     # ------------------------------------------------------------------ plass
 
@@ -180,6 +206,7 @@ class Cooking:
     @callback
     def start(self) -> None:
         """Start, eller begynn tiden på nytt hvis den alt går."""
+        self.automatic = self.blocked = False
         self.started = dt_util.utcnow()
         self.until = self.started + self.length
         self.released.clear()
@@ -187,11 +214,30 @@ class Cooking:
         self._changed()
 
     @callback
+    def _start_auto(self) -> None:
+        """Komfyren er på: hold av plass til den er av."""
+        self.automatic = True
+        self.started = dt_util.utcnow()
+        self.until = None
+        if self.rotation.load is not None:
+            self.rotation.load.timeline.add("auto", "Lager mat: komfyren er på")
+        self._changed()
+
+    @callback
+    def end(self) -> None:
+        """Avsluttet for hånd: komfyren starter det ikke igjen før den har vært av."""
+        self.blocked = self.auto_enabled and self._stove_on is not None
+        if self.automatic:
+            self.blocked = True
+        self.stop()
+
+    @callback
     def stop(self) -> None:
         """Avslutt. Alt kommer tilbake på vanlig måte, én last om gangen."""
-        if self.until is None:
+        if self.started is None:
             return
         self.started = self.until = None
+        self.automatic = False
         self.released.clear()
         self.waiting.clear()
         if self.rotation.load is not None:
@@ -201,8 +247,9 @@ class Cooking:
     @callback
     def options_updated(self) -> None:
         """Ny lengde underveis: slutten flyttes."""
-        if self.started is None or not self.active:
-            return
+        self.check_stove(dt_util.utcnow())
+        if self.started is None or self.automatic or not self.active:
+            return  # startet av komfyren: varer til den er av, uansett valgt tid
         until = self.started + self.length
         if until == self.until:
             return
@@ -248,26 +295,80 @@ class Cooking:
     @callback
     def _expired(self, _now: datetime) -> None:
         self._unsub = None
+        if not self.automatic and self.auto_enabled and self._stove_on is not None:
+            self._start_auto()  # tiden er ute, men komfyren er fortsatt på
+            return
         self.stop()
+
+    # ------------------------------------------------------------------ komfyren
+
+    @callback
+    def check_stove(self, now: datetime) -> None:
+        """Start når komfyren slås på, og avslutt når den har vært av en stund."""
+        if not self.auto_enabled:
+            self._stove_on = self._stove_off = None
+            self.blocked = False
+            if self.automatic:
+                self.stop()
+            return
+        power = self.rotation.stove_power
+        if power is not None and power >= STOVE_ON_W:
+            self._stove_off = None
+            self._stove_on = self._stove_on or now
+        else:  # også når måleren ikke svarer: ikke heng igjen
+            self._stove_on = None
+            self._stove_off = self._stove_off or now
+        off_for = now - self._stove_off if self._stove_off else timedelta(0)
+        if off_for >= STOVE_OFF_FOR:
+            self.blocked = False
+        if self.automatic:
+            self._follow_stove(now, off_for)
+        elif (
+            not self.active
+            and not self.blocked
+            and not self.rotation.fire
+            and self._stove_on is not None
+            and now - self._stove_on >= STOVE_ON_FOR
+        ):
+            self._start_auto()
+
+    def _follow_stove(self, now: datetime, off_for: timedelta) -> None:
+        if self.started is not None and now - self.started >= AUTO_MAX:
+            self.end()
+        elif off_for >= STOVE_OFF_FOR:
+            self.stop()
+        elif self._stove_on is not None and self.until is not None:
+            self.until = None  # på igjen
+            self._changed()
+        elif self.until is None and off_for >= STOVE_OFF_SHOW and self._stove_off:
+            self.until = self._stove_off + STOVE_OFF_FOR
+            self._changed()
 
     # ------------------------------------------------------------------ lagring
 
     def as_dict(self) -> dict[str, Any]:
         """Til lagring."""
-        if self.started is None or self.until is None:
-            return {}
+        if self.started is None:
+            return {"blocked": True} if self.blocked else {}
         return {
             "started": self.started.isoformat(),
-            "until": self.until.isoformat(),
+            "until": self.until.isoformat() if self.until else None,
+            "automatic": self.automatic,
             "released": sorted(self.released),
         }
 
     def restore(self, data: dict[str, Any] | None) -> None:
         """Fortsetter etter omstart, hvis tiden ikke gikk ut imens."""
         data = data or {}
+        self.blocked = bool(data.get("blocked"))
+        automatic = bool(data.get("automatic"))
         started = dt_util.parse_datetime(str(data.get("started") or ""))
         until = dt_util.parse_datetime(str(data.get("until") or ""))
-        if started is None or until is None or until <= dt_util.utcnow():
+        if started is None or (until is None and not automatic):
             return
-        self.started, self.until = dt_util.as_utc(started), dt_util.as_utc(until)
+        if until is not None and until <= dt_util.utcnow():
+            return
+        self.started = dt_util.as_utc(started)
+        self.until = dt_util.as_utc(until) if until else None
+        self.automatic = automatic
         self.released = set(data.get("released") or [])

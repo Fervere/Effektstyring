@@ -181,8 +181,9 @@ EVENT_DEVIATION = f"{DOMAIN}_deviation"
 CONF_STOVE = "stove_power"
 CONF_STOVE_DEVICES = "stove_devices"
 OPT_COOKING_MINUTES = "cooking_minutes"  # hvor lenge det holdes av plass
+OPT_COOKING_AUTO = "cooking_auto"  # komfyren starter «Lager mat» selv
 COOKING_MIN, COOKING_MAX, COOKING_STEP = 15, 180, 15
-DEFAULTS.update({OPT_COOKING_MINUTES: 60.0})
+DEFAULTS.update({OPT_COOKING_MINUTES: 60.0, OPT_COOKING_AUTO: False})
 
 # ------------------------------------------------------------- bereder
 CONF_WATER_HEATER = "water_heater"

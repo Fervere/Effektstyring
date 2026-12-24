@@ -982,6 +982,9 @@
       },
       "cooking": {
         "name": "Cooking"
+      },
+      "cooking_auto": {
+        "name": "Cooking automatically"
       }
     },
     "select": {

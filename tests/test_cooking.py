@@ -397,3 +397,128 @@ async def test_stove_from_device(hass, full_entry, freezer):  # noqa: F811
     # Enheten er slettet: ukjent, uten feil
     await reconfigure(hass, full_entry, stove_power=[], stove_devices=["borte"])
     assert state(hass, STOVE) == "unknown"
+
+
+# ---------------------------------------------------------------- automatisk start
+
+AUTO = f"switch.{P}_lager_mat_automatisk"
+
+
+@pytest.fixture
+async def stove_entry(hass, full_entry, easee, freezer):  # noqa: F811
+    """Komfyren måles og får starte «Lager mat» selv."""
+    watts(hass, "sensor.komfyr", 0)
+    await reconfigure(hass, full_entry, stove_power=["sensor.komfyr"])
+    assert state(hass, AUTO) == "off"
+    await turn(hass, AUTO, True)
+    await run(hass, freezer, 1)
+    return full_entry
+
+
+async def test_no_auto_switch_without_a_stove(hass, full_entry):  # noqa: F811
+    assert hass.states.get(AUTO) is None
+
+
+async def test_stove_starts_nothing_unless_enabled(hass, stove_entry, freezer):
+    await turn(hass, AUTO, False)
+    watts(hass, "sensor.komfyr", 3000)
+    await run(hass, freezer, 5)
+    assert state(hass, SWITCH) == "off"
+
+
+async def test_stove_starts_and_ends_it(hass, stove_entry, freezer):
+    # Hvilestrøm, og et kort blaff: ingenting
+    watts(hass, "sensor.komfyr", 40)
+    await run(hass, freezer, 3)
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 1 / 6)
+    watts(hass, "sensor.komfyr", 0)
+    await run(hass, freezer, 1)
+    assert state(hass, SWITCH) == "off"
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 1)
+    assert state(hass, SWITCH) == "on"
+    assert attr(hass, "automatic") is True
+    assert attr(hass, "until") is None
+    # Lenger enn valgt tid, med en termostat som slår av og på
+    for _ in range(9):
+        watts(hass, "sensor.komfyr", 0)
+        await run(hass, freezer, 4)
+        assert attr(hass, "until") is None
+        watts(hass, "sensor.komfyr", 2000)
+        await run(hass, freezer, 4)
+    assert state(hass, SWITCH) == "on"
+    # Av: slutten vises etter litt, og går tilbake hvis komfyren slås på igjen
+    watts(hass, "sensor.komfyr", 0)
+    await run(hass, freezer, 6)
+    left = attr(hass, "until") - dt_util.utcnow()
+    assert timedelta(minutes=13) < left < timedelta(minutes=15)
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 1)
+    assert attr(hass, "until") is None
+    watts(hass, "sensor.komfyr", 0)
+    await run(hass, freezer, 19)
+    assert state(hass, SWITCH) == "on"
+    await run(hass, freezer, 2)
+    assert state(hass, SWITCH) == "off"
+    assert attr(hass, "automatic") is False
+
+
+async def test_ended_by_hand_stays_off_until_the_stove_has_been_off(
+    hass, stove_entry, freezer
+):
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 1)
+    await turn(hass, SWITCH, False)
+    await run(hass, freezer, 10)
+    assert state(hass, SWITCH) == "off"
+    # Også etter omstart
+    assert await hass.config_entries.async_reload(stove_entry.entry_id)
+    await hass.async_block_till_done()
+    await run(hass, freezer, 3)
+    assert state(hass, SWITCH) == "off"
+    watts(hass, "sensor.komfyr", 0)
+    await run(hass, freezer, 21)
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 1)
+    assert state(hass, SWITCH) == "on"
+
+
+async def test_chosen_time_does_not_end_it_while_the_stove_is_on(
+    hass, stove_entry, freezer
+):
+    await set_minutes(hass, 15)
+    await turn(hass, SWITCH, True)
+    assert attr(hass, "automatic") is False
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 16)
+    assert state(hass, SWITCH) == "on"
+    assert attr(hass, "automatic") is True
+    # Tiden på skjermen gjelder ikke nå
+    await set_minutes(hass, 30)
+    assert attr(hass, "until") is None
+    await turn(hass, AUTO, False)
+    assert state(hass, SWITCH) == "off"
+
+
+async def test_automatic_survives_restart_and_lost_meter(hass, stove_entry, freezer):
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 1)
+    assert await hass.config_entries.async_reload(stove_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, SWITCH) == "on"
+    assert attr(hass, "automatic") is True
+    await run(hass, freezer, 5)
+    assert state(hass, SWITCH) == "on"
+    hass.states.async_set("sensor.komfyr", "unavailable")
+    await run(hass, freezer, 21)
+    assert state(hass, SWITCH) == "off"
+
+
+async def test_automatic_has_a_limit(hass, stove_entry, freezer):
+    """En måler som henger på samme tall skal ikke holde av plass for alltid."""
+    watts(hass, "sensor.komfyr", 2000)
+    await run(hass, freezer, 1)
+    stove_entry.runtime_data.cooking.started -= timedelta(hours=8)
+    await run(hass, freezer, 3)
+    assert state(hass, SWITCH) == "off"

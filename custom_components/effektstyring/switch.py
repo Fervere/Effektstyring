@@ -15,6 +15,7 @@ from .const import (
     DOMAIN,
     GROUPS,
     OPT_COMFORT,
+    OPT_COOKING_AUTO,
     OPT_NOTIFY_ENABLED,
     OPT_SETBACK,
     OPT_WATER_YIELD,
@@ -36,6 +37,12 @@ async def async_setup_entry(
         CookingSwitch(controller),
         OptionSwitch(controller, "notify", "varsler_til_tts_soner", OPT_NOTIFY_ENABLED),
     ]
+    if controller.has_stove:
+        entities.append(
+            OptionSwitch(
+                controller, "cooking_auto", "lager_mat_automatisk", OPT_COOKING_AUTO
+            )
+        )
     present = controller.present_groups
     entities.extend(GroupSwitch(controller, g) for g in GROUPS if g in present)
     load = controller.load
@@ -206,6 +213,8 @@ class CookingSwitch(RotationEntity, SwitchEntity):
         return {
             "until": cooking.until if active else None,
             "paused": cooking.paused,
+            # Startet av komfyren: varer til den er av (da er «until» tom til den er det)
+            "automatic": cooking.automatic,
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -218,4 +227,4 @@ class CookingSwitch(RotationEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Avslutt nå."""
-        self.controller.cooking.stop()
+        self.controller.cooking.end()

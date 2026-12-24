@@ -982,6 +982,9 @@
       },
       "cooking": {
         "name": "Lager mat"
+      },
+      "cooking_auto": {
+        "name": "Lager mat automatisk"
       }
     },
     "select": {

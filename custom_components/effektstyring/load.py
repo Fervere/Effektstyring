@@ -1045,6 +1045,7 @@ class LoadController:
         self._track_day_max(now, amps, house)
         self.car_w = car_w
         self.rotation.cooking.sample(now, base)
+        self.rotation.cooking.check_stove(now)
         self._count(now, car_w)
 
         # Nød: godt over sikringen (strøm eller effekt delt på spenning), eller

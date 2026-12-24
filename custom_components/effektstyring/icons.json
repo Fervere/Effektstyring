@@ -205,6 +205,9 @@
       },
       "cooking": {
         "default": "mdi:stove"
+      },
+      "cooking_auto": {
+        "default": "mdi:stove"
       }
     },
     "select": {
