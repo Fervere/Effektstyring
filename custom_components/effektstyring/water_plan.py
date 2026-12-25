@@ -8,7 +8,7 @@ Rene funksjoner uten Home Assistant, så de er lette å teste:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -22,11 +22,13 @@ def profile(
     exclude: str | tuple[str, ...] = "water",
     days: int = 14,
     workday: bool | None = None,
+    workdays: dict[date, bool] | None = None,
 ) -> dict[int, float]:
     """Snitt kWh per klokketime (lokal tid) uten berederen, siste døgn.
 
-    workday: bare hverdager (True), bare helg (False) eller alle (None). Faller
-    tilbake til alle døgn når det er for lite data for typen.
+    workday: bare arbeidsdager (True), bare fridager (False) eller alle (None).
+    Faller tilbake til alle døgn når det er for lite data for typen.
+    workdays: arbeidsdagene fra kalenderen (helligdager), ellers mandag–fredag.
     """
     since = now - timedelta(days=days)
     sums: dict[int, list[float]] = {}
@@ -35,8 +37,10 @@ def profile(
         if start is None or start < since or start >= now - timedelta(hours=1):
             continue
         local = dt_util.as_local(start)
-        if workday is not None and (local.weekday() < 5) != workday:
-            continue
+        if workday is not None:
+            day = local.date()
+            if (workdays or {}).get(day, day.weekday() < 5) != workday:
+                continue
         keys = (exclude,) if isinstance(exclude, str) else exclude
         house = values.get("house", 0.0) - sum(values.get(k, 0.0) for k in keys)
         sums.setdefault(local.hour, []).append(max(0.0, house))

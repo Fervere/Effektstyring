@@ -127,6 +127,10 @@ LEGACY_NOTIFY_OPTIONS = (
     "notify_sticky",
 )
 
+# Timen ligger an til å gå over grensen: vurderes tidligst så mange minutter ut i
+# timen. Estimatet regner med effekten akkurat nå resten av timen, så tidlig i
+# timen gir en kort topp (koking, dusj) et tall langt over det timen ender på.
+TIER_WARN_FROM = 20
 DEFAULT_FUSE = 50
 NOMINAL_VOLTAGE = 230.0
 CHARGE_MODES = ["off", "smart", "plan", "on"]

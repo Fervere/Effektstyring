@@ -398,6 +398,8 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Turer:** legg inn avreise og hjemkomst på fanen, eller la kalenderen gjøre det: hendelser med nøkkelordet
   (standard «ferie») i tittelen blir turer av seg selv. Heldagshendelser får avreise kl. 10 første dag og hjemkomst
   kl. 12 siste dag (endres under Innstillinger → Ferie). Sett hjemkomst til det tidligste dere kan komme.
+  Endres hendelsen mens dere er borte, følger hjemkomsten med. En tur som er avsluttet eller slettet, kommer ikke
+  tilbake selv om hendelsen fortsatt ligger i kalenderen.
 - **Termostater:** ovnene i listen er med, og ekstra termostater (f.eks. gulvvarme på badene) legges til under
   Konfigurer på nytt → **Ferie**. Per termostat velger du type (ovn eller gulvvarme), hva som skjer (senk, av eller
   ikke endre) og bortetemperatur (standard 16° for ovner, 20° for gulvvarme).
@@ -408,6 +410,10 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
   varmes gjennom listen innenfor effektgrensen, så hjemkomsten ikke gir ny topp.
 - **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien. Ser Proximity at dere er på vei
   hjem, regnes hjemkomsten ut fra avstanden og oppvarmingen starter i tide.
+  Snur dere (ikke på vei hjem på 30 minutter), gjelder den planlagte hjemkomsten igjen.
+- **Svarer ikke en termostat** når temperaturen skal settes tilbake, prøves den hvert minutt til den svarer.
+- **Komfortplan og nattsenk** venter mens ferien har senket varmepumpen. Den får temperaturen planen sier når
+  ferien er over.
 - **Bereder:** «Av, varm før hjemkomst» står av og fylles helt før dere kommer hjem (standard 6 timer før), og
   varmes helt opp hver 7. dag mot legionella. «Som vanlig» lar den være.
 - **Borte nå:** knappen på fanen, eller `switch.effektstyring_ferie`, for turer som ikke er planlagt.
@@ -833,6 +839,7 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | `sensor.effektstyring_tillatt_effekt` / `_ledig_effekt` | Grensen nå og hvor mye som er ledig |
 | `sensor.effektstyring_laststyring_trinn` | 0, 1 (lav ute) eller 2 (lav og medium ute) |
 | `binary_sensor.effektstyring_laststyring_aktiv` | Laster ute eller bilen strupet |
+| `binary_sensor.effektstyring_effekttopp_fare` | Timen ligger an til å gå over grensen laststyringen bruker. Tidligst 20 minutter ut i timen, og når det har vart i ett minutt |
 | `binary_sensor.effektstyring_malefeil` | Måleren svarer ikke |
 | `sensor.effektstyring_ladestrom` / `_ladestatus` | Satt ladestrøm og hvorfor |
 | `sensor.effektstyring_kapasitetsledd` | Snitt av månedens tre høyeste timer (ulike døgn). Kan brukes i stedet for `sensor.average_peak_hour_energy` i nettleie-templaten din. |

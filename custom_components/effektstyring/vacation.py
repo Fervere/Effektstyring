@@ -55,6 +55,7 @@ MARGIN_H = 0.5
 COOL_DROP = 1.0  # grader gulvvarmen får falle før avreise
 HOME_END = 600  # s hjemme før ferien avsluttes
 TOWARDS_FOR = 600  # s på vei hjem før det regnes
+LOST_AFTER = 1800  # s uten å være på vei hjem før ankomsten glemmes
 CAR_KMH = 70.0
 CALENDAR_EVERY = 1800  # s
 CALENDAR_DAYS = 90
@@ -63,6 +64,9 @@ WATER_FULL_IDLE = 180  # s uten strømtrekk etter varming: full
 WATER_BOOST_MAX = 4 * 3600
 REACHED = 0.3  # grader under settpunkt regnes som varmt
 KEEP_HISTORY = 20
+KEEP_DONE = timedelta(days=1)
+# Ferdige turer fra kalenderen: hendelsen kan vare lenger enn turen gjorde
+KEEP_DONE_CALENDAR = timedelta(days=CALENDAR_DAYS)
 
 
 def _hhmm(value: Any, default: str) -> time:
@@ -138,6 +142,11 @@ class Vacation:
         self._home_since: datetime | None = None
         self._towards_since: datetime | None = None
         self.eta: datetime | None = None
+        self._approach = False  # har vært på vei hjem i denne turen
+        self._lost_since: datetime | None = None  # ikke på vei hjem lenger
+        # Varmet opp igjen for turen: {entitet: {"trip", "eta"}}. Senkes ikke på nytt
+        self._raised: dict[str, dict[str, Any]] = {}
+        self._retry_logged: set[str] = set()
         self._busy = False
 
     # ------------------------------------------------------------------ oppsett
@@ -241,7 +250,12 @@ class Vacation:
 
     def delete_trip(self, trip_id: str) -> None:
         """Fjern en tur (pågår den, settes alt tilbake)."""
-        self.trips = [t for t in self.trips if t.id != trip_id]
+        for trip in self.trips:
+            if trip.id == trip_id and trip.source == "calendar":
+                # Husk den: hendelsen ligger fortsatt i kalenderen, og turen
+                # ville kommet tilbake neste gang kalenderen leses
+                trip.done = True
+        self.trips = [t for t in self.trips if t.id != trip_id or t.done]
         self.rotation._save()
 
     def active(self, now: datetime) -> Trip | None:
@@ -337,6 +351,10 @@ class Vacation:
         for trip in self.trips:
             if trip.source != "calendar" or trip.done:
                 keep.append(trip)
+                if trip.source == "calendar":
+                    # Avsluttet (hjemme før, slått av eller slettet): hendelsen
+                    # skal ikke bli en ny tur
+                    found.pop(trip.uid or "", None)
                 continue
             item = found.pop(trip.uid or "", None)
             if item is None and trip.start > now:
@@ -344,6 +362,9 @@ class Vacation:
                 continue
             if item is not None and trip.start > now:
                 trip.name, trip.start, trip.end = item
+            elif item is not None and trip.end != item[2]:
+                trip.end = item[2]  # pågår: forlenget eller kortet ned
+                changed = True
             keep.append(trip)
         for uid, (summary, start, end) in found.items():
             if end > now:
@@ -500,15 +521,18 @@ class Vacation:
 
     def _done_for(self, entity_id: str, trip: Trip) -> bool:
         """Allerede satt opp igjen for denne turen (ikke senk på nytt)."""
-        ep = self._episodes.get(entity_id)
-        return bool(ep and ep.get("trip") == trip.id and ep["kind"] == "heat")
+        return (self._raised.get(entity_id) or {}).get("trip") == trip.id
 
     async def _apply(self, entity_id: str, dev: dict[str, Any], now: datetime) -> None:
         state = self.rotation.hass.states.get(entity_id)
         if state is None or state.state in ("unavailable", "unknown"):
             return
+        load = self.rotation.load
+        comfort = load.comfort if load is not None else None
+        # Senket av nattsenk nå: husk det vanlige settpunktet, ikke det senkede
+        normal = comfort.base.get(entity_id) if comfort is not None else None
         memory = {
-            "setpoint": self._setpoint(entity_id),
+            "setpoint": normal if normal is not None else self._setpoint(entity_id),
             "hvac": state.state,
             "since": now.isoformat(),
             "action": dev["action"],
@@ -535,6 +559,8 @@ class Vacation:
             _LOGGER.warning("Ferie: kunne ikke endre %s: %s", entity_id, err)
             return
         self.applied[entity_id] = memory
+        if comfort is not None:
+            comfort.release(entity_id)
         temp = self._temp(entity_id)
         if temp is not None:
             self._episodes[entity_id] = {
@@ -549,10 +575,22 @@ class Vacation:
         self.rotation._save()
 
     async def _restore(self, entity_id: str, now: datetime, reason: str) -> None:
-        memory = self.applied.pop(entity_id, None)
+        memory = self.applied.get(entity_id)
         if memory is None:
             return
         heater = self.rotation.heaters.get(entity_id)
+        state = self.rotation.hass.states.get(entity_id)
+        if state is None and entity_id not in self.entities():
+            self.applied.pop(entity_id)  # fjernet fra oppsettet og Home Assistant
+            return
+        if state is None or state.state in ("unavailable", "unknown"):
+            # Svarer ikke: Home Assistant hopper over kallet uten feil, og
+            # rommet ble stående på bortetemperaturen. Prøv igjen hvert minutt.
+            if heater is not None and memory.get("action") == "off":
+                heater.vacation_off = False
+            self._log_retry(entity_id, "svarer ikke")
+            return
+        self.applied.pop(entity_id)
         try:
             if memory.get("action") == "off":
                 if heater is not None:
@@ -571,8 +609,13 @@ class Vacation:
                     {ATTR_ENTITY_ID: entity_id, "temperature": memory["setpoint"]},
                 )
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Ferie: kunne ikke sette tilbake %s: %s", entity_id, err)
+            self.applied[entity_id] = memory
+            self._log_retry(entity_id, str(err))
+            return
+        self._retry_logged.discard(entity_id)
         trip = self.active(now)
+        if trip is not None:
+            self._raised[entity_id] = {"trip": trip.id, "eta": self.eta is not None}
         temp = self._temp(entity_id)
         if temp is not None and memory.get("setpoint") is not None:
             self._episodes[entity_id] = {
@@ -589,6 +632,16 @@ class Vacation:
             entity_id, True, f"Ferie: {self.name(entity_id)} {reason}", "heater_on"
         )
         self.rotation._save()
+
+    def _log_retry(self, entity_id: str, why: str) -> None:
+        """Én linje i loggen, ikke hvert minutt."""
+        if entity_id not in self._retry_logged:
+            self._retry_logged.add(entity_id)
+            _LOGGER.warning(
+                "Ferie: kunne ikke sette tilbake %s (%s). Prøver igjen hvert minutt",
+                entity_id,
+                why,
+            )
 
     async def _restore_all(self, now: datetime, reason: str) -> None:
         for entity_id in list(self.applied):
@@ -633,7 +686,10 @@ class Vacation:
         trip = self.active(now)
         if not sensors or trip is None or trip.start > now:
             self._towards_since = None
-            self.eta = None
+            if self.eta is None:
+                self._approach = False
+                self._lost_since = None
+            self.eta = None  # ankomsten er passert, eller turen er over
             return
         best: float | None = None
         towards = False
@@ -660,13 +716,25 @@ class Vacation:
                 best = km if best is None else min(best, km)
         if not towards or best is None:
             self._towards_since = None
+            if self._approach:
+                self._lost_since = self._lost_since or now
+                if (now - self._lost_since).total_seconds() >= LOST_AFTER:
+                    # Snudde, eller var ikke på vei hjem likevel: planen gjelder
+                    self._approach = False
+                    self._lost_since = None
+                    self.eta = None
+                    self._raised = {
+                        k: v for k, v in self._raised.items() if not v.get("eta")
+                    }
             return
+        self._lost_since = None
         self._towards_since = self._towards_since or now
         if (now - self._towards_since).total_seconds() < TOWARDS_FOR:
             return
         eta = now + timedelta(hours=best / CAR_KMH)
         if trip.end is None or eta < trip.end:
             self.eta = eta
+            self._approach = True
 
     # ------------------------------------------------------------------ læring
 
@@ -780,7 +848,9 @@ class Vacation:
         from .forecast import _workday, hour_profile  # noqa: PLC0415
 
         hourly = self.rotation.cost.hourly
-        profile = hour_profile(hourly, dt_util.as_local(start).date())
+        profile = hour_profile(
+            hourly, dt_util.as_local(start).date(), self.rotation.workdays
+        )
         if not profile.get(True):
             return None, None
         expected = actual = 0.0
@@ -818,10 +888,11 @@ class Vacation:
             return "boost"
         end = self._end(trip)
         before = timedelta(hours=float(self.option(OPT_VAC_WATER_ON)))
-        last = dt_util.parse_datetime(
-            str(self.water.get("last_full") or trip.start.isoformat())
-        )
-        legionella = last is not None and now - last >= timedelta(days=LEGIONELLA_DAYS)
+        # Regnes fra avreise: et tidspunkt fra forrige ferie fylte ellers tanken
+        # med en gang dere dro
+        last = dt_util.parse_datetime(str(self.water.get("last_full") or ""))
+        last = max(last, trip.start) if last is not None else trip.start
+        legionella = now - last >= timedelta(days=LEGIONELLA_DAYS)
         if (end is not None and now >= end - before) or legionella:
             self.water["boost"] = {
                 "start": now.isoformat(),
@@ -868,13 +939,17 @@ class Vacation:
             "trips": [
                 t.as_dict()
                 for t in self.trips
-                if not t.done or t.end and dt_util.utcnow() - t.end < timedelta(days=1)
+                if not t.done
+                or t.end
+                and dt_util.utcnow() - t.end
+                < (KEEP_DONE_CALENDAR if t.source == "calendar" else KEEP_DONE)
             ],
             "applied": self.applied,
             "learned": self.learned,
             "episodes": self._episodes,
             "history": self.history,
             "water": self.water,
+            "raised": self._raised,
         }
 
     def restore(self, data: dict[str, Any] | None) -> None:
@@ -888,6 +963,7 @@ class Vacation:
         self._episodes = dict(data.get("episodes") or {})
         self.history = list(data.get("history") or [])
         self.water = dict(data.get("water") or {})
+        self._raised = dict(data.get("raised") or {})
         for entity_id, memory in self.applied.items():
             heater = self.rotation.heaters.get(entity_id)
             if heater is not None and memory.get("action") == "off":

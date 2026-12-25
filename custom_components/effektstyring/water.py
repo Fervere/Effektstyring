@@ -585,7 +585,12 @@ class WaterHeater:
                     plan[block] = current  # ikke flytt en blokk som pågår
                     continue
                 # Hverdag eller fridag for døgnet blokken slutter i
-                prof = profile(rotation.cost.hourly, now, workday=end.weekday() < 5)
+                prof = profile(
+                    rotation.cost.hourly,
+                    now,
+                    workday=self._workday(end),
+                    workdays=rotation.workdays,
+                )
                 s, e = best_block(max(start, now), end, length, prof, rated_kw)
                 plan[block] = [s.isoformat(), e.isoformat()]
                 window = {
@@ -1119,12 +1124,10 @@ class WaterHeater:
         return windows
 
     def _workday(self, now: datetime) -> bool:
-        source = self.load.workday_source
-        if source:
-            state = self.load.hass.states.get(source)
-            # Ukjent arbeidsdag: regnes som arbeidsdag
-            return state is None or state.state != STATE_OFF
-        return dt_util.as_local(now).weekday() < 5
+        day = dt_util.as_local(now).date()
+        if self.load.workday_source:
+            return self.load.is_workday(day)
+        return day.weekday() < 5
 
     def in_off_window(self, now: datetime) -> bool:
         """Av-periode på arbeidsdager. Fridager: på hele døgnet."""

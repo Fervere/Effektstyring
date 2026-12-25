@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 import math
 import time
@@ -105,6 +105,7 @@ from .const import (
     OPT_TIERS,
     OPT_VAT,
     OPT_WATER_ORDER,
+    TIER_WARN_FROM,
     TRY_LOWER_KWH,
 )
 from .controller import _number
@@ -188,10 +189,7 @@ CAP_GAP = 2.0
 CAP_SHARE = 0.75
 CAP_HOLD = 900
 CAP_SOC = 90
-# Timen ligger an til nytt trinn: varsle tidligst så mange minutter ut i timen.
-# Estimatet regner med effekten akkurat nå resten av timen, så tidlig i timen gir
-# en kort topp (koking, dusj) et tall langt over det timen ender på.
-TIER_WARN_FROM = 20
+LIMITED_HOLD = 60  # s med nok plass før status går fra «begrenset» (unngår flimring)
 START_MARGIN_W = 500  # W ledig utover minste ladestrøm før bilen starter
 START_PAUSE = 300  # s etter et stopp for lite plass før bilen starter igjen
 YIELD_ON = 60  # s bilen må være begrenset før ovnene gir fra seg plass
@@ -221,6 +219,11 @@ REASONS = [
     "cooking",
     "manual",
 ]
+
+
+def _is_unknown(state: str | None) -> bool:
+    """Ukjent laderstatus. Easee melder «unknown 0» et øyeblikk ved oppstart."""
+    return state in UNKNOWN_STATES or str(state).startswith("unknown")
 
 
 def _straight_price(slots: list[Slot], need_kwh: float) -> float | None:
@@ -385,6 +388,8 @@ class LoadController:
         self._cap_since: datetime | None = None
         self._cap_warned = False
         self._stop_capacity_at: datetime | None = None
+        self._limited_at: datetime | None = None  # sist bilen fikk mindre enn den ville
+        self._status_seen: str | None = None  # siste kjente laderstatus
         self.applied_source: str | None = None  # Easees dynamiske kursgrense
         self.heat_yield = False  # ovnene gir plass til bilen nå
         self.charger_possible: int | None = None  # A huset gir plass til nå
@@ -771,7 +776,7 @@ class LoadController:
     def car_status(self) -> str | None:
         """Laderstatus, None når den er ukjent."""
         state = self._state(self.charger_status)
-        return None if state in UNKNOWN_STATES else state
+        return None if _is_unknown(state) else state
 
     @property
     def car_connected(self) -> bool | None:
@@ -784,9 +789,16 @@ class LoadController:
     def _charger_status_changed(self, event: Event) -> None:
         """Tidslinjen viser når bilen faktisk lader, ikke når grensen endres."""
         old, new = event.data.get("old_state"), event.data.get("new_state")
-        before = old.state if old else None
         after = new.state if new else None
-        if before == after or after in UNKNOWN_STATES:
+        if after is None or _is_unknown(after):
+            return
+        # Mot siste kjente status: når Easee eller Home Assistant starter på nytt,
+        # er statusen ukjent et øyeblikk, og da har ikke bilen blitt koblet fra
+        before = self._status_seen
+        if before is None and old is not None and not _is_unknown(old.state):
+            before = old.state
+        self._status_seen = after
+        if before is None or before == after:
             return
         if after in CHARGING_STATES:
             amps = f": {self.charger_amps} A" if self.charger_amps else ""
@@ -1752,11 +1764,22 @@ class LoadController:
             return None
         return state.state
 
+    def is_workday(self, day: date) -> bool:
+        """Arbeidsdag i dag etter sensoren, andre døgn etter kalenderen dens.
+
+        Sensoren sier bare noe om i dag. Brukt på andre døgn ble hele neste
+        døgn billig når det var fridag i dag, og alle tidligere timer i analysen.
+        """
+        if day == dt_util.now().date():
+            # Ukjent arbeidsdag regnes som arbeidsdag (ingen dyr dagtidslading)
+            return self._state(self.workday_source) != STATE_OFF
+        known = self.rotation.workdays.get(day)
+        return day.weekday() < 5 if known is None else known
+
     def is_cheap_hour(self, now: datetime | None = None) -> bool:
         """Billig periode: fridag eller innenfor tidsvinduet."""
         local = dt_util.as_local(now or dt_util.utcnow())
-        # Ukjent arbeidsdag regnes som arbeidsdag (ingen dyr dagtidslading)
-        if self.workday_source and self._state(self.workday_source) == STATE_OFF:
+        if self.workday_source and not self.is_workday(local.date()):
             return True
         start = int(self.option(OPT_CHEAP_START))
         end = int(self.option(OPT_CHEAP_END))
@@ -2260,7 +2283,12 @@ class LoadController:
             return 0
         if target < wanted:
             self.reason = "limited"
-        else:
+            self._limited_at = now
+        elif (
+            self.reason != "limited"
+            or self._limited_at is None
+            or (now - self._limited_at).total_seconds() >= LIMITED_HOLD
+        ):
             self.reason = "planned" if reason == "planned" else "charging"
         return int(target)
 
@@ -2623,7 +2651,9 @@ class LoadController:
         if not self.plan.get("hours"):
             return False
         amps = self.plan.get("amps") or 0
-        possible = amps * (self.voltage or NOMINAL_VOLTAGE) / 1000 * self.plan["hours"]
+        # Som i planen: det bilen faktisk trekker av grensen (lært)
+        kw = amps * (self.voltage or NOMINAL_VOLTAGE) * self.car_ratio / 1000
+        possible = kw * self.plan["hours"]
         return possible >= left
 
     # ------------------------------------------------------------------ kapasitetsledd
