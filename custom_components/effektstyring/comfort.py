@@ -204,6 +204,13 @@ class ComfortController:
         if not self.entity or not self.option(OPT_COMFORT):
             return
         temp = float(self.option(OPT_COMFORT_TEMPS[index]))
+        away = self.load.rotation.vacation.applied.get(self.entity)
+        if away is not None:
+            # Ferien har senket den: dette gjelder når dere kommer hjem
+            away["setpoint"] = temp
+            self.expected = temp
+            self.load.rotation._save()
+            return
         if self.entity in self.lowered:
             deg = float(self.option(OPT_SETBACK_DEG))
             self.base[self.entity] = temp
@@ -270,13 +277,17 @@ class ComfortController:
             await self._begin(now)
 
     async def _begin(self, now: datetime) -> None:
+        away = self.load.rotation.vacation.applied
+        targets = [e for e in self.setback_entities if e not in away]
+        if not targets:
+            return  # ferien har alt senket dem
         deg = float(self.option(OPT_SETBACK_DEG))
         self.active = True
         self.done_night = self._night(now)
         self.start_kwh = self.load.session_kwh
         self.base, self.lowered = {}, {}
         self._stopped_since = None
-        for entity_id in self.setback_entities:
+        for entity_id in targets:
             current = self._current(entity_id)
             if current is None:
                 continue
@@ -320,6 +331,11 @@ class ComfortController:
             self.lowered.pop(entity_id, None)
             self.base.pop(entity_id, None)
         return restored
+
+    def release(self, entity_id: str) -> None:
+        """Ferien overtar enheten: nattsenk skal ikke sette den tilbake."""
+        self.lowered.pop(entity_id, None)
+        self.base.pop(entity_id, None)
 
     async def async_cancel(self) -> None:
         """Sett tilbake straks (ved avslag eller omlasting av oppsett)."""

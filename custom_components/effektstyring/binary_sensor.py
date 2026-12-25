@@ -234,7 +234,7 @@ class GoodTime(RotationEntity, BinarySensorEntity):
 
 
 class PeakRisk(RotationEntity, BinarySensorEntity):
-    """På når timen ser ut til å passere grensen."""
+    """På når timen lenge nok ser ut til å passere grensen."""
 
     _attr_translation_key = "peak_risk"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
@@ -252,7 +252,7 @@ class PeakRisk(RotationEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Grense og estimat."""
         return {
-            "limit_kwh": self.controller.option("hour_limit"),
+            "limit_kwh": round(self.controller.peak_limit, 2),
             "projected_kwh": None
             if (projected := self.controller.hour_projected) is None
             else round(projected, 1),

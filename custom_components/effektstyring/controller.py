@@ -97,6 +97,7 @@ from .const import (
     OPT_VAT,
     OPT_WARM_LIMIT,
     OPT_WATER_MODE,
+    TIER_WARN_FROM,
 )
 from .cooking import Cooking
 from .cost import CostTracker
@@ -151,6 +152,9 @@ CLOSED_RESUME = 60  # s lukket før den styres igjen
 OPEN_WARN = 1800  # s åpent før varsel
 GOOD_TIME_ROOM = 1.5  # kWh igjen i timen for «god tid for strøm»
 DOOR_AFTER = 1800  # s etter lukket som fortsatt regnes som «dør» for oppstarter
+# «Fare for effekttopp»: må vare så lenge før varselet går på og av
+PEAK_ON_FOR = 60  # s
+PEAK_OFF_FOR = 120  # s
 DOOR_MODES = ("off", "log", "warn")  # slå av / bare registrer / registrer og varsle
 # Lengste tidsrom vi regner energi over uten ny kontroll (tick går hvert minutt)
 _MAX_GAP = 300
@@ -406,6 +410,9 @@ class RotationController:
         self.energy_today = 0.0  # kWh for alle ovner
         self.command_failures: list[str] = []
         self.hour = HourMeter()
+        self._peak_risk: bool | None = None
+        self._peak_since: datetime | None = None  # da estimatet sist skiftet side
+        self._peak_hour: datetime | None = None
         self.cost = CostTracker()
         self.energy = EnergyCounter()
         self.learn = LearnLog()
@@ -834,6 +841,7 @@ class RotationController:
         now = dt_util.utcnow()
         self._sample(now)
         self._check_fire(now)
+        self._track_peak(now)
         for heater in self.heaters.values():
             self._update_heater(heater, now)
         if self.load is not None:
@@ -947,13 +955,52 @@ class RotationController:
         return self.hour.projected(dt_util.utcnow())
 
     @property
+    def peak_limit(self) -> float:
+        """Grensen for timen (kWh): den laststyringen bruker, ellers den faste.
+
+        Styres det etter kapasitetstrinnet, er det trinnet som gjelder. Med den
+        faste grensen ville varselet gått når bilen lader opp mot trinngrensen,
+        slik den skal.
+        """
+        used = self.load.hour_limit_used if self.load is not None else None
+        return float(used or self.option(OPT_HOUR_LIMIT))
+
+    @property
     def peak_risk(self) -> bool | None:
-        """Sann når timen ser ut til å passere grensen."""
-        limit = float(self.option(OPT_HOUR_LIMIT))
-        projected = self.hour_projected
+        """Sann når timen ser ut til å passere grensen (se _track_peak)."""
+        return self._peak_risk
+
+    def _track_peak(self, now: datetime) -> None:
+        """Fare for effekttopp, uten å slå ut på korte topper.
+
+        Timen må ha gått en stund (TIER_WARN_FROM), og estimatet må ligge over
+        grensen i PEAK_ON_FOR før varselet går på, og under i PEAK_OFF_FOR før
+        det går av. Er grensen alt passert i kWh, gjelder det uansett.
+        """
+        limit = self.peak_limit
+        projected = self.hour.projected(now)
         if limit <= 0 or projected is None:
-            return None
-        return projected > limit
+            self._peak_risk = self._peak_since = None
+            return
+        if self._peak_risk is None or self.hour.hour_start != self._peak_hour:
+            # Ny time: forrige times fare er over
+            self._peak_hour = self.hour.hour_start
+            self._peak_risk = False
+            self._peak_since = None
+        if self.hour.energy > limit:
+            self._peak_risk = True
+            self._peak_since = None
+            return
+        late = dt_util.as_local(now).minute >= TIER_WARN_FROM
+        over = late and projected > limit
+        if over == self._peak_risk:
+            self._peak_since = None
+            return
+        self._peak_since = self._peak_since or now
+        wait = PEAK_ON_FOR if over else PEAK_OFF_FOR
+        if (now - self._peak_since).total_seconds() >= wait:
+            self._peak_risk = over
+            self._peak_since = None
 
     def _close_day(self) -> None:
         """Døgnet er over: av/på-tellingen går inn i ukestatistikken."""
