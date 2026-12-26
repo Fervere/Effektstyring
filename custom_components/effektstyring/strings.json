@@ -225,7 +225,7 @@
           "vacation_calendar": "Events with the keyword become trips automatically.",
           "vacation_keyword": "Default «ferie». Case does not matter.",
           "vacation_persons": "If someone is home for 10 minutes during the vacation, it ends and the heat is restored.",
-          "vacation_proximity": "The Proximity distance sensors (…_distance). On the way home, the house is heated from the estimated arrival."
+          "vacation_proximity": "The Proximity distance sensors (…_distance). Within 35 km and at least 10 km closer than 20 minutes ago, the house is heated. The vacation ends when you arrive."
         }
       },
       "re_ventilation": {
@@ -583,7 +583,8 @@
               "vacation_water_on_h": "Water heater: fill before return",
               "vacation_floor_off_h": "Floor heating off before departure",
               "vacation_floor_on_h": "Floor heating: warm-up",
-              "vacation_heater_on_h": "Heaters: warm-up"
+              "vacation_heater_on_h": "Heaters: warm-up",
+              "vacation_notify_to": "Notify when on the way home"
             },
             "data_description": {
               "vacation_depart": "Departure time when the trip is an all-day event.",
@@ -593,7 +594,8 @@
               "vacation_water_on_h": "Hours before return the water heater turns on.",
               "vacation_floor_off_h": "Until cooling is learned: how long before departure floor heating turns off.",
               "vacation_floor_on_h": "Until warm-up is learned: how long floor heating takes from vacation to normal temperature.",
-              "vacation_heater_on_h": "Until warm-up is learned: how long the heaters take."
+              "vacation_heater_on_h": "Until warm-up is learned: how long the heaters take.",
+              "vacation_notify_to": "Phones and cars that get the notification. None chosen: those that get info notifications."
             }
           }
         },

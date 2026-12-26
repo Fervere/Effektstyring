@@ -11,6 +11,7 @@ Tider:
 - Opp: hver termostat starter når (settpunkt − temperatur nå) / oppvarming
   per time + en halv time er igjen til hjemkomst. Oppvarmingen læres.
 - Kommer noen hjem før, eller er på vei hjem (Proximity), varmes alt opp nå.
+  Ferien avsluttes når de er fremme.
 
 Berederen kan stå av og fylles helt før hjemkomst, og varmes helt opp hver
 7. dag (legionella).
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_HOME
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -40,11 +42,13 @@ from .const import (
     OPT_VAC_FLOOR_OFF,
     OPT_VAC_FLOOR_ON,
     OPT_VAC_HEATER_ON,
+    OPT_VAC_NOTIFY,
     OPT_VAC_RETURN,
     OPT_VAC_WATER,
     OPT_VAC_WATER_ON,
 )
 from .forecast import Away, _workday, away_rows
+from .homeward import HOME_KM, KEEP_KM, SPEED_KMH, START_KM, Homeward
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -58,9 +62,9 @@ DEFAULT_RATE = {"heater": 2.0, "floor": 0.5, "pump": 1.5}  # °C per time før d
 MARGIN_H = 0.5
 COOL_DROP = 1.0  # grader gulvvarmen får falle før avreise
 HOME_END = 600  # s hjemme før ferien avsluttes
-TOWARDS_FOR = 600  # s på vei hjem før det regnes
+AWAY_FIRST = timedelta(hours=2)  # snur dere før dette, var noe glemt hjemme
 LOST_AFTER = 1800  # s uten å være på vei hjem før ankomsten glemmes
-CAR_KMH = 70.0
+ASK_EVERY = timedelta(hours=3)
 CALENDAR_EVERY = 1800  # s
 CALENDAR_DAYS = 90
 LEGIONELLA_DAYS = 7
@@ -161,9 +165,11 @@ class Vacation:
         self.water: dict[str, Any] = {}
         self._calendar_at: datetime | None = None
         self._home_since: datetime | None = None
-        self._towards_since: datetime | None = None
+        self._homeward: dict[str, Homeward] = {}  # per avstandssensor
+        self._homing: set[str] = set()  # sensorene som er på vei hjem
+        self._arrived_since: datetime | None = None
+        self._asked: datetime | None = None
         self.eta: datetime | None = None
-        self._approach = False  # har vært på vei hjem i denne turen
         self._lost_since: datetime | None = None  # ikke på vei hjem lenger
         # Varmet opp igjen for turen: {entitet: {"trip", "eta"}}. Senkes ikke på nytt
         self._raised: dict[str, dict[str, Any]] = {}
@@ -544,6 +550,9 @@ class Vacation:
         self._busy = True
         try:
             await self.async_sync_calendar(now)
+            if self.eta is not None and self.eta <= now:
+                # Turen hjem tar lenger tid enn beregnet
+                self.eta = now + timedelta(minutes=5)
             self._check_home(now)
             self._check_proximity(now)
             for old in self.trips:
@@ -801,69 +810,108 @@ class Vacation:
         self._home_since = self._home_since or now
         if (now - self._home_since).total_seconds() >= HOME_END:
             self._home_since = None
-            trip.end = now
-            self.eta = None
-            if self.rotation.load is not None:
-                self.rotation.load._send(
-                    "🏠 Hjemme",
-                    f"{trip.name}: noen er hjemme, ferien er avsluttet og varmen satt tilbake.",
-                )
+            self._come_home(trip, now)
+
+    def _come_home(self, trip: Trip, now: datetime) -> None:
+        trip.end = now
+        self.eta = None
+        if self.rotation.load is not None:
+            self.rotation.load._send(
+                "🏠 Hjemme",
+                f"{trip.name}: noen er hjemme, ferien er avsluttet og varmen satt tilbake.",
+                group="homeward",
+                receivers=self.option(OPT_VAC_NOTIFY),
+            )
+
+    def _distance(self, sensor: str) -> float | None:
+        """Avstanden hjem i km."""
+        state = self.rotation.hass.states.get(sensor)
+        if state is None:
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            return None
+        unit = str(state.attributes.get("unit_of_measurement") or "m").lower()
+        return value * {"m": 0.001, "mi": 1.609}.get(unit, 1.0)
+
+    def _not_homing(self) -> None:
+        """Planen gjelder igjen."""
+        self._homing.clear()
+        self._lost_since = self._arrived_since = self.eta = None
+        self._raised = {k: v for k, v in self._raised.items() if not v.get("eta")}
 
     def _check_proximity(self, now: datetime) -> None:
-        """På vei hjem: beregn hjemkomst fra avstand."""
+        """Hjem før planen: varm opp på veien, og avslutt når dere er fremme.
+
+        En person som plutselig står som hjemme uten å ha kommet nærmere først,
+        teller ikke her.
+        """
         sensors = self.data.get(CONF_VAC_PROXIMITY) or []
         trip = self.active(now)
-        if not sensors or trip is None or trip.start > now:
-            self._towards_since = None
-            if self.eta is None:
-                self._approach = False
-                self._lost_since = None
-            self.eta = None  # ankomsten er passert, eller turen er over
+        if not sensors or trip is None or now - trip.start < AWAY_FIRST:
+            self._homeward.clear()
+            if self._homing:
+                self._not_homing()
             return
-        best: float | None = None
-        towards = False
         for sensor in sensors:
-            state = self.rotation.hass.states.get(sensor)
-            if state is None:
-                continue
-            try:
-                value = float(state.state)
-            except ValueError:
-                continue
-            unit = str(state.attributes.get("unit_of_measurement") or "m").lower()
-            km = (
-                value / 1000
-                if unit == "m"
-                else value * 1.609
-                if unit == "mi"
-                else value
-            )
-            direction_id = sensor.replace("_distance", "_direction_of_travel")
-            direction = self.rotation.hass.states.get(direction_id)
-            if direction is not None and direction.state == "towards":
-                towards = True
-                best = km if best is None else min(best, km)
-        if not towards or best is None:
-            self._towards_since = None
-            if self._approach:
-                self._lost_since = self._lost_since or now
-                if (now - self._lost_since).total_seconds() >= LOST_AFTER:
-                    # Snudde, eller var ikke på vei hjem likevel: planen gjelder
-                    self._approach = False
-                    self._lost_since = None
-                    self.eta = None
-                    self._raised = {
-                        k: v for k, v in self._raised.items() if not v.get("eta")
-                    }
+            if (km := self._distance(sensor)) is not None:
+                self._homeward.setdefault(sensor, Homeward()).add(now, km)
+        found = {s for s, h in self._homeward.items() if h.closer(START_KM)}
+        started = bool(found) and not self._homing
+        self._homing |= found
+        if not self._homing:
+            return
+        coming = [self._homeward[s] for s in self._homing]
+        if any((h.km or 0.0) < HOME_KM for h in coming):
+            self._lost_since = None
+            self._arrived_since = self._arrived_since or now
+            if (now - self._arrived_since).total_seconds() >= HOME_END:
+                self._not_homing()
+                self._come_home(trip, now)
+            return
+        self._arrived_since = None
+        moving = [h.km for h in coming if h.closer(KEEP_KM)]
+        if not moving:
+            self._lost_since = self._lost_since or now
+            if (now - self._lost_since).total_seconds() >= LOST_AFTER:
+                # Snudde, eller var ikke på vei hjem likevel
+                self._not_homing()
             return
         self._lost_since = None
-        self._towards_since = self._towards_since or now
-        if (now - self._towards_since).total_seconds() < TOWARDS_FOR:
-            return
-        eta = now + timedelta(hours=best / CAR_KMH)
+        eta = now + timedelta(hours=min(moving) / SPEED_KMH)
         if trip.end is None or eta < trip.end:
             self.eta = eta
-            self._approach = True
+            if started:
+                self._ask_home(trip, min(moving), now)
+
+    def _ask_home(self, trip: Trip, km: float, now: datetime) -> None:
+        """Si fra på telefonen, med en knapp som avslutter ferien."""
+        if self.rotation.load is None or (
+            self._asked is not None and now - self._asked < ASK_EVERY
+        ):
+            return
+        self._asked = now
+        switch = er.async_get(self.rotation.hass).async_get_entity_id(
+            "switch", DOMAIN, f"{self.rotation.entry.entry_id}_vacation"
+        )
+        self.rotation.load._send(
+            "🏠 På vei hjem?",
+            f"{trip.name}: dere er {km:.0f} km unna og nærmer dere, så varmen skrus på. "
+            "Snur dere, senkes den igjen.",
+            group="homeward",
+            receivers=self.option(OPT_VAC_NOTIFY),
+            speak=False,
+            buttons=[
+                {
+                    "tittel": "Avslutt ferien",
+                    "handling": "switch.turn_off",
+                    "mal": switch,
+                }
+            ]
+            if switch
+            else None,
+        )
 
     # ------------------------------------------------------------------ læring
 
@@ -1109,11 +1157,10 @@ class Vacation:
         saved = max(normal - used, 0.0)
         kr = max(sum(d["kr"] for d in days.values()), 0.0)
         names = self.rotation.consumers()
-        by = {
-            names[key][1] if key in names else key: round(value, 1)
-            for key, value in self.saving["by"].items()
-        }
-        rest = normal - used - sum(self.saving["by"].values())
+        # Det som ikke følges lenger, eller var dobbelt, hører til resten av huset
+        known = {k: v for k, v in self.saving["by"].items() if k in names}
+        by = {names[key][1]: round(value, 1) for key, value in known.items()}
+        rest = normal - used - sum(known.values())
         return {
             "kwh": round(saved, 1),
             "kr": round(kr) if self.saving.get("priced") else None,

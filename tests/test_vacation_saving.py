@@ -66,14 +66,16 @@ async def test_too_little_left_uses_everything(away):
     assert c.normal_hourly(now) is c.cost.hourly
 
 
-async def test_saving_while_away_and_in_history(hass, away, freezer):
+async def test_saving_while_away_and_in_history(hass, away, freezer, monkeypatch):
     c = away.runtime_data
+    monkeypatch.setattr(c, "consumers", lambda: {"water": ("sensor.vvb", "Bereder")})
     vac = c.vacation
     await step(hass, freezer, away, seconds=660)
     saving = vac.saving_summary()
     # Timen etter avreise til timen før nå: 48 hele timer à 1,5 kWh
     assert saving["kwh"] == pytest.approx(72.0)
     assert saving["kr"] == 72
+    assert saving["by"]["Bereder"] == pytest.approx(24.0)
     assert saving["by"]["Resten av huset"] == pytest.approx(48.0)
     assert sum(d["normal"] for d in saving["days"].values()) == pytest.approx(96.0)
     # Timeloggen glemmer, men sparingen står
@@ -162,41 +164,76 @@ async def send(hass, client, entry, **msg):
     return reply
 
 
+async def save(hass, client, entry, **changes):
+    await client.send_json_auto_id(
+        {"type": "effektstyring/setup", "entry_id": entry.entry_id, "changes": changes}
+    )
+    reply = await client.receive_json()
+    await hass.async_block_till_done()
+    return reply
+
+
 async def test_setup_from_panel(hass, away, hass_ws_client):
     client = await hass_ws_client(hass)
     set_heater(hass, PUMP, "heat", current=21.0, target=22.0)
-    ok = await send(
-        hass, client, away, action="setup", field="vacation_extra", value=[PUMP]
+    # Flere valg lagres samlet, med én omstart
+    before = away.runtime_data
+    ok = await save(
+        hass,
+        client,
+        away,
+        vacation_extra=[PUMP],
+        vacation_keyword=" hytta ",
+        vacation_calendar="calendar.a",
+        vacation_persons=["person.a"],
+        vacation_proximity=["sensor.a_distance"],
     )
-    assert ok["success"]
+    assert ok["success"], ok
     assert away.data["vacation_extra"] == [PUMP]
+    assert away.data["vacation_keyword"] == "hytta"
     # Lastet på nytt, og turen pågår fortsatt
     c = away.runtime_data
+    assert c is not before
     assert PUMP in c.vacation.entities()
     assert c.vacation.away_now(dt_util.utcnow())
     assert PUMP in c.floors
-    # Som varmepumpe er den ikke med i gulvvarmen
+    # Som varmepumpe er den ikke med i gulvvarmen. Det gjelder uten omstart
     ok = await send(
         hass, client, away, action="device", entity_id=PUMP, device_type="pump"
     )
     assert ok["success"]
-    c = away.runtime_data
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert away.runtime_data is c
     assert c.vacation.device(PUMP)["type"] == "pump"
     assert c.vacation.device(PUMP)["temp"] == 17.0
     assert PUMP not in c.floors
+    await send(hass, client, away, action="device", entity_id=PUMP, device_type="floor")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert away.runtime_data is c
+    assert PUMP in c.floors
     for field, value in (
         ("vacation_extra", ["light.stue"]),
         ("vacation_extra", ["climate.bad"]),
         ("vacation_calendar", ["calendar.a"]),
-        ("vacation_persons", "person.a"),
+        ("vacation_persons", "sensor.a"),
     ):
-        bad = await send(hass, client, away, action="setup", field=field, value=value)
+        bad = await save(hass, client, away, **{field: value})
         assert not bad["success"], field
-    ok = await send(
-        hass, client, away, action="setup", field="vacation_extra", value=[]
+    # Bare kalenderen: tomme felt fjernes
+    ok = await save(
+        hass,
+        client,
+        away,
+        vacation_extra=[],
+        vacation_persons=[],
+        vacation_proximity=[],
     )
     assert ok["success"]
-    assert "vacation_extra" not in away.data
+    assert not {"vacation_extra", "vacation_persons", "vacation_proximity"} & set(
+        away.data
+    )
+    assert away.data["vacation_calendar"] == "calendar.a"
+    assert away.runtime_data.vacation.away_now(dt_util.utcnow())
 
 
 async def test_removed_thermostat_gets_its_heat_back(
@@ -218,3 +255,12 @@ async def test_removed_thermostat_gets_its_heat_back(
     await run(hass, freezer, away, 2)
     assert PUMP not in away.runtime_data.vacation.applied
     assert ("temp", PUMP, 22.0) in setpoints
+
+
+async def test_untracked_saving_goes_to_the_rest(hass, away, freezer):
+    vac = away.runtime_data.vacation
+    await step(hass, freezer, away, seconds=660)
+    vac.saving["by"]["sensor.borte"] = 10.0
+    by = vac.saving_summary()["by"]
+    assert "sensor.borte" not in by
+    assert sum(by.values()) == pytest.approx(72.0)

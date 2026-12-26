@@ -400,11 +400,8 @@ class RotationController:
                 hass, heater.entity_id
             )
         # Gulvvarme som styrer seg selv (bare ferien rører dem): {entitet: effektsensor}
-        self.floors: dict[str, str | None] = {
-            entity_id: configured.get(entity_id) or find_power_sensor(hass, entity_id)
-            for entity_id in entry.data.get(CONF_VAC_EXTRA) or []
-            if entity_id not in self.heaters and not is_heat_pump(entry, entity_id)
-        }
+        self.floors: dict[str, str | None] = self.find_floors()
+        self._floor_unsub: CALLBACK_TYPE | None = None
         self.floor_alt = FloorAlternator(hass, self.floors, self.pacer)
         self.ventilation = Ventilation(self, entry.data)
         self.floor_alt.on_learn = self._floor_learned
@@ -480,13 +477,7 @@ class RotationController:
         self._unsubs.append(
             async_track_state_change_event(self.hass, list(watched), self._handle_state)
         )
-        floor_sources = [f.source for f in self.floor_alt.floors.values() if f.source]
-        if floor_sources:
-            self._unsubs.append(
-                async_track_state_change_event(
-                    self.hass, floor_sources, self._handle_floor_power
-                )
-            )
+        self._watch_floors()
         self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._handle_tick, timedelta(seconds=60)
@@ -499,6 +490,34 @@ class RotationController:
         self.apply_control(initial=True)
         self.cooking.schedule()
         self.refresh()
+
+    def find_floors(self) -> dict[str, str | None]:
+        """Gulvvarmene med effektsensor. Varmepumper er ikke med."""
+        configured = self.data.get(CONF_HEATER_POWER) or {}
+        return {
+            entity_id: configured.get(entity_id)
+            or find_power_sensor(self.hass, entity_id)
+            for entity_id in self.data.get(CONF_VAC_EXTRA) or []
+            if entity_id not in self.heaters
+            and not is_heat_pump(self.entry, entity_id)
+        }
+
+    @callback
+    def _watch_floors(self) -> None:
+        if self._floor_unsub is not None:
+            self._floor_unsub()
+            self._floor_unsub = None
+        sources = [f.source for f in self.floor_alt.floors.values() if f.source]
+        if sources and not self._stopping.is_set():
+            self._floor_unsub = async_track_state_change_event(
+                self.hass, sources, self._handle_floor_power
+            )
+
+    async def async_floors_changed(self) -> None:
+        """En termostat har byttet type til eller fra varmepumpe."""
+        self.floors = self.find_floors()
+        await self.floor_alt.async_set_floors(self.floors)
+        self._watch_floors()
 
     async def _handle_stop(self, _event: Event) -> None:
         """Lagre ved omstart av Home Assistant."""
@@ -515,6 +534,9 @@ class RotationController:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        if self._floor_unsub is not None:
+            self._floor_unsub()
+            self._floor_unsub = None
         if self._smoke_unsub is not None:
             self._smoke_unsub()
             self._smoke_unsub = None
@@ -615,6 +637,7 @@ class RotationController:
                 self.heaters[entity_id].mode = mode
         self.hour.restore(data.get("hour", {}))
         self.cost.restore(data.get("cost") or {})
+        self.cost.fold(self.car_doubles())
         self.energy.restore(data.get("energy") or {})
         self.learn.restore(data.get("learn") or {})
         self.heater_list.restore(data.get("list_changed") or {})
@@ -1222,6 +1245,26 @@ class RotationController:
         """Norgespris nå, alt inkludert."""
         return self.prices().norgespris.total
 
+    def car_doubles(self) -> set[str]:
+        """Valgte forbrukere som er bilens egen måling av ladingen.
+
+        Laderen måler den samme strømmen. Bilen teller dessuten lading andre steder.
+        """
+        load = self.load
+        if load is None or not load.charger_power_source or not load.soc_source:
+            return set()
+        registry = er.async_get(self.hass)
+        soc = registry.async_get(load.soc_source)
+        if soc is None or soc.device_id is None:
+            return set()
+        return {
+            source
+            for source in self.data.get(CONF_CONSUMERS) or []
+            if source != load.charger_power_source
+            and (entry := registry.async_get(source)) is not None
+            and entry.device_id == soc.device_id
+        }
+
     def consumers(self) -> dict[str, tuple[str, str]]:
         """Forbrukere med effektsensor: nøkkel -> (sensor, navn)."""
         out: dict[str, tuple[str, str]] = {}
@@ -1242,7 +1285,7 @@ class RotationController:
         if load is not None and load.charger_power_source:
             out["charger"] = (load.charger_power_source, "Billader")
         out.update(self.stove_sources())
-        used = {source for source, _ in out.values()}
+        used = {source for source, _ in out.values()} | self.car_doubles()
         for source in self.data.get(CONF_CONSUMERS) or []:
             if source not in used:
                 out[source] = (source, self._device_name(source))

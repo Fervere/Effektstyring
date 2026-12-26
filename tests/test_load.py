@@ -150,6 +150,7 @@ def _capture_sends(load) -> list[dict]:
         speak=True,
         quiet=False,
         spoken=None,
+        **more,
     ):
         sent.append(
             {

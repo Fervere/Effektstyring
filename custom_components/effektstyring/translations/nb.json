@@ -225,7 +225,7 @@
           "vacation_calendar": "Hendelser med nøkkelordet blir turer av seg selv.",
           "vacation_keyword": "Standard «ferie». Store og små bokstaver er det samme.",
           "vacation_persons": "Er noen hjemme i 10 minutter mens ferien står på, avsluttes den og varmen settes tilbake.",
-          "vacation_proximity": "Avstandssensorene fra Proximity (…_distance). Er dere på vei hjem, varmes huset opp ut fra beregnet hjemkomst."
+          "vacation_proximity": "Avstandssensorene fra Proximity (…_distance). Er dere innenfor 35 km og har kommet minst 10 km nærmere på 20 minutter, varmes huset opp. Ferien avsluttes når dere er fremme."
         }
       },
       "re_ventilation": {
@@ -583,7 +583,8 @@
               "vacation_water_on_h": "Bereder: fyll før hjemkomst",
               "vacation_floor_off_h": "Gulvvarme av før avreise",
               "vacation_floor_on_h": "Gulvvarme: oppvarming",
-              "vacation_heater_on_h": "Ovner: oppvarming"
+              "vacation_heater_on_h": "Ovner: oppvarming",
+              "vacation_notify_to": "Varsel når dere er på vei hjem"
             },
             "data_description": {
               "vacation_depart": "Klokkeslett for avreise når turen er en heldagshendelse.",
@@ -593,7 +594,8 @@
               "vacation_water_on_h": "Timer før hjemkomst berederen slås på.",
               "vacation_floor_off_h": "Til nedkjølingen er lært: så lenge før avreise slås gulvvarmen av.",
               "vacation_floor_on_h": "Til oppvarmingen er lært: så lenge bruker gulvvarmen fra bortetemperatur til vanlig.",
-              "vacation_heater_on_h": "Til oppvarmingen er lært: så lenge bruker ovnene."
+              "vacation_heater_on_h": "Til oppvarmingen er lært: så lenge bruker ovnene.",
+              "vacation_notify_to": "Telefoner og biler som får varselet. Ingen valgt: de som får info-varsler."
             }
           }
         },

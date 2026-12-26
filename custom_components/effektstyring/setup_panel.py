@@ -46,7 +46,11 @@ from .const import (
     CONF_HEATERS,
     CONF_OPENINGS,
     CONF_SETBACK_ENTITIES,
+    CONF_VAC_CALENDAR,
     CONF_VAC_EXTRA,
+    CONF_VAC_KEYWORD,
+    CONF_VAC_PERSONS,
+    CONF_VAC_PROXIMITY,
     CONF_VENT_FAN,
     CONF_WATER_HEATER,
     CONF_WATER_POWER,
@@ -72,6 +76,24 @@ CHECKED = {
     for key in schema.schema
 }
 PUMP = (CONF_COMFORT, CONF_SETBACK_ENTITIES)
+
+
+def _entities(domain: str) -> selector.EntitySelector:
+    return selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=domain, multiple=True)
+    )
+
+
+# Tegnes på Ferie-fanen, men lagres sammen med resten av oppsettet
+VACATION = {
+    CONF_VAC_EXTRA: _entities("climate"),
+    CONF_VAC_CALENDAR: selector.EntitySelector(
+        selector.EntitySelectorConfig(domain="calendar")
+    ),
+    CONF_VAC_KEYWORD: vol.All(str, vol.Strip),
+    CONF_VAC_PERSONS: _entities("person"),
+    CONF_VAC_PROXIMITY: _entities("sensor"),
+}
 
 
 def _fan_options(hass: HomeAssistant, fan: str | None) -> list[str]:
@@ -210,7 +232,7 @@ def apply(hass: HomeAssistant, entry: Any, changes: dict[str, Any]) -> dict[str,
         key: field
         for _topic, _step, group in _groups(hass, {CONF_VENT_FAN: fan})
         for key, field in group.items()
-    }
+    } | VACATION
     maps = {CONF_HEATER_POWER: POWER, CONF_OPENINGS: OPENING}
     for key, value in changes.items():
         if key in maps:
@@ -237,6 +259,8 @@ def apply(hass: HomeAssistant, entry: Any, changes: dict[str, Any]) -> dict[str,
     }
     if others & set(heaters):
         raise vol.Invalid("En av ovnene brukes allerede av en annen oppføring")
+    if set(changes.get(CONF_VAC_EXTRA) or []) & set(heaters):
+        raise vol.Invalid("Ovnene i listen er allerede med i ferien")
     if extra := data.get(CONF_VAC_EXTRA):
         # Lagt til som ovn: da styres den der, også i ferien
         data[CONF_VAC_EXTRA] = [e for e in extra if e not in heaters]

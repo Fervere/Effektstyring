@@ -381,6 +381,18 @@ class FloorAlternator:
                 return await self._send(f, low, now)
             return await self._send(f, value, now)
 
+    async def async_set_floors(self, floors: dict[str, str | None]) -> None:
+        """Ta gulv inn og ut uten omstart. De som blir, beholder det de har lært."""
+        async with self._lock:
+            for entity_id in self.floors.keys() - {e for e, s in floors.items() if s}:
+                f = self.floors[entity_id]
+                if f.waiting:
+                    await self._release(f, dt_util.utcnow())
+                del self.floors[entity_id]
+            for entity_id, source in floors.items():
+                if source and entity_id not in self.floors:
+                    self.floors[entity_id] = Floor(entity_id, source)
+
     async def async_restore_all(self) -> None:
         """Sett tilbake alle som venter."""
         now = dt_util.utcnow()

@@ -284,6 +284,15 @@ class CostTracker:
         rounded = self._round(bucket)
         return None if rounded is None else rounded[field]
 
+    def fold(self, keys: set[str]) -> None:
+        """Forbrukere som var talt dobbelt, legges tilbake i resten av huset."""
+        for bucket in (*self.use_days.values(), *self.use_months.values()):
+            for key in keys & bucket.keys():
+                item = bucket.pop(key)
+                rest = bucket.setdefault(REST, {"kwh": 0.0, "kr": 0.0})
+                rest["kwh"] += item["kwh"]
+                rest["kr"] += item["kr"]
+
     def uses(self, now: datetime, period: str) -> dict[str, dict[str, float]]:
         """Forbrukerne for en periode."""
         day, month, _ = self.keys(now)
