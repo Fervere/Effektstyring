@@ -27,7 +27,12 @@ import logging
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from homeassistant.const import ATTR_ENTITY_ID, STATE_HOME
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    STATE_HOME,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -168,6 +173,8 @@ class Vacation:
         self.water: dict[str, Any] = {}
         self._calendar_at: datetime | None = None
         self._home_since: datetime | None = None
+        # Sporere (telefon, bil) som har vært borte mens turen har pågått
+        self._trackers_away: set[str] = set()
         self._homeward: dict[str, Homeward] = {}  # per avstandssensor
         self._homing: set[str] = set()  # sensorene som er på vei hjem
         self._arrived_since: datetime | None = None
@@ -272,9 +279,19 @@ class Vacation:
         return heater.setpoint if heater else None
 
     def _away_target(self, entity_id: str, normal: float | None) -> float:
-        """Bortetemperaturen, men aldri varmere enn rommet har til vanlig."""
+        """Bortetemperaturen, men aldri varmere enn rommet har til vanlig.
+
+        Tar termostaten ikke imot så lavt (mange varmepumper stopper på 18°),
+        brukes det laveste den tar imot. Ellers ble den ikke senket i det hele tatt.
+        """
         temp = self.device(entity_id)["temp"]
-        return temp if normal is None else min(temp, normal)
+        if normal is not None:
+            temp = min(temp, normal)
+        state = self.rotation.hass.states.get(entity_id)
+        try:
+            return max(temp, float(state.attributes["min_temp"]))
+        except AttributeError, KeyError, TypeError, ValueError:
+            return temp
 
     def away_setpoint(self, entity_id: str, reported: float) -> float:
         """Settpunktet listen skal styre etter mens ferien har senket ovnen.
@@ -826,12 +843,9 @@ class Vacation:
         trip = self.active(now)
         if not persons or trip is None or trip.start > now:
             self._home_since = None
+            self._trackers_away.clear()
             return
-        home = any(
-            (s := self.rotation.hass.states.get(p)) is not None
-            and s.state == STATE_HOME
-            for p in persons
-        )
+        home = any([self._came_home(p) for p in persons])
         if not home or now - trip.start < timedelta(minutes=30):
             self._home_since = None
             return
@@ -839,6 +853,30 @@ class Vacation:
         if (now - self._home_since).total_seconds() >= HOME_END:
             self._home_since = None
             self._come_home(trip, now)
+
+    def _came_home(self, person: str) -> bool:
+        """Personen er hjemme, og har kommet hjem i løpet av turen.
+
+        En reservetelefon eller bil som ble igjen hjemme, kan gjøre at personen
+        står som hjemme etter en omstart. Den har ikke vært borte, og teller ikke.
+        """
+        states = self.rotation.hass.states
+        state = states.get(person)
+        if state is None:
+            return False
+        trackers = state.attributes.get("device_trackers") or []
+        home = set()
+        for tracker in trackers:
+            where = states.get(tracker)
+            if where is None or where.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                continue
+            if where.state == STATE_HOME:
+                home.add(tracker)
+            else:
+                self._trackers_away.add(tracker)
+        return state.state == STATE_HOME and (
+            not trackers or bool(home & self._trackers_away)
+        )
 
     def _come_home(self, trip: Trip, now: datetime) -> None:
         trip.end = now

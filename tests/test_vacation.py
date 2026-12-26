@@ -106,6 +106,29 @@ async def test_home_early_ends_vacation(hass, calls, setpoints, freezer):
     assert not vac.away_now(dt_util.utcnow())
 
 
+async def test_spare_phone_at_home_does_not_end_vacation(
+    hass, calls, setpoints, freezer
+):
+    """Etter en omstart kan personen stå som hjemme på grunn av reservetelefonen."""
+    freezer.move_to("2026-12-04 08:00:00+01:00")
+    trackers = {"device_trackers": ["device_tracker.mobil", "device_tracker.reserve"]}
+    hass.states.async_set("device_tracker.mobil", "not_home")
+    hass.states.async_set("device_tracker.reserve", "home")
+    hass.states.async_set("person.a", "not_home", trackers)
+    entry = await setup_list(hass, calls, data={"vacation_persons": ["person.a"]})
+    vac = entry.runtime_data.vacation
+    vac.start_now()
+    freezer.tick(timedelta(hours=2))
+    hass.states.async_set("person.a", "home", trackers)
+    await run(hass, freezer, entry, 15)
+    assert vac.away_now(dt_util.utcnow())
+
+    # Mobilen kommer hjem
+    hass.states.async_set("device_tracker.mobil", "home")
+    await run(hass, freezer, entry, 12)
+    assert not vac.away_now(dt_util.utcnow())
+
+
 async def test_calendar_events_become_trips(hass, calls, setpoints, freezer):
     freezer.move_to("2026-12-01 08:00:00+01:00")
 
