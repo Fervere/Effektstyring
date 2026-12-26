@@ -403,3 +403,16 @@ async def test_cold_floor_never_waits_for_peak(hass):
     hass.states.async_set(PB, "850")
     await alt.async_step(now, False, peak=_peak(now, 9.6))
     assert not alt.waiting(B)
+
+
+async def test_floors_change_without_restart(hass):
+    """Et gulv som venter og tas ut, får temperaturen sin tilbake."""
+    _alt, log, _now = await setup(hass)
+    alt = FloorAlternator(hass, {A: PA, B: PB})
+    floor(hass, A, 20.0)
+    f, kept = alt.floors[A], alt.floors[B]
+    f.normal, f.lowered_to, f.waiting_since = 23.0, 20.0, dt_util.utcnow()
+    await alt.async_set_floors({B: PB, "climate.ny": "sensor.ny_w"})
+    assert (A, 23.0) in log
+    assert list(alt.floors) == [B, "climate.ny"]
+    assert alt.floors[B] is kept

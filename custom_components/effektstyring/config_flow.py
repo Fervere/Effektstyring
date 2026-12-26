@@ -175,6 +175,7 @@ from .const import (
     OPT_VAC_FLOOR_OFF,
     OPT_VAC_FLOOR_ON,
     OPT_VAC_HEATER_ON,
+    OPT_VAC_NOTIFY,
     OPT_VAC_RETURN,
     OPT_VAC_WATER,
     OPT_VAC_WATER_ON,
@@ -982,8 +983,9 @@ OPTION_SECTIONS["vacation"] = {
     OPT_VAC_FLOOR_OFF: _number(0, 24, 0.5, "t"),
     OPT_VAC_FLOOR_ON: _number(1, 48, 0.5, "t"),
     OPT_VAC_HEATER_ON: _number(0.5, 24, 0.5, "t"),
+    vol.Optional(OPT_VAC_NOTIFY): None,
 }
-NOTIFY_LISTS = tuple(NOTIFY_RECEIVERS.values())
+NOTIFY_LISTS = (*NOTIFY_RECEIVERS.values(), OPT_VAC_NOTIFY)
 
 
 def _notify_list(value: Any) -> list[str]:

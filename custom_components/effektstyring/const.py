@@ -450,6 +450,7 @@ OPT_VAC_FLOOR_OFF = "vacation_floor_off_h"
 OPT_VAC_FLOOR_ON = "vacation_floor_on_h"
 OPT_VAC_HEATER_ON = "vacation_heater_on_h"
 OPT_VAC_WATER_ON = "vacation_water_on_h"
+OPT_VAC_NOTIFY = "vacation_notify_to"  # mottakere av «på vei hjem», tomt = som info
 VAC_WATER_MODES = ["normal", "off"]
 VAC_TYPES = ["heater", "floor", "pump"]
 VAC_ACTIONS = ["lower", "off", "keep"]
@@ -463,6 +464,7 @@ DEFAULTS.update(
         OPT_VAC_FLOOR_ON: 12.0,
         OPT_VAC_HEATER_ON: 3.0,
         OPT_VAC_WATER_ON: 6.0,
+        OPT_VAC_NOTIFY: [],
     }
 )
 

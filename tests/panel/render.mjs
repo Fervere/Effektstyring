@@ -73,6 +73,20 @@ if (field("fuse_amps")) {
   el._render();
   if (bar()) errors.push("utkastet ble ikke borte");
 }
+if (el.entry.vacation) {
+  // Ferie-fanen bruker det samme utkastet: ingenting sendes før det lagres
+  el.route = { path: "/ferie/oppsett" };
+  const page = () => el.shadowRoot.textContent;
+  el._setupSet("vacation_proximity", ["sensor.telefon_distance"]);
+  el._setupSet("vacation_keyword", "hytta");
+  el._render();
+  if (!page().includes("2 endringer er ikke lagret")) errors.push("ferie: mangler lagreknapp");
+  if (!page().includes("sensor.telefon_distance")) errors.push("ferie: utkastet vises ikke");
+  el._setupSet("vacation_proximity", []);
+  el._setupSet("vacation_keyword", "ferie");
+  el._render();
+  if (page().includes("ikke lagret")) errors.push("ferie: utkastet ble ikke borte");
+}
 if (errors.length) {
   console.log(errors.join("\n"));
   process.exit(1);
