@@ -1410,15 +1410,14 @@ def ws_vacation(
         hass.config_entries.async_update_entry(
             entry, options={**entry.options, OPT_VAC_DEVICES: devices}
         )
-        if entity_id not in c.heaters and (kind == "pump") != (
-            current["type"] == "pump"
-        ):
-            # Varmepumper er ikke med i gulvvarmens veksling
-            hass.config_entries.async_schedule_reload(entry.entry_id)
     c.refresh()
-    entry.async_create_background_task(
-        hass, vac.async_step(dt_util.utcnow()), f"{DOMAIN} ferie"
-    )
+
+    async def apply() -> None:
+        if action == "device" and c.floors.keys() != c.find_floors().keys():
+            await c.async_floors_changed()
+        await vac.async_step(dt_util.utcnow())
+
+    entry.async_create_background_task(hass, apply(), f"{DOMAIN} ferie")
     connection.send_result(msg["id"], {})
 
 

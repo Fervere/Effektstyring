@@ -197,15 +197,20 @@ async def test_setup_from_panel(hass, away, hass_ws_client):
     assert PUMP in c.vacation.entities()
     assert c.vacation.away_now(dt_util.utcnow())
     assert PUMP in c.floors
-    # Som varmepumpe er den ikke med i gulvvarmen
+    # Som varmepumpe er den ikke med i gulvvarmen. Det gjelder uten omstart
     ok = await send(
         hass, client, away, action="device", entity_id=PUMP, device_type="pump"
     )
     assert ok["success"]
-    c = away.runtime_data
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert away.runtime_data is c
     assert c.vacation.device(PUMP)["type"] == "pump"
     assert c.vacation.device(PUMP)["temp"] == 17.0
     assert PUMP not in c.floors
+    await send(hass, client, away, action="device", entity_id=PUMP, device_type="floor")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert away.runtime_data is c
+    assert PUMP in c.floors
     for field, value in (
         ("vacation_extra", ["light.stue"]),
         ("vacation_extra", ["climate.bad"]),
