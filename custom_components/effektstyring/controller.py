@@ -118,13 +118,14 @@ from .night_temp import PHASE_NIGHT, night_plan, wanted_phase
 from .notify import tts_fire_sensors
 from .prices import Price, PriceSettings, PricesNow, price, prices_now, support
 from .tariff import parse_numbers
-from .vacation import Vacation
+from .vacation import Vacation, is_heat_pump
 from .ventilation import Ventilation
 from .water_plan import spot_prices
 
 _LOGGER = logging.getLogger(__name__)
 
 _MISSING = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+NORMAL_MIN_HOURS = 8 * 24  # timer utenom ferie før de regnes som «vanlig»
 HOT_BACK = 5.0  # grader under grensen før ovnen styres igjen
 HOT_RESUME = 600  # s under det før den styres igjen
 PENDING_RETRY = 60  # s mellom hvert forsøk på å sende et settpunkt på nytt
@@ -400,7 +401,7 @@ class RotationController:
         self.floors: dict[str, str | None] = {
             entity_id: configured.get(entity_id) or find_power_sensor(hass, entity_id)
             for entity_id in entry.data.get(CONF_VAC_EXTRA) or []
-            if entity_id not in self.heaters
+            if entity_id not in self.heaters and not is_heat_pump(entry, entity_id)
         }
         self.floor_alt = FloorAlternator(hass, self.floors)
         self.ventilation = Ventilation(self, entry.data)
@@ -1362,7 +1363,7 @@ class RotationController:
         flexible += [s for s in self.data.get(CONF_CONSUMERS) or [] if s in names]
         inp = Inputs(
             now=now,
-            hourly=self.cost.hourly,
+            hourly=self.normal_hourly(now),
             names=names,
             flexible=flexible,
             heaters={
@@ -1431,6 +1432,23 @@ class RotationController:
             self.workdays = result
             self._forecast = None
 
+    def normal_hourly(self, now: datetime) -> dict[str, dict[str, float]]:
+        """Timeloggen uten feriene: det huset bruker til vanlig.
+
+        Er det mindre enn åtte døgn igjen, brukes alt.
+        """
+        hourly = self.cost.hourly
+        spans = self.vacation.spans(now)
+        if not spans:
+            return hourly
+        normal = {
+            key: values
+            for key, values in hourly.items()
+            if (start := dt_util.parse_datetime(key)) is None
+            or not any(a < start + timedelta(hours=1) and start < b for a, b in spans)
+        }
+        return normal if len(normal) >= NORMAL_MIN_HOURS else hourly
+
     def forecast(self, now: datetime | None = None) -> dict[str, Any]:
         """Prognoser for trinnet, resten av dagen og regningen (5 min mellomlager)."""
         now = now or dt_util.utcnow()
@@ -1443,17 +1461,22 @@ class RotationController:
         local = dt_util.as_local(now)
         today = local.date()
         month = today.isoformat()[:7]
-        hourly = self.cost.hourly
+        hourly = self.normal_hourly(now)
+        away = self.vacation.away_forecast(now)
         tiers = parse_numbers(load.option(OPT_TIERS))
         prices = load.tier_prices()
         workdays = self.workdays
         profile = hour_profile(hourly, today, workdays)
-        day = rest_of_day(profile, now, workdays)
+        day = rest_of_day(profile, now, workdays, away)
         history = day_peaks(hourly, today)
         # Målerens døgntopper i måneden er riktigere enn timeloggen
         for d, v in load.daily_peaks.items():
             parsed = dt_util.parse_date(d)
-            if parsed is not None and parsed < today:
+            if (
+                parsed is not None
+                and parsed < today
+                and (hourly is self.cost.hourly or not self.vacation.away_on(parsed))
+            ):
                 history[parsed] = v
         month_peaks = {
             d: v
@@ -1471,7 +1494,15 @@ class RotationController:
             }
         }
         tier = tier_forecast(
-            month_peaks, today_peak, now, history, tiers, prices, day.peak, workdays
+            month_peaks,
+            today_peak,
+            now,
+            history,
+            tiers,
+            prices,
+            day.peak,
+            workdays,
+            away,
         )
         result["tier"] = tier.as_dict(tiers) if tier else None
         m = self.cost.months.get(month) or {}
@@ -1486,6 +1517,7 @@ class RotationController:
             day_totals(hourly, today),
             fallback,
             workdays,
+            away,
         )
         result["energy"] = None if energy is None else energy.__dict__
         fees = self.monthly_fees()
@@ -1702,6 +1734,8 @@ class RotationController:
         for entity_id, item in self.vacation.learned.items():
             if item.get("heat"):
                 values[f"vac_heat:{entity_id}"] = item["heat"]
+            if item.get("cool"):
+                values[f"vac_cool:{entity_id}"] = item["cool"]
         deviation = self.learn.meter_deviation()
         if deviation is not None:
             values["meter_dev"] = deviation

@@ -32,6 +32,13 @@ const SUBTABS = {
     ["statistikk", "Statistikk", "mdi:chart-timeline-variant"],
     ["laert", "Lært", "mdi:school-outline"],
   ],
+  vacation: [
+    ["", "Nå", "mdi:island"],
+    ["sparing", "Sparing", "mdi:piggy-bank-outline"],
+    ["grafer", "Grafer", "mdi:chart-line"],
+    ["laert", "Lært", "mdi:school-outline"],
+    ["oppsett", "Oppsett", "mdi:cog-outline"],
+  ],
 };
 
 // Adressen etter /effektstyring → [fane, underfane]
@@ -558,6 +565,9 @@ class EffektstyringPanel extends HTMLElement {
         this._setSleep(data.entity, (h?.sleep || []).filter((id) => id !== data.value));
         break;
       }
+      case "vac-ent-remove":
+        this._vacSetupSave(data.field, this._vacSetupList(data.field).filter((id) => id !== data.value));
+        break;
       case "opt-ent-remove": {
         const current = this.entry?.settings?.values?.[data.key] || [];
         this._setOption(data.key, current.filter((id) => id !== data.value));
@@ -763,6 +773,15 @@ class EffektstyringPanel extends HTMLElement {
       el.value = "";
       el.blur(); // så brikken tegnes med en gang
       if (!current.includes(id)) this._setSleep(el.dataset.entity, [...current, id]);
+    } else if (kind === "vac-setup") {
+      this._vacSetupSave(el.dataset.field, el.value || null);
+    } else if (kind === "vac-ent-add") {
+      const id = this._entityFrom(el.value);
+      if (!id) return;
+      const current = this._vacSetupList(el.dataset.field);
+      el.value = "";
+      el.blur(); // så brikken tegnes med en gang
+      if (!current.includes(id)) this._vacSetupSave(el.dataset.field, [...current, id]);
     } else if (kind === "opt-ent-add") {
       // Godta både entitets-id og navnet slik det vises
       const id = this._entityFrom(el.value);
@@ -833,6 +852,18 @@ class EffektstyringPanel extends HTMLElement {
     } catch (err) {
       this._toast(errorText(err) || "Kunne ikke lagre");
       return false;
+    }
+  }
+
+  _vacSetupList(field) {
+    const c = this.entry?.vacation?.configured || {};
+    return { vacation_extra: c.extra, vacation_persons: c.persons, vacation_proximity: c.proximity }[field] || [];
+  }
+
+  async _vacSetupSave(field, value) {
+    if (await this._vacation({ action: "setup", field, value })) {
+      this._toast("Lagret. Effektstyring starter på nytt.");
+      setTimeout(() => this._loadInfo(), 5000);
     }
   }
 
@@ -998,7 +1029,7 @@ class EffektstyringPanel extends HTMLElement {
     } else if (this._view === "heat") {
       body = this._heatPage(e, this._sub || "");
     } else if (this._view === "vacation") {
-      body = this._vacationPage(e);
+      body = this._vacationPage(e, this._sub || "");
     } else if (this._view === "vent") {
       body = this._ventPage(e);
     } else {
@@ -1891,10 +1922,133 @@ class EffektstyringPanel extends HTMLElement {
 
   // ------------------------------------------------------------------ ferie
 
-  _vacationPage(e) {
+  _vacationPage(e, sub = "") {
     const v = e.vacation;
     if (!v) return `<div class="empty"><p>Ingen data ennå.</p></div>`;
-    return this._page([this._vacStatus(e), this._vacPlan(e), this._row([this._vacTrips(e), this._vacDevices(e)]), this._row([this._vacLearned(e), this._vacHistory(e)])]);
+    if (sub === "oppsett") return this._page([this._row([this._vacDevices(e), this._vacSetup(e)])]);
+    if (sub === "sparing") return this._page([this._vacSaving(e), this._row([this._vacSources(e), this._vacTotals(e)]), this._vacHistory(e)]);
+    if (sub === "grafer") return this._graphsView(e, "vacation");
+    if (sub === "laert" && e.learning) return this._page([this._learnOverview(e, ["vacation"], "Lært om ferien"), this._learnLog(e, 30, "vacation")]);
+    return this._page([this._vacStatus(e), this._vacKpis(e), this._vacPlan(e), this._vacTrips(e)]);
+  }
+
+  // Turen som vises under Sparing: den som pågår, ellers den siste med tall per døgn
+  _vacShown(e) {
+    const v = e.vacation;
+    if (v.saving) return { live: true, name: v.active?.name || "Ferien nå", ...v.saving };
+    const h = (v.history || []).find((x) => Object.keys(x.by_day || {}).length);
+    if (!h) return null;
+    const days = Object.values(h.by_day);
+    const sum = (k) => days.reduce((n, d) => n + d[k], 0);
+    return { live: false, name: h.name, kwh: h.saved_kwh, kr: h.saved_kr, normal: sum("normal"), used: sum("used"), by: h.by || {}, days: h.by_day };
+  }
+
+  _vacKpis(e) {
+    const v = e.vacation;
+    const tile = (label, value, note, cls = "") => `<div class="kpi"><span>${label}</span><b class="${cls}">${value}</b><small>${note}</small></div>`;
+    const tiles = [];
+    const s = v.saving;
+    if (v.away) {
+      if (s) {
+        const share = s.normal > 0 ? (s.kwh / s.normal) * 100 : 0;
+        tiles.push(tile("Spart så langt", fmt(s.kwh, 1, "kWh"), `${fmt(share, 0, "%")} under vanlig forbruk`, "pos"));
+        if (s.kr !== null && s.kr !== undefined) {
+          const start = Date.parse(v.active.start);
+          const gone = Date.now() - start;
+          const whole = v.active.end ? Date.parse(v.active.end) - start : 0;
+          // Anslag først etter et døgn: huset bruker tid på å kjøle seg ned
+          const guess = gone >= 86400000 && whole > gone ? `trolig ca. ${fmt((s.kr * whole) / gone, 0, "kr")} for hele turen` : "med prisen du har";
+          tiles.push(tile("I kroner", fmt(s.kr, 0, "kr"), guess, "pos"));
+        }
+      } else tiles.push(tile("Spart så langt", "–", "kommer etter den første hele timen borte"));
+      const ups = (v.plan || []).filter((r) => r.up && (r.state === "lower" || r.state === "off")).sort((a, b) => Date.parse(a.up) - Date.parse(b.up));
+      if (ups.length) tiles.push(tile("Varmer opp fra", this._vacWhen(ups[0].up), `${esc(ups[0].name)} er først`));
+      const rows = (v.plan || []).filter((r) => r.action !== "keep");
+      tiles.push(tile("Senket nå", `${rows.filter((r) => r.state === "lower" || r.state === "off").length} av ${rows.length}`, "termostater"));
+    } else {
+      const year = String(new Date().getFullYear());
+      const list = (v.history || []).filter((h) => String(h.end).startsWith(year));
+      if (!list.length) return "";
+      const sum = (k) => list.reduce((n, h) => n + (h[k] || 0), 0);
+      tiles.push(tile(`Spart i ${year}`, fmt(sum("saved_kwh"), 0, "kWh"), `${list.length} ${list.length === 1 ? "tur" : "turer"}`, "pos"));
+      if (sum("saved_kr")) tiles.push(tile("I kroner", fmt(sum("saved_kr"), 0, "kr"), `${fmt(sum("days"), 0)} døgn borte`, "pos"));
+    }
+    return `<section class="card wide kpis">${tiles.join("")}</section>`;
+  }
+
+  _vacSaving(e) {
+    const s = this._vacShown(e);
+    const head = `<header><ha-icon icon="mdi:chart-bar"></ha-icon><h2>Forbruk mot vanlig</h2>${s ? `<span class="muted">${esc(s.name)} · per døgn</span>` : ""}${this._infoTip("Blå søyle: det huset brukte det døgnet. Stiplet omriss: det huset vanligvis bruker de samme timene, fra døgnene før dere dro (arbeidsdag og fridag hver for seg). Bare timer dere var borte telles, så første og siste døgn er kortere. Det er ikke justert for vær: er det mye kaldere enn før turen, blir sparingen vist for lav.")}</header>`;
+    if (!s) return `<section class="card">${head}<div class="nodata">Søylene kommer etter den første hele timen borte.</div></section>`;
+    const days = Object.keys(s.days).sort();
+    const f = this._barFrame("vac_saving", days.length, Math.max(1, ...days.map((d) => Math.max(s.days[d].normal, s.days[d].used))), { unit: "kWh", height: 230 });
+    const every = f.every(46);
+    const bars = [];
+    let svg = f.grid;
+    days.forEach((d, i) => {
+      const { normal, used, kr } = s.days[d];
+      const bw = Math.min(64, Math.max(3, f.step * 0.62));
+      const x = f.left + i * f.step + (f.step - bw) / 2;
+      const rect = (val, cls) => `<rect x="${x.toFixed(1)}" y="${f.y(val).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, f.y(0) - f.y(val)).toFixed(1)}" rx="2" class="${cls}"/>`;
+      svg += rect(used, "dc-paid") + rect(normal, "dc-ref");
+      const date = new Date(`${d}T12:00:00`);
+      if (i % every === 0) svg += `<text x="${(f.left + (i + 0.5) * f.step).toFixed(1)}" y="${f.height - 7}" class="axis" text-anchor="middle">${date.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })}</text>`;
+      const diff = normal - used;
+      const row = (l, val, cls = "") => `<div class="dc-tip"><span>${l}</span><b class="${cls}">${val}</b></div>`;
+      bars.push({
+        label: date.toLocaleDateString("nb-NO", { weekday: "long", day: "numeric", month: "long" }),
+        html: row("Brukt", fmt(used, 1, "kWh")) + row("Vanlig", fmt(normal, 1, "kWh")) + row(diff >= 0 ? "Spart" : "Mer enn vanlig", fmt(Math.abs(diff), 1, "kWh"), diff >= 0 ? "pos" : "neg") + (kr ? row("Kroner", fmt(kr, 0, "kr")) : ""),
+      });
+    });
+    this._charts.vac_saving = { kind: "bar", bars, step: f.step, left: f.left, right: f.right, w: f.w };
+    return `<section class="card">${head}
+      <div class="stats">
+        <div><span>Vanlig</span><b>${fmt(s.normal, 0, "kWh")}</b></div>
+        <div><span>Brukt</span><b>${fmt(s.used, 0, "kWh")}</b></div>
+        <div><span>Spart${s.live ? " så langt" : ""}</span><b class="pos">${fmt(s.kwh, 0, "kWh")}</b>${s.kr !== null && s.kr !== undefined ? `<small>${fmt(s.kr, 0, "kr")}</small>` : ""}</div>
+      </div>
+      <div class="chart" data-chart="vac_saving" data-cw="vac_saving" data-w="${f.w}"><svg viewBox="0 0 ${f.w} ${f.height}" width="${f.w}" height="${f.height}" role="img" aria-label="Forbruk mot vanlig per døgn">${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
+      <div class="legend"><span><i class="dc-sw-paid"></i>Brukt</span><span><i class="dc-sw-ref"></i>Vanlig</span></div></div></section>`;
+  }
+
+  // Hvilke forbrukere sparingen kommer fra
+  _vacSources(e) {
+    const s = this._vacShown(e);
+    const rows = Object.entries(s?.by || {}).filter(([, kwh]) => Math.abs(kwh) >= 0.05).sort((a, b) => b[1] - a[1]);
+    if (!rows.length) return "";
+    const top = Math.max(...rows.map(([, kwh]) => Math.abs(kwh)));
+    return `<section class="card"><header><ha-icon icon="mdi:podium"></ha-icon><h2>Hvor sparingen kommer fra</h2>${this._infoTip("Forbrukere med effektsensor, mot det de vanligvis bruker de samme timene. «Mer enn vanlig» er rødt, for eksempel når noe sto på mens dere var borte.")}</header>
+      <div class="uses">${rows
+        .map(([name, kwh]) => `<div class="use ${kwh < 0 ? "more" : ""}"><div class="use-head"><span>${esc(name)}</span><b class="${kwh < 0 ? "neg" : ""}">${fmt(Math.abs(kwh), 1, "kWh")}${kwh < 0 ? " mer" : ""}</b></div><div class="use-bar"><div style="width:${((Math.abs(kwh) / top) * 100).toFixed(1)}%"></div></div></div>`)
+        .join("")}</div></section>`;
+  }
+
+  _vacTotals(e) {
+    const list = e.vacation.history || [];
+    if (!list.length) return "";
+    const sum = (k) => list.reduce((n, h) => n + (h[k] || 0), 0);
+    return `<section class="card"><header><ha-icon icon="mdi:sigma"></ha-icon><h2>Alle turer</h2></header><div class="stats">
+      <div><span>Turer</span><b>${list.length}</b><small>${fmt(sum("days"), 0)} døgn borte</small></div>
+      <div><span>Spart</span><b>${fmt(sum("saved_kwh"), 0, "kWh")}</b></div>
+      <div><span>Kroner</span><b>${sum("saved_kr") ? fmt(sum("saved_kr"), 0, "kr") : "–"}</b></div>
+    </div></section>`;
+  }
+
+  // Valgene som før bare lå under Konfigurer på nytt → Ferie
+  _vacSetup(e) {
+    const c = e.vacation.configured || {};
+    const states = this._hass?.states || {};
+    const calendars = Object.keys(states).filter((id) => id.startsWith("calendar."));
+    if (c.calendar && !calendars.includes(c.calendar)) calendars.push(c.calendar);
+    const name = (id) => states[id]?.attributes?.friendly_name || id;
+    const row = (label, about, control) => `<div class="vac-set"><b>${label}</b><span class="muted small">${about}</span>${control}</div>`;
+    const pick = (field, list, domains) => this._entPicker(list || [], domains, `data-field="${field}"`, "vac-ent", `dl-${field}`);
+    return `<section class="card"><header><ha-icon icon="mdi:cog-outline"></ha-icon><h2>Når ferien starter og slutter</h2>${this._infoTip("En endring her lagres med en gang, og Effektstyring starter på nytt i noen sekunder. En ferie som pågår, fortsetter.")}</header>
+      ${row("Kalender", "Hendelser med nøkkelordet i tittelen blir turer.", `<select data-change="vac-setup" data-field="vacation_calendar"><option value="">Ingen</option>${calendars.map((id) => `<option value="${esc(id)}" ${id === c.calendar ? "selected" : ""}>${esc(name(id))}</option>`).join("")}</select>`)}
+      ${row("Nøkkelord", "Store og små bokstaver er det samme.", `<input type="text" data-change="vac-setup" data-field="vacation_keyword" value="${esc(c.keyword || "")}">`)}
+      ${row("Personer", "Er noen hjemme i 10 minutter, avsluttes ferien.", pick("vacation_persons", c.persons, ["person"]))}
+      ${row("Avstand hjem", "Avstandssensorer fra Proximity. Er dere på vei hjem, varmes huset opp.", pick("vacation_proximity", c.proximity, ["sensor"]))}
+    </section>`;
   }
 
   _vacWhen(iso) {
@@ -1927,10 +2081,10 @@ class EffektstyringPanel extends HTMLElement {
       : `<button class="btn" data-action="vac-now"><ha-icon icon="mdi:island"></ha-icon>Borte nå</button>`;
     const cfg = v.configured || {};
     const sources = [cfg.calendar ? `kalender ${esc(cfg.calendar)} («${esc(cfg.keyword)}»)` : "", cfg.persons.length ? `${cfg.persons.length} personer` : "", cfg.proximity.length ? "Proximity" : ""].filter(Boolean).join(" · ");
-    return `<section class="card wide"><header><ha-icon icon="mdi:island"></ha-icon><h2>Ferie</h2>${head}${this._infoTip("Før avreise senkes eller slås termostatene av, etter det du har valgt under. Gulvvarme slås av noen timer før, fordi den holder på varmen. Før hjemkomst starter hver termostat så den er varm til dere er hjemme: badene med gulvvarme mye tidligere enn ovnene. Kommer noen hjem før, eller Proximity ser at dere er på vei hjem, varmes alt opp med en gang. Ferien avsluttes når noen har vært hjemme i 10 minutter.")}</header>
+    return `<section class="card wide"><header><ha-icon icon="mdi:island"></ha-icon><h2>Ferie</h2>${head}${this._infoTip("Før avreise senkes eller slås termostatene av, etter det du har valgt under Oppsett. Gulvvarme slås av noen timer før, fordi den holder på varmen. Før hjemkomst starter hver termostat så den er varm til dere er hjemme: badene med gulvvarme mye tidligere enn ovnene. Kommer noen hjem før, eller Proximity ser at dere er på vei hjem, varmes alt opp med en gang. Ferien avsluttes når noen har vært hjemme i 10 minutter.")}</header>
       ${body}
       <div class="controls">${btn}</div>
-      <p class="muted small">${sources ? `Bruker ${sources}.` : "Velg kalender, personer og Proximity under Konfigurer på nytt → Ferie."} Tider og bereder: Innstillinger → Ferie.</p>
+      <p class="muted small">${sources ? `Bruker ${sources}.` : "Velg kalender og personer under Oppsett, så starter og slutter ferien av seg selv."}</p>
     </section>`;
   }
 
@@ -1942,7 +2096,7 @@ class EffektstyringPanel extends HTMLElement {
       .filter((r) => r.action !== "keep")
       .map((r) => {
         const [label, cls] = STATE[r.state] || [r.state, ""];
-        return `<tr><td>${esc(r.name)} <span class="tag">${r.type === "floor" ? "gulvvarme" : "ovn"}</span></td><td><span class="chip ${cls}">${label}</span></td><td class="num">${this._vacWhen(r.down)}</td><td class="num">${this._vacWhen(r.up)}</td><td class="num">${fmt(r.now, 1, "°")} → ${fmt(r.setpoint, 1, "°")}</td></tr>`;
+        return `<tr><td>${esc(r.name)} <span class="tag">${{ floor: "gulvvarme", pump: "varmepumpe" }[r.type] || "ovn"}</span></td><td><span class="chip ${cls}">${label}</span></td><td class="num">${this._vacWhen(r.down)}</td><td class="num">${this._vacWhen(r.up)}</td><td class="num">${fmt(r.now, 1, "°")} → ${fmt(r.setpoint, 1, "°")}</td></tr>`;
       })
       .join("");
     return `<section class="card wide"><header><ha-icon icon="mdi:timeline-clock-outline"></ha-icon><h2>Plan</h2>${this._infoTip("«Ned» er når termostaten senkes eller slås av. «Opp» er beregnet ut fra hvor mange grader rommet må opp og hvor raskt det varmes (lært per termostat), pluss en halv time. Tiden flytter seg etter hvert som rommet kjøles ned, og når dere er på vei hjem.")}</header>
@@ -1976,25 +2130,15 @@ class EffektstyringPanel extends HTMLElement {
     const rows = (v.devices || [])
       .map((r) => {
         const sel = (field, value, opts) => `<select data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="${field}">${opts.map(([o, l]) => `<option value="${o}" ${o === value ? "selected" : ""}>${l}</option>`).join("")}</select>`;
-        return `<tr><td>${esc(r.name)}</td><td data-label="Type">${sel("device_type", r.type, [["heater", "Ovn"], ["floor", "Gulvvarme"]])}</td><td data-label="Ved ferie">${sel("device_action", r.action, [["lower", "Senk"], ["off", "Av"], ["keep", "Ikke endre"]])}</td>${r.action === "lower" ? `<td data-label="Bortetemp"><input class="vac-temp" type="number" step="0.5" min="5" max="30" data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="temp" value="${r.temp}"> °</td>` : `<td data-label="Bortetemp" class="na"><span class="muted small">–</span></td>`}</tr>`;
+        return `<tr><td>${esc(r.name)}</td><td data-label="Type">${sel("device_type", r.type, [["heater", "Ovn"], ["floor", "Gulvvarme"], ["pump", "Varmepumpe"]])}</td><td data-label="Ved ferie">${sel("device_action", r.action, [["lower", "Senk"], ["off", "Av"], ["keep", "Ikke endre"]])}</td>${r.action === "lower" ? `<td data-label="Bortetemp"><input class="vac-temp" type="number" step="0.5" min="5" max="30" data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="temp" value="${r.temp}"> °</td>` : `<td data-label="Bortetemp" class="na"><span class="muted small">–</span></td>`}</tr>`;
       })
       .join("");
     const water = e.settings?.values?.vacation_water || v.water.mode;
     const waterSel = `<select data-change="opt" data-key="vacation_water"><option value="normal" ${water === "normal" ? "selected" : ""}>Som vanlig</option><option value="off" ${water === "off" ? "selected" : ""}>Av, varm før hjemkomst</option></select>`;
-    return `<section class="card"><header><ha-icon icon="mdi:thermostat"></ha-icon><h2>Termostater og bereder</h2>${this._infoTip("Type: ovn varmer raskt, gulvvarme tregt. Senk: settes til bortetemperaturen (ikke for lavt, ellers tar oppvarmingen lang tid). Av: slås helt av (f.eks. sauna). Ikke endre: ferien rører den ikke. Gulvvarme legges til under Konfigurer på nytt → Ferie. Berederen: «Av, varm før hjemkomst» står av og fyller hele tanken før dere kommer hjem, og varmes helt opp hver 7. dag mot legionella.")}</header>
+    return `<section class="card"><header><ha-icon icon="mdi:thermostat"></ha-icon><h2>Termostater og bereder</h2>${this._infoTip("Type: ovn varmer raskt, gulvvarme tregt. Senk: settes til bortetemperaturen (ikke for lavt, ellers tar oppvarmingen lang tid). Av: slås helt av (f.eks. sauna). Ikke endre: ferien rører den ikke. Ovnene i listen er alltid med. Berederen: «Av, varm før hjemkomst» står av og fyller hele tanken før dere kommer hjem, og varmes helt opp hver 7. dag mot legionella.")}</header>
       <div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Termostat</th><th>Type</th><th>Ved ferie</th><th>Bortetemp</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="vac-set"><b>Flere termostater</b><span class="muted small">Varmepumpe, gulvvarme på bad og annet som ikke er i ovnslisten. Bare ferien senker dem.</span>${this._entPicker(v.configured.extra || [], ["climate"], `data-field="vacation_extra"`, "vac-ent", "dl-vacation_extra")}</div>
       ${e.water?.configured !== false ? `<div class="set-row"><span>Bereder</span>${waterSel}</div>` : ""}
-    </section>`;
-  }
-
-  _vacLearned(e) {
-    const rows = (e.vacation.plan || []).filter((r) => r.action !== "keep");
-    if (!rows.length) return "";
-    const body = rows
-      .map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${r.heat_rate ? `${fmt(r.heat_rate, 2)} °/t` : `<span class="muted">ikke lært</span>`}</td><td class="num">${r.cool_rate ? `${fmt(r.cool_rate, 2)} °/t` : `<span class="muted">ikke lært</span>`}</td></tr>`)
-      .join("");
-    return `<section class="card"><header><ha-icon icon="mdi:school-outline"></ha-icon><h2>Lært</h2>${this._infoTip("Oppvarming: hvor mange grader i timen rommet stiger når termostaten er satt tilbake. Nedkjøling: hvor raskt det faller når den er senket eller av. Gulvvarmen slås av så lenge før avreise at rommet faller omtrent 1 grad. Før noe er lært, brukes timene under Innstillinger → Ferie. Hver tur gjør tallene bedre.")}</header>
-      <div class="cs-table-wrap"><table class="cs-table"><thead><tr><th>Termostat</th><th class="num">Oppvarming</th><th class="num">Nedkjøling</th></tr></thead><tbody>${body}</tbody></table></div>
     </section>`;
   }
 
@@ -2324,6 +2468,21 @@ class EffektstyringPanel extends HTMLElement {
         heaterPower.length ? card("mdi:flash-outline", "Ovner: effekt", this._lineChart("g_heater_power", heaterPower, h, { unit: "W", height: 240, stack: true }), "stablet, så toppen er summen", "Hver farge er en ovn, lagt oppå hverandre. Ovner uten effektsensor er anslått fra merkeeffekten når de står på.") : "",
         heaterCharts ? card("mdi:thermometer", "Temperatur og settpunkt", `<div class="legend top"><span><i style="background:var(--es-a)"></i>Temperatur</span><span><i class="dash" style="background:#9e9e9e"></i>Settpunkt</span><span><i class="sw-band"></i>Ovnen på</span></div><div class="graph-heaters">${heaterCharts}</div>`) : "",
         outdoor.length ? card("mdi:thermometer-lines", "Ute", this._lineChart("g_outdoor", [{ name: "Ute", color: "#1a5fd0", points: outdoor }], h, { unit: "°", autoMin: true, height: 150, legend: false, format: (val) => fmt(val, 1, "°C") })) : "",
+      ];
+    }
+    if (topic === "vacation") {
+      const v = e.vacation;
+      const spans = (v.history || []).map((t) => [Date.parse(t.start), Date.parse(t.end)]);
+      if (v.active && v.away) spans.push([Date.parse(v.active.start), Date.now()]);
+      const rooms = e.heaters
+        .map((x, i) => ({ name: x.name, color: GRAPH_COLORS[i % GRAPH_COLORS.length], points: this._series(e.entities[`${x.entity_id}_temperature`], h, G) }))
+        .filter((s) => s.points.length);
+      const outdoor = e.outdoor?.source ? this._series(e.outdoor.source, h, G) : [];
+      const house = [{ name: "Hus uten bil", color: COLORS.house, points: this._baseSeries(e, h), fill: true }].filter((s) => s.points.length);
+      return [
+        card("mdi:thermometer", "Rommene", this._lineChart("g_vac_rooms", rooms, h, { unit: "°", autoMin: true, height: 280, bands: spans, format: (x) => fmt(x, 1, "°") }), "skravert = ferie", "Her ser du hvor raskt hvert rom kjøles ned når ferien starter, og om det er varmt igjen til hjemkomst."),
+        card("mdi:flash", "Huset", this._lineChart("g_vac_house", house, h, { unit: "W", height: 220, bands: spans }), "skravert = ferie"),
+        outdoor.length ? card("mdi:thermometer-lines", "Ute", this._lineChart("g_vac_outdoor", [{ name: "Ute", color: "#1a5fd0", points: outdoor }], h, { unit: "°", autoMin: true, height: 150, legend: false, format: (x) => fmt(x, 1, "°C") })) : "",
       ];
     }
     if (topic === "car") {
@@ -3080,16 +3239,16 @@ class EffektstyringPanel extends HTMLElement {
       .map((h) => `<div class="pbar2" title="kl. ${String(h).padStart(2, "0")}: hverdag ${fmt(work[h], 1, "kWh")}, fridag ${fmt(off[h], 1, "kWh")}"><div class="w" style="height:${(((work[h] || 0) / max) * 100).toFixed(1)}%"></div><div class="o" style="height:${(((off[h] || 0) / max) * 100).toFixed(1)}%"></div>${h % 3 === 0 ? `<small>${h}</small>` : ""}</div>`)
       .join("");
     return `<section class="card">
-      <header><ha-icon icon="mdi:home-clock-outline"></ha-icon><h2>Husprofil</h2><span class="muted">kWh per klokketime · ${p.days} døgn</span>${this._infoTip("Vanlig forbruk per klokketime uten berederen. Berederen bruker dette til å finne de roligste timene.")}</header>
+      <header><ha-icon icon="mdi:home-clock-outline"></ha-icon><h2>Husprofil</h2><span class="muted">kWh per klokketime · ${p.days} døgn</span>${this._infoTip("Vanlig forbruk per klokketime uten berederen. Timer dere er på ferie, er holdt utenfor. Berederen bruker dette til å finne de roligste timene.")}</header>
       <div class="pbars">${bars}</div>
       <div class="legend"><span><i class="sw-work"></i>Hverdag</span><span><i class="sw-off"></i>Fridag</span></div>
     </section>`;
   }
 
-  _learnLog(e, first = 30) {
+  _learnLog(e, first = 30, only = null) {
     const icon = { water: "mdi:water-boiler", heaters: "mdi:radiator", charging: "mdi:ev-station", meter: "mdi:meter-electric-outline", floors: "mdi:heating-coil", vacation: "mdi:beach" };
     const names = { all: "Alle", water: "Bereder", heaters: "Ovner", floors: "Gulv", charging: "Lading", vacation: "Ferie", meter: "Måler" };
-    const events = e.learning.events || [];
+    const events = (e.learning.events || []).filter((i) => !only || i.area === only);
     const present = new Set(events.map((i) => i.area));
     const filters = Object.entries(names).filter(([k]) => k === "all" || present.has(k));
     const filter = present.has(this._learnFilter) ? this._learnFilter : "all";
@@ -3220,7 +3379,7 @@ class EffektstyringPanel extends HTMLElement {
       return this._page([
         this._coolingCard(e),
         this._row([this._learnFloors(e), this._learnHeaters(e)]),
-        this._learnOverview(e, ["heaters", "cooling", "floors", "vacation"], "Lært om varmen"),
+        this._learnOverview(e, ["heaters", "cooling", "floors"], "Lært om varmen"),
         this._learnLog(e),
       ]);
     return this._page([this._cardHeaters(e), this._row([this._cardComfort(e), this._cardTips(e, ["heaters", "water", "data"], "Hva kan gjøres")])]);
@@ -4289,6 +4448,10 @@ const CSS = `
 .vac-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .vac-in { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--es-muted); flex: 1; min-width: 120px; }
 .vac-in input { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--es-line); border-radius: 6px; background: var(--es-card); color: var(--primary-text-color); }
+.vac-set { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--es-line); }
+.card .vac-set select, .card .vac-set input { width: 100%; box-sizing: border-box; }
+.vac-set select, .vac-set input { font: inherit; padding: 6px 8px; border: 1px solid var(--es-line); border-radius: 6px; background: var(--es-card); color: var(--primary-text-color); max-width: 420px; }
+.use.more .use-bar > div { background: var(--es-bad); }
 .vac-dev select, .vac-temp { font: inherit; font-size: 13px; padding: 3px 4px; border: 1px solid var(--es-line); border-radius: 6px; background: var(--es-card); color: var(--primary-text-color); }
 .vac-temp { width: 64px; }
 :host {

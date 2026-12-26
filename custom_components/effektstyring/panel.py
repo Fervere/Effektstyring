@@ -11,6 +11,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
@@ -24,10 +25,16 @@ from .config_flow import (
     tier_options,
 )
 from .const import (
+    CONF_HEATERS,
     CONF_METER_ENERGY,
     CONF_NORGES_SENSOR,
     CONF_OUTDOOR_TEMP,
     CONF_SPOT,
+    CONF_VAC_CALENDAR,
+    CONF_VAC_EXTRA,
+    CONF_VAC_KEYWORD,
+    CONF_VAC_PERSONS,
+    CONF_VAC_PROXIMITY,
     DEFAULTS,
     DOMAIN,
     HEATER_CONTROLS,
@@ -596,6 +603,7 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
                 1,
                 event=f"{name}: nedkjøling",
                 note="hvor tidlig den senkes før dere reiser",
+                spark=f"vac_cool:{entity_id}",
             )
     if load.charger:
         auto = {
@@ -679,7 +687,8 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
                 event=f"Utkobling trinn {level}: frigjort",
                 note="måles når trinnet kobles ut; trinnet kobles inn igjen når det er så mye ledig",
             )
-    days = profile_days(c.cost.hourly)
+    normal_hours = c.normal_hourly(now)
+    days = profile_days(normal_hours)
     add(
         "profile",
         "house",
@@ -690,7 +699,7 @@ def _learn_items(c: Any, events: list[dict[str, Any]], now: datetime) -> list[di
         7,
         note="brukes av berederen og prognosene",
     )
-    history = len(day_peaks(c.cost.hourly, dt_util.as_local(now).date()))
+    history = len(day_peaks(normal_hours, dt_util.as_local(now).date()))
     add(
         "forecast",
         "house",
@@ -708,6 +717,7 @@ def _learning_info(c: Any) -> dict[str, Any]:
     """Alt som læres, til Læring-fanen."""
     load = c.load
     now = dt_util.utcnow()
+    normal_hours = c.normal_hourly(now)
     water = load.water
     events = list(c.learn.events)
     # Eldre justeringer av ladingen (før den samlede loggen fantes)
@@ -750,9 +760,9 @@ def _learning_info(c: Any) -> dict[str, Any]:
         "meter_corrected": round(c.energy.jumped, 2),
         "meter_ahead": c.energy.deviation,
         "profile": {
-            "workday": profile(c.cost.hourly, now, workday=True),
-            "offday": profile(c.cost.hourly, now, workday=False),
-            "days": profile_days(c.cost.hourly),
+            "workday": profile(normal_hours, now, workday=True),
+            "offday": profile(normal_hours, now, workday=False),
+            "days": profile_days(normal_hours),
         },
         "heaters": [
             {
@@ -1312,11 +1322,44 @@ def _when(value: Any) -> datetime | None:
     return dt_util.as_utc(parsed)
 
 
+# Feltene på Ferie-fanen som ligger i oppsettet: domene, og om det er en liste
+VAC_SETUP = {
+    CONF_VAC_EXTRA: ("climate", True),
+    CONF_VAC_CALENDAR: ("calendar", False),
+    CONF_VAC_KEYWORD: (None, False),
+    CONF_VAC_PERSONS: ("person", True),
+    CONF_VAC_PROXIMITY: ("sensor", True),
+}
+
+
+def _vacation_setup(entry: Any, field: str | None, value: Any) -> dict[str, Any]:
+    """Oppsettet med det nye valget. Tomt valg fjerner feltet."""
+    if field not in VAC_SETUP:
+        raise vol.Invalid("Ukjent felt")
+    domain, many = VAC_SETUP[field]
+    if many != isinstance(value, list) and value is not None:
+        raise vol.Invalid("Ugyldig verdi")
+    if domain is not None and value:
+        for entity_id in value if many else [value]:
+            if not cv.entity_domain(domain)(entity_id):
+                raise vol.Invalid("Ugyldig verdi")
+    if field == CONF_VAC_EXTRA and set(value or []) & set(
+        entry.data.get(CONF_HEATERS) or []
+    ):
+        raise vol.Invalid("Ovnene i listen er allerede med")
+    data = {k: v for k, v in entry.data.items() if k != field}
+    if isinstance(value, str):
+        value = value.strip()
+    return {**data, field: value} if value else data
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/vacation",
         vol.Required("entry_id"): str,
-        vol.Required("action"): vol.In(["add", "delete", "now", "stop", "device"]),
+        vol.Required("action"): vol.In(
+            ["add", "delete", "now", "stop", "device", "setup"]
+        ),
         vol.Optional("trip_id"): str,
         vol.Optional("name"): str,
         vol.Optional("start"): str,
@@ -1325,6 +1368,8 @@ def _when(value: Any) -> datetime | None:
         vol.Optional("device_type"): vol.In(VAC_TYPES),
         vol.Optional("device_action"): vol.In(VAC_ACTIONS),
         vol.Optional("temp"): vol.All(vol.Coerce(float), vol.Range(min=5, max=30)),
+        vol.Optional("field"): vol.In(list(VAC_SETUP)),
+        vol.Optional("value"): vol.Any([str], str, None),
     }
 )
 @websocket_api.require_admin
@@ -1358,6 +1403,16 @@ def ws_vacation(
         vac.start_now(_when(msg.get("end")))
     elif action == "stop":
         vac.stop_now()
+    elif action == "setup":
+        # Entitetene ligger i oppsettet: endringen laster integrasjonen på nytt
+        try:
+            data = _vacation_setup(entry, msg.get("field"), msg.get("value"))
+        except vol.Invalid as err:
+            connection.send_error(msg["id"], "invalid_format", str(err))
+            return
+        hass.config_entries.async_update_entry(entry, data=data)
+        connection.send_result(msg["id"], {})
+        return
     else:
         entity_id = msg.get("entity_id")
         if entity_id not in vac.entities():
@@ -1377,6 +1432,11 @@ def ws_vacation(
         hass.config_entries.async_update_entry(
             entry, options={**entry.options, OPT_VAC_DEVICES: devices}
         )
+        if entity_id not in c.heaters and (kind == "pump") != (
+            current["type"] == "pump"
+        ):
+            # Varmepumper er ikke med i gulvvarmens veksling
+            hass.config_entries.async_schedule_reload(entry.entry_id)
     c.refresh()
     entry.async_create_background_task(
         hass, vac.async_step(dt_util.utcnow()), f"{DOMAIN} ferie"

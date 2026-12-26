@@ -214,7 +214,7 @@
         "title": "Vacation",
         "description": "All heaters in the heater list are always part of the vacation. Type (heater or floor heating), action and vacation temperature are set on the Vacation tab. Here you choose what the vacation needs from Home Assistant, and any thermostats not in the heater list.",
         "data": {
-          "vacation_extra": "Floor heating that controls itself",
+          "vacation_extra": "Other thermostats (heat pump, floor heating)",
           "vacation_calendar": "Calendar",
           "vacation_keyword": "Keyword in the title",
           "vacation_persons": "Persons",

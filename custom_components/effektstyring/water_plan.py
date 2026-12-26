@@ -47,6 +47,9 @@ def profile(
     result = {h: sum(v) / len(v) for h, v in sums.items() if v}
     if workday is not None and len(result) < 12:
         return profile(hourly, now, exclude, days, None)
+    if len(result) < 12 and days < 31:
+        # Nettopp hjemme fra en lang ferie: ferietimene er holdt utenfor
+        return profile(hourly, now, exclude, 31, None)
     return result
 
 
