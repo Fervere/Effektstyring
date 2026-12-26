@@ -14,29 +14,40 @@ const PATHS = { settings: "/innstillinger", heat: "/varme", car: "/bil", power: 
 const ALIASES = { "/trinn": ["power", "kapasitet"], "/kostnad": ["power", "kostnad"], "/grafer": ["power", "grafer"], "/laering": ["heat", "laert"], "/lading": ["car", ""] };
 // Underfaner per tema: [nøkkel i adressen, navn, ikon]. Første er standard.
 const SUBTABS = {
+  "": [
+    ["", "Nå", "mdi:view-dashboard-outline"],
+    ["oppsett", "Oppsett", "mdi:cog-outline"],
+  ],
   power: [
     ["", "Nå", "mdi:flash"],
     ["kapasitet", "Kapasitetsledd", "mdi:stairs"],
     ["kostnad", "Kostnad", "mdi:cash-multiple"],
     ["grafer", "Grafer", "mdi:chart-line"],
     ["laert", "Lært", "mdi:school-outline"],
+    ["oppsett", "Oppsett", "mdi:cog-outline"],
   ],
   heat: [
     ["", "Rom", "mdi:radiator"],
     ["bereder", "Bereder", "mdi:water-boiler"],
     ["grafer", "Grafer", "mdi:chart-line"],
     ["laert", "Lært", "mdi:school-outline"],
+    ["oppsett", "Oppsett", "mdi:cog-outline"],
   ],
   car: [
     ["", "Lading", "mdi:ev-station"],
     ["statistikk", "Statistikk", "mdi:chart-timeline-variant"],
     ["laert", "Lært", "mdi:school-outline"],
+    ["oppsett", "Oppsett", "mdi:cog-outline"],
   ],
   vacation: [
     ["", "Nå", "mdi:island"],
     ["sparing", "Sparing", "mdi:piggy-bank-outline"],
     ["grafer", "Grafer", "mdi:chart-line"],
     ["laert", "Lært", "mdi:school-outline"],
+    ["oppsett", "Oppsett", "mdi:cog-outline"],
+  ],
+  vent: [
+    ["", "Nå", "mdi:fan"],
     ["oppsett", "Oppsett", "mdi:cog-outline"],
   ],
   // Hvert tema har utstyret (sensorer og enheter) og hvordan det styres
@@ -63,6 +74,16 @@ const SET_TOPICS = {
   ventilasjon: [],
   ferie: ["vacation"],
   varsler: ["notify"],
+};
+
+// Temaene under Oppsett på hver fane (Ferie har sin egen side). Det samme står samlet
+// under tannhjulet. Varsler og brann hører ikke til en egen fane, så de står på Oversikt.
+const TAB_TOPICS = {
+  "": ["varsler"],
+  power: ["", "grenser"],
+  heat: ["ovner", "varmepumpe", "bereder"],
+  car: ["bil"],
+  vent: ["ventilasjon"],
 };
 
 // Adressen etter /effektstyring → [fane, underfane]
@@ -95,7 +116,9 @@ function parsePath(path) {
   if (ALIASES[p]) return ALIASES[p];
   const [, first = "", second = ""] = p.split("/");
   const view = VIEWS[`/${first}`] || "";
-  const sub = (SUBTABS[view] || []).some(([k]) => k && k === second) ? second : "";
+  // Oversikt har ikke noe eget ledd i adressen: /oppsett er underfanen der
+  const wanted = view ? second : first;
+  const sub = (SUBTABS[view] || []).some(([k]) => k && k === wanted) ? wanted : "";
   return [view, sub];
 }
 const GRAPH_COLORS = ["#2196f3", "#ff9800", "#4caf50", "#e91e63", "#9c27b0", "#00bcd4", "#795548", "#607d8b", "#cddc39", "#ff5722"];
@@ -287,11 +310,14 @@ class EffektstyringPanel extends HTMLElement {
   _showView(view, sub = "") {
     if (view === (this._view || "") && sub === (this._sub || "")) return;
     const from = this._view || "";
+    const fromSub = this._sub || "";
     this._view = view;
     this._sub = sub;
     this._viewChanged = true;
     const path = `${PATHS[view] || ""}${sub ? `/${sub}` : ""}`;
-    if (view && !from) {
+    // Tilbake skal gå til forsiden av Oversikt, så Oppsett der legges ikke i historikken
+    if (!from) this._pushed = false;
+    if (view && !from && !fromSub) {
       this._pushed = true;
       this._navigate(path);
     } else if (!view && this._pushed) {
@@ -602,6 +628,10 @@ class EffektstyringPanel extends HTMLElement {
           const many = data.key === "openings" || field?.many;
           return many ? list.filter((id) => id !== data.value) : null;
         });
+        break;
+      case "set-topic":
+        this._setTopic = { ...(this._setTopic || {}), [this._view || ""]: data.value };
+        this._schedule(true);
         break;
       case "setup-discard":
         this._setupDraft = null;
@@ -1082,6 +1112,8 @@ class EffektstyringPanel extends HTMLElement {
       body = `<div class="empty"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon><p>Effektstyring er ikke satt opp ennå.</p><p class="muted">Innstillinger → Enheter og tjenester → Legg til integrasjon → Effektstyring</p></div>`;
     } else if (this._settingsOpen) {
       body = this._settingsPage(e);
+    } else if (this._sub === "oppsett" && this._view !== "vacation") {
+      body = this._tabSetup(e, this._view || "");
     } else if (this._view === "car") {
       body = this._carPage(e, this._sub || "");
     } else if (this._view === "power") {
@@ -1832,7 +1864,28 @@ class EffektstyringPanel extends HTMLElement {
     return `<div class="opt ${stack ? "stack" : ""}"><div class="opt-text"><span>${esc(label)}</span>${desc ? `<small>${esc(desc)}</small>` : ""}</div><div class="opt-ctl">${control}</div></div>`;
   }
 
+  // Innstillingssiden bak tannhjulet: ett tema om gangen, valgt med underfanene
   _settingsPage(e) {
+    return `<div class="settings-page">${this._settingsTopic(e, this._sub || "")}${this._setupBar()}</div>`;
+  }
+
+  // Oppsett på en fane: temaene som hører til den, med de samme kortene som bak tannhjulet
+  _tabSetup(e, view) {
+    const topics = TAB_TOPICS[view] || [];
+    const picked = this._setTopic?.[view];
+    const topic = topics.includes(picked) ? picked : topics[0];
+    const names = Object.fromEntries(SUBTABS.settings.map(([k, label]) => [k, label]));
+    const picker =
+      topics.length > 1
+        ? `<div class="page-bar"><div class="segmented" role="group" aria-label="Velg tema">${topics
+            .map((k) => `<button class="${k === topic ? "on" : ""}" aria-pressed="${k === topic}" data-action="set-topic" data-value="${k}">${esc(names[k])}</button>`)
+            .join("")}</div></div>`
+        : "";
+    return `<div class="settings-page">${picker}${this._settingsTopic(e, topic)}${this._setupBar()}</div>`;
+  }
+
+  // Utstyret og valgene for ett tema
+  _settingsTopic(e, sub) {
     this._loadTranslations();
     const settings = e.settings || { sections: [], values: {}, receivers: [], tts_soner: true };
     const icons = {
@@ -1877,7 +1930,6 @@ class EffektstyringPanel extends HTMLElement {
         e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : "",
       ],
     };
-    const sub = this._sub || "";
     const cards = settings.sections.filter((sec) => (SET_TOPICS[sub] || []).includes(sec.name)).map((sec) => {
       const title = this._t(`options.step.init.sections.${sec.name}.name`, sec.name);
       const top = (extras[sec.name] || []).filter(Boolean).join("");
@@ -1911,13 +1963,10 @@ class EffektstyringPanel extends HTMLElement {
       const about = this._t(`options.step.init.sections.${sec.name}.description`);
       return this._setSection(sec.name, icons[sec.name] || "mdi:cog", title, about, `${top ? `<div class="controls column">${top}</div>` : ""}<div class="opts">${fields}</div>`);
     });
-    return `<div class="settings-page">
-      ${this._equipmentCard(e, sub)}
+    return `${this._equipmentCard(e, sub)}
       ${sub === "ovner" ? this._controlCard(e) : ""}
       ${cards.length ? `<div class="set-grid set-list">${cards.join("")}</div>` : ""}
-      ${sub === "ferie" && e.vacation ? this._row([this._vacDevices(e), this._vacSetup()]) : ""}
-      ${this._setupBar()}
-    </div>`;
+      ${sub === "ferie" && e.vacation ? this._row([this._vacDevices(e), this._vacSetup()]) : ""}`;
   }
 
 
@@ -5272,6 +5321,7 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .set-card.fold.open .chev { transform: rotate(180deg); }
 .fold-body { margin-top: 10px; }
 .settings-page > .set-card.fold.wide { margin-bottom: 10px; }
+.settings-page > .page-bar { margin-bottom: 12px; }
 .h-edit { display: flex; align-items: center; gap: 6px; }
 .h-edit b { min-width: 46px; text-align: center; }
 .tstep { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--es-line); background: var(--es-card); color: var(--primary-text-color); font-size: 18px; line-height: 1; cursor: pointer; }

@@ -21,7 +21,7 @@ w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 w.scrollTo = () => {};
 const errors = [];
 w.addEventListener("error", (ev) => errors.push(String(ev.error?.stack || ev.message)));
-w.eval(`${fs.readFileSync(jsPath, "utf8")}\n;window.__S = SUBTABS; window.__V = VIEWS;`);
+w.eval(`${fs.readFileSync(jsPath, "utf8")}\n;window.__S = SUBTABS; window.__V = VIEWS; window.__T = TAB_TOPICS;`);
 
 const hass = {
   states: data.states,
@@ -42,7 +42,7 @@ el.panel = { url_path: "effektstyring" };
 el.hass = hass;
 await new Promise((r) => setTimeout(r, 300));
 
-const paths = [""];
+const paths = ["", "/oppsett"];
 for (const [p, view] of Object.entries(w.__V)) {
   paths.push(p);
   for (const [sub] of w.__S[view] || []) if (sub) paths.push(`${p}/${sub}`);
@@ -93,6 +93,32 @@ if (el.entry.vacation) {
     if (!el.shadowRoot.querySelector('[data-key="vacation_pump_lead_h"]')) errors.push("ferie: mangler forsprang");
   }
 }
+// Oppsett på fanene: de samme kortene som bak tannhjulet, og riktig tema
+const cards = () => [...el.shadowRoot.querySelectorAll(".settings-page .set-card")].map((c) => c.textContent).join("|");
+for (const [view, topics] of Object.entries(w.__T)) {
+  const base = Object.keys(w.__V).find((p) => w.__V[p] === view) || "";
+  for (const topic of topics) {
+    el.route = { path: topic ? `/innstillinger/${topic}` : "/innstillinger" };
+    el._render();
+    const want = cards();
+    el.route = { path: `${base}/oppsett` };
+    el._render();
+    if (topics.length > 1) {
+      const button = el.shadowRoot.querySelector(`[data-action="set-topic"][data-value="${topic}"]`);
+      if (!button) errors.push(`${base}/oppsett: mangler valget «${topic}»`);
+      button?.click();
+      el._render();
+    }
+    if (!want || cards() !== want) errors.push(`${base}/oppsett: feil kort for «${topic}»`);
+  }
+  if (el.shadowRoot.querySelector(".subtabs .on")?.dataset.sub !== "oppsett") errors.push(`${base}: Oppsett er ikke valgt`);
+}
+// Fra Oppsett på Oversikt til en annen fane og tilbake: forsiden, ikke Oppsett
+el.route = { path: "/oppsett" };
+el._showView("power");
+el._showView("");
+await new Promise((r) => setTimeout(r, 50));
+if (w.location.pathname !== "/effektstyring" || el._sub) errors.push(`tilbake til Oversikt: ${w.location.pathname}`);
 if (errors.length) {
   console.log(errors.join("\n"));
   process.exit(1);
