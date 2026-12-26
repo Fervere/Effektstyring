@@ -39,6 +39,30 @@ const SUBTABS = {
     ["laert", "Lært", "mdi:school-outline"],
     ["oppsett", "Oppsett", "mdi:cog-outline"],
   ],
+  // Hvert tema har utstyret (sensorer og enheter) og hvordan det styres
+  settings: [
+    ["", "Strøm og priser", "mdi:flash"],
+    ["grenser", "Sikring og grenser", "mdi:tune-vertical"],
+    ["ovner", "Ovner", "mdi:radiator"],
+    ["varmepumpe", "Varmepumpe", "mdi:heat-pump-outline"],
+    ["bereder", "Bereder", "mdi:water-boiler"],
+    ["bil", "Billader", "mdi:ev-station"],
+    ["ventilasjon", "Ventilasjon", "mdi:fan"],
+    ["ferie", "Ferie", "mdi:island"],
+    ["varsler", "Varsler og brann", "mdi:bell-outline"],
+  ],
+};
+// Seksjonene med innstillinger under hvert tema
+const SET_TOPICS = {
+  "": ["tariff", "price", "supplier"],
+  grenser: ["limits"],
+  ovner: ["rotation"],
+  varmepumpe: ["comfort"],
+  bereder: ["water"],
+  bil: ["car"],
+  ventilasjon: [],
+  ferie: ["vacation"],
+  varsler: ["notify"],
 };
 
 // Adressen etter /effektstyring → [fane, underfane]
@@ -570,6 +594,20 @@ class EffektstyringPanel extends HTMLElement {
         this._setSleep(data.entity, (h?.sleep || []).filter((id) => id !== data.value));
         break;
       }
+      case "setup-remove":
+        this._setupChoose(data, (list) => {
+          const field = this.entry?.settings?.setup?.fields.find((f) => f.key === data.key);
+          const many = data.key === "openings" || field?.many;
+          return many ? list.filter((id) => id !== data.value) : null;
+        });
+        break;
+      case "setup-discard":
+        this._setupDraft = null;
+        this._schedule(true);
+        break;
+      case "setup-save":
+        this._setupSave();
+        break;
       case "vac-ent-remove":
         this._vacSetupSave(data.field, this._vacSetupList(data.field).filter((id) => id !== data.value));
         break;
@@ -778,6 +816,25 @@ class EffektstyringPanel extends HTMLElement {
       el.value = "";
       el.blur(); // så brikken tegnes med en gang
       if (!current.includes(id)) this._setSleep(el.dataset.entity, [...current, id]);
+    } else if (kind === "setup") {
+      const n = el.dataset.type === "number" ? parseFloat(String(el.value).replace(",", ".")) : null;
+      if (el.dataset.type === "number" && !Number.isFinite(n)) return;
+      this._setupSet(el.dataset.key, n ?? (el.value || null));
+    } else if (kind === "setup-check") {
+      this._setupChoose(el.dataset, (list) => (el.checked ? [...list, el.value] : list.filter((v) => v !== el.value)));
+    } else if (kind === "setup-pick") {
+      const v = el.value;
+      if (!v) return;
+      el.value = "";
+      el.blur();
+      this._setupChoose(el.dataset, (list) => [...list, v]);
+    } else if (kind === "setup-add") {
+      const id = this._entityFrom(el.value);
+      if (!id) return;
+      const many = !!el.dataset.many;
+      el.value = "";
+      el.blur(); // så brikken tegnes med en gang
+      this._setupChoose(el.dataset, (list) => (many ? [...list.filter((x) => x !== id), id] : id));
     } else if (kind === "vac-setup") {
       this._vacSetupSave(el.dataset.field, el.value || null);
     } else if (kind === "vac-ent-add") {
@@ -1061,7 +1118,7 @@ class EffektstyringPanel extends HTMLElement {
     const viewTitle = "Innstillinger";
     const problemBox = e && issues.count && this._problemsOpen ? this._problemBox(e, issues) : "";
     const tabs = e && !settings ? this._tabs(e) : "";
-    const subtabs = e && !settings ? this._subtabs(e) : "";
+    const subtabs = e ? this._subtabs(e) : "";
     const html = `
       <div class="toolbar">
         ${settings ? `<button class="icon-btn" data-action="close-settings" aria-label="Tilbake" title="Tilbake"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : `<ha-menu-button></ha-menu-button>`}
@@ -1644,7 +1701,7 @@ class EffektstyringPanel extends HTMLElement {
       })
       .join("");
     return `<div class="group list self">
-        <div class="g-head"><b>Styrer seg selv</b><span class="muted">${this._floorMode(e.floor_alt)}</span>${this._floorAltStats(e)}${this._infoTip("Termostatene regulerer selv og telles ikke i listen. Prikken lyser når de varmer (fra effektsensoren, eller termostatens egen melding uten sensor). Effektstyring senker dem 2 grader en stund når to vil varme samtidig, eller når timen går over timesgrensen. Ferien senker dem før avreise og varmer opp før hjemkomst. Legges til under Konfigurer på nytt → Ferie.")}</div>
+        <div class="g-head"><b>Styrer seg selv</b><span class="muted">${this._floorMode(e.floor_alt)}</span>${this._floorAltStats(e)}${this._infoTip("Termostatene regulerer selv og telles ikke i listen. Prikken lyser når de varmer (fra effektsensoren, eller termostatens egen melding uten sensor). Effektstyring senker dem 2 grader en stund når to vil varme samtidig, eller når timen går over timesgrensen. Ferien senker dem før avreise og varmer opp før hjemkomst. Legges til under Ferie → Oppsett.")}</div>
         ${rows}
       </div>`;
   }
@@ -1678,7 +1735,7 @@ class EffektstyringPanel extends HTMLElement {
       // Siden er på norsk, så innstillingene hentes alltid på norsk
       const language = "nb";
       const results = await Promise.all(
-        ["options", "selector"].map((category) =>
+        ["options", "selector", "config"].map((category) =>
           this._hass.callWS({ type: "frontend/get_translations", language, category, integration: ["effektstyring"] })
         )
       );
@@ -1823,7 +1880,8 @@ class EffektstyringPanel extends HTMLElement {
         e.entities.summary ? `<div class="set-row"><span>Ukesoppsummering</span>${this._button(e.entities.summary, "Send nå", "mdi:send")}</div>` : "",
       ],
     };
-    const cards = settings.sections.map((sec) => {
+    const sub = this._sub || "";
+    const cards = settings.sections.filter((sec) => (SET_TOPICS[sub] || []).includes(sec.name)).map((sec) => {
       const title = this._t(`options.step.init.sections.${sec.name}.name`, sec.name);
       const top = (extras[sec.name] || []).filter(Boolean).join("");
       const hourMode = settings.values.hour_mode;
@@ -1857,12 +1915,155 @@ class EffektstyringPanel extends HTMLElement {
       return this._setSection(sec.name, icons[sec.name] || "mdi:cog", title, about, `${top ? `<div class="controls column">${top}</div>` : ""}<div class="opts">${fields}</div>`);
     });
     return `<div class="settings-page">
-      ${this._controlCard(e)}
-      <div class="set-grid set-list">${cards.join("")}</div>
-      <a class="more-link" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog-outline"></ha-icon>Ovner, sensorer, lader og bereder: Konfigurer på nytt under integrasjonen</a>
+      ${this._equipmentCard(e, sub)}
+      ${sub === "ovner" ? this._controlCard(e) : ""}
+      ${cards.length ? `<div class="set-grid set-list">${cards.join("")}</div>` : ""}
+      ${sub === "ferie" && e.vacation ? this._row([this._vacDevices(e), this._vacSetup(e)]) : ""}
+      ${this._setupBar()}
     </div>`;
   }
 
+
+  // Utstyret for temaet: det som før bare lå under «Konfigurer på nytt»
+  _equipmentCard(e, sub) {
+    const setup = e.settings?.setup;
+    if (!setup) return "";
+    const topic = sub || "strom";
+    const fields = setup.fields.filter((f) => f.topic === topic);
+    if (!fields.length) return "";
+    const draft = this._setupDraft || {};
+    const lists = {};
+    const rows = fields.map((f) => this._setupField(f, f.key in draft ? draft[f.key] : f.value, lists)).join("");
+    const heaters = topic === "ovner" ? this._setupHeaters(e, setup, lists) : "";
+    const data = Object.entries(lists)
+      .map(([id, options]) => `<datalist id="${esc(id)}">${options.map(([v, name]) => `<option value="${esc(v)}">${esc(name)}</option>`).join("")}</datalist>`)
+      .join("");
+    return `<section class="card set-card equip"><header><ha-icon icon="mdi:connection"></ha-icon><h2>Utstyr og sensorer</h2>${this._infoTip("Enhetene Effektstyring bruker. Endringene samles, og lagres når du trykker «Lagre og start på nytt» nederst. Omstarten tar noen sekunder. Tomt felt betyr at det ikke brukes.")}</header><div class="opts">${rows}</div>${heaters}${data}</section>`;
+  }
+
+  // Søkefelt for entiteter. Forslagene deles av felt med samme domene og type
+  _setupPick(chosen, many, domains, classes, attrs, lists) {
+    const states = this._hass?.states || {};
+    const name = (id) => states[id]?.attributes?.friendly_name || id;
+    const id = `dl-set-${[...domains, ...classes].join("-")}`;
+    if (!lists[id])
+      lists[id] = Object.keys(states)
+        .filter((x) => domains.includes(x.split(".")[0]) && (!classes.length || classes.includes(states[x].attributes?.device_class)))
+        .map((x) => [x, name(x)])
+        .sort((a, b) => a[1].localeCompare(b[1], "nb"));
+    const chips = chosen
+      .map((x) => `<span class="chip${states[x] ? "" : " warn"}" title="${esc(x)}">${esc(name(x))}${states[x] ? "" : " (finnes ikke)"}<button class="chip-x" data-action="setup-remove" ${attrs} data-value="${esc(x)}" aria-label="Fjern ${esc(name(x))}">×</button></span>`)
+      .join("");
+    const search = many || !chosen.length ? `<input type="search" class="wide" list="${esc(id)}" data-change="setup-add" ${attrs} data-many="${many ? 1 : ""}" placeholder="Søk etter navn eller entitet …" spellcheck="false" autocomplete="off">` : "";
+    return `<div class="ent-pick">${chips ? `<div class="chips">${chips}</div>` : ""}${search}</div>`;
+  }
+
+  _setupField(f, value, lists) {
+    const base = `config.step.${f.step}`;
+    const label = this._t(`${base}.data.${f.key}`, f.key);
+    const desc = this._t(`${base}.data_description.${f.key}`);
+    const key = `data-key="${esc(f.key)}"`;
+    const list = Array.isArray(value) ? value : value ? [value] : [];
+    let control;
+    let stack = false;
+    if (f.type === "entity") {
+      stack = true;
+      control = this._setupPick(list, f.many, f.domain, f.device_class, key, lists);
+    } else if (f.type === "number") {
+      control = `<span class="input"><input type="number" inputmode="decimal" data-change="setup" data-type="number" ${key} value="${esc(value ?? "")}" min="${esc(f.min)}" max="${esc(f.max)}" step="${esc(f.increment ?? 1)}"><em>${esc(f.unit)}</em></span>`;
+    } else {
+      const text = ([v, name]) => (f.translation_key ? this._t(`selector.${f.translation_key}.options.${v}`, name) : name);
+      if (f.many) {
+        stack = true;
+        const free = f.options.filter((o) => !list.includes(o[0]));
+        // Lange lister: valgte som brikker, resten i en nedtrekksliste
+        control = f.options.length > 10
+          ? `<div class="ent-pick">${list.length ? `<div class="chips">${list.map((v) => { const o = f.options.find((x) => x[0] === v); return `<span class="chip${o ? "" : " warn"}">${esc(o ? text(o) : `${v} (finnes ikke)`)}<button class="chip-x" data-action="setup-remove" ${key} data-value="${esc(v)}" aria-label="Fjern">×</button></span>`; }).join("")}</div>` : ""}<select data-change="setup-pick" ${key}><option value="">Legg til …</option>${free.map((o) => `<option value="${esc(o[0])}">${esc(text(o))}</option>`).join("")}</select></div>`
+          : f.options.length
+          ? `<div class="checks">${f.options.map((o) => `<label class="check"><input type="checkbox" data-change="setup-check" ${key} value="${esc(o[0])}" ${list.includes(o[0]) ? "checked" : ""}><span>${esc(text(o))}</span></label>`).join("")}</div>`
+          : `<span class="muted small">Fant ingen å velge.</span>`;
+      } else {
+        const known = f.options.some(([v]) => v === value);
+        control = `<select data-change="setup" ${key}>${f.key === "meter_mode" ? "" : `<option value="">Ingen</option>`}${value && !known ? `<option value="${esc(value)}" selected>${esc(value)} (finnes ikke)</option>` : ""}${f.options.map((o) => `<option value="${esc(o[0])}" ${o[0] === value ? "selected" : ""}>${esc(text(o))}</option>`).join("")}</select>`;
+      }
+    }
+    return `<div class="opt ${stack ? "stack" : ""}"><div class="opt-text"><span>${esc(label)}</span>${desc ? `<small>${esc(desc)}</small>` : ""}</div><div class="opt-ctl">${control}</div></div>`;
+  }
+
+  // Effektsensor og dører for hver ovn, og effektsensor for gulvvarmen
+  _setupHeaters(e, setup, lists) {
+    const draft = this._setupDraft || {};
+    const heaters = draft.heaters || setup.fields.find((f) => f.key === "heaters")?.value || [];
+    const extra = (e.vacation?.configured?.extra || []).filter((id) => !heaters.includes(id));
+    const power = draft.heater_power || setup.heater_power;
+    const doors = draft.openings || setup.openings;
+    const name = (id) => this._hass?.states?.[id]?.attributes?.friendly_name || id;
+    const rows = [...heaters, ...extra]
+      .map((id) => {
+        const attrs = (map) => `data-key="${map}" data-heater="${esc(id)}"`;
+        const found = e.heaters.find((h) => h.entity_id === id)?.power_source;
+        const auto = !power[id] && found ? `<span class="muted small">Funnet av seg selv: ${esc(name(found))}</span>` : "";
+        return `<div class="eq-heater"><b>${esc(name(id))}</b>
+          <div><span class="muted small">Effektsensor</span>${auto}${this._setupPick(power[id] ? [power[id]] : [], false, ["sensor"], ["power"], attrs("heater_power"), lists)}</div>
+          ${extra.includes(id) ? "<div></div>" : `<div><span class="muted small">Dør og vindu</span>${this._setupPick(doors[id] || [], true, ["binary_sensor"], setup.opening_classes, attrs("openings"), lists)}</div>`}
+        </div>`;
+      })
+      .join("");
+    return `<h3 class="cs-sub">Per ovn</h3><p class="muted small">Uten effektsensor brukes merkeeffekten. Står døren eller vinduet åpent i over 2 minutter, slås ovnen av til det har vært lukket i 1 minutt.</p>${rows}`;
+  }
+
+  _setupBar() {
+    const n = Object.keys(this._setupDraft || {}).length;
+    if (!n) return "";
+    return `<div class="setup-bar" role="status"><span>${n === 1 ? "1 endring er" : `${n} endringer er`} ikke lagret</span><span class="spacer"></span><button class="btn" data-action="setup-discard" ${this._setupSaving ? "disabled" : ""}>Forkast</button><button class="btn active" data-action="setup-save" ${this._setupSaving ? "disabled" : ""}>${this._setupSaving ? "Lagrer …" : "Lagre og start på nytt"}</button></div>`;
+  }
+
+  _setupValue(key) {
+    const setup = this.entry?.settings?.setup;
+    if (this._setupDraft && key in this._setupDraft) return this._setupDraft[key];
+    if (key === "heater_power" || key === "openings") return setup?.[key] || {};
+    return setup?.fields.find((f) => f.key === key)?.value ?? null;
+  }
+
+  // Legg endringen i utkastet, og ta den ut igjen når den er lik det lagrede
+  _setupSet(key, value) {
+    const draft = { ...(this._setupDraft || {}) };
+    delete draft[key];
+    this._setupDraft = draft;
+    const norm = (v) => JSON.stringify(v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) ? null : v);
+    if (norm(value) !== norm(this._setupValue(key))) draft[key] = value;
+    this._schedule(true);
+  }
+
+  _setupChoose(data, change) {
+    const { key, heater } = data;
+    const current = heater ? this._setupValue(key)[heater] : this._setupValue(key);
+    const next = change(Array.isArray(current) ? current : current ? [current] : []);
+    if (!heater) return this._setupSet(key, next);
+    const map = { ...this._setupValue(key) };
+    if (next === null || (Array.isArray(next) && !next.length)) delete map[heater];
+    else map[heater] = next;
+    this._setupSet(key, map);
+  }
+
+  async _setupSave() {
+    const e = this.entry;
+    if (!e || this._setupSaving) return;
+    this._setupSaving = true;
+    this._schedule(true);
+    try {
+      this._reloadUntil = Date.now() + 30000;
+      await this._hass.callWS({ type: "effektstyring/setup", entry_id: e.entry_id, changes: this._setupDraft });
+      this._setupDraft = null;
+      this._toast("Lagret. Effektstyring starter på nytt.");
+      setTimeout(() => this._loadInfo(), 1500);
+      setTimeout(() => this._loadInfo(), 6000);
+    } catch (err) {
+      this._toast(errorText(err) || "Kunne ikke lagre");
+    }
+    this._setupSaving = false;
+    this._schedule(true);
+  }
 
   _loadSetOpen() {
     try {
@@ -1923,7 +2124,7 @@ class EffektstyringPanel extends HTMLElement {
         return `<tr class="${nightNow ? "is-night" : "is-day"}"><td>${esc(h.name)}</td><td data-label="Gjelder nå">${nowText}</td><td data-label="Dag" class="${hasNight && !nightNow ? "active" : ""}">${dayIn}</td><td data-label="Natt" class="${nightNow ? "active" : ""}">${nightIn}</td><td data-label="Natt fra–til" class="night-cell">${times}</td></tr>`;
       })
       .join("");
-    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temperatur: «Gjelder nå» er det vanlige settpunktet akkurat nå. «Dag» er temperaturen ovnen har utenfor natten; den kan endres når som helst, også om natten (da gjelder den fra morgenen). Er ovnen senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under Konfigurer på nytt → Dører): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nSøvnsensor: en sensor eller bryter som er «på» når noen sover i akkurat dette rommet, f.eks. «Baby sover» fra TTS-soner, «Sover på gjesterommet», leggetidsmodus på klokka eller en input_boolean du slår på selv. Mens den er på, får ovnen i rommet varme først, beholder plassen sin og kobles ut sist ved effekttopper. Du kan velge flere; det holder at én er på. Har ovnen egen søvnsensor, gjelder ikke de felles «Noen sover»-signalene (Innstillinger → Ovner) for den, bare nattvinduet. Tomt: rommet følger de felles signalene hvis det er valgt som soverom.\n\nNatt: egen temperatur og egne tider for ovnen (f.eks. 18° fra 22:00 til 06:00). Når natten starter, får ovnen natt-temperaturen, og om morgenen settes dagtemperaturen tilbake. Endrer du temperaturen på termostaten om natten, gjelder det til morgenen. Endrer du natt-temperaturen om natten, gjelder den med en gang. Tomt felt: ingen natt-temperatur.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<h3 class="cs-sub">Temperatur</h3><div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack temp-table"><thead><tr><th>Ovn</th><th>Gjelder nå</th><th>Dag</th><th>Natt</th><th>Natt fra–til</th></tr></thead><tbody>${tempRows}</tbody></table></div><h3 class="cs-sub">Styring</h3><div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Ovn</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th><th>Søvnsensor</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
+    return this._setSection("control", "mdi:tune-vertical", "Styring per ovn", "Temperatur: «Gjelder nå» er det vanlige settpunktet akkurat nå. «Dag» er temperaturen ovnen har utenfor natten; den kan endres når som helst, også om natten (da gjelder den fra morgenen). Er ovnen senket eller løftet nå, flyttes det like mye.\n\nAv og på: Effektstyring slår termostaten av og på (som før).\n\nSenk settpunkt: termostaten står alltid på varme. Når listen vil ha ovnen av, senkes settpunktet med «Senk», og når den skal på, settes det vanlige settpunktet tilbake. Termostaten melder da temperatur hele tiden og regulerer releet selv. Brannfare, brannalarm, åpen dør, «alltid av» og ferie med «Av» slår den likevel helt av.\n\nTemperatursensor: listen, avviket, ferien og brannfaren bruker sensoren i stedet for termostatens egen føler. Når listen vil ha varme, løftes settpunktet med «Løft», så termostaten varmer selv om dens egen føler synes det er varmt nok. Det løftede settpunktet er en øvre sperre.\n\nVed åpen dør (for ovner med dør eller vindu under «Per ovn» øverst): «Slå av» slår ovnen av etter 2 minutter og varsler etter en halvtime. «Bare registrer» styrer ovnen som vanlig, men teller oppstarter med døren åpen, viser døren i «Av og på» og holder åpen dør utenfor læringen av nedkjøling. «Registrer og varsle» varsler også etter en halvtime.\n\nSøvnsensor: en sensor eller bryter som er «på» når noen sover i akkurat dette rommet, f.eks. «Baby sover» fra TTS-soner, «Sover på gjesterommet», leggetidsmodus på klokka eller en input_boolean du slår på selv. Mens den er på, får ovnen i rommet varme først, beholder plassen sin og kobles ut sist ved effekttopper. Du kan velge flere; det holder at én er på. Har ovnen egen søvnsensor, gjelder ikke de felles «Noen sover»-signalene (Innstillinger → Ovner) for den, bare nattvinduet. Tomt: rommet følger de felles signalene hvis det er valgt som soverom.\n\nNatt: egen temperatur og egne tider for ovnen (f.eks. 18° fra 22:00 til 06:00). Når natten starter, får ovnen natt-temperaturen, og om morgenen settes dagtemperaturen tilbake. Endrer du temperaturen på termostaten om natten, gjelder det til morgenen. Endrer du natt-temperaturen om natten, gjelder den med en gang. Tomt felt: ingen natt-temperatur.\n\nEndrer du settpunktet på termostaten, blir det det nye vanlige settpunktet. Tilbake til «Av og på» og «Termostaten» setter det vanlige settpunktet tilbake.\n\nMange termostater tar ikke imot ny temperatur mens de står av. Da holder Effektstyring på det du valgte og sender det når ovnen slås på. Står den lavere enn det nye settpunktet, kan listen slå den på med en gang det er plass.", `<h3 class="cs-sub">Temperatur</h3><div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack temp-table"><thead><tr><th>Ovn</th><th>Gjelder nå</th><th>Dag</th><th>Natt</th><th>Natt fra–til</th></tr></thead><tbody>${tempRows}</tbody></table></div><h3 class="cs-sub">Styring</h3><div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Ovn</th><th>Styring</th><th>Senk</th><th>Temperatursensor</th><th>Løft</th><th>Ved åpen dør</th><th>Søvnsensor</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
   }
 
   // ------------------------------------------------------------------ ferie
@@ -2716,7 +2917,7 @@ class EffektstyringPanel extends HTMLElement {
 
   _ventPage(e) {
     const v = e.ventilation;
-    if (!v) return `<div class="empty"><p>Velg ventilasjonen under Konfigurer på nytt → Ventilasjon.</p></div>`;
+    if (!v) return `<div class="empty"><p>Velg ventilasjonen under Innstillinger → Ventilasjon.</p></div>`;
     const h = this._gRange || 24;
     this._loadGraphs(e);
     const ranges = [
@@ -3673,7 +3874,7 @@ class EffektstyringPanel extends HTMLElement {
           .join("")}</div>`
       : `<div class="nodata">Ingen målinger for perioden ennå</div>`;
     return `<section class="card wide">
-      <header><ha-icon icon="mdi:podium"></ha-icon><h2>Hva bruker mest</h2>${this._infoTip("Ovner, bereder og lader tas med automatisk. Flere apparater velges under Konfigurer på nytt → Forbrukere å følge. «Resten av huset» er det som ikke måles for seg.")}<span class="spacer"></span>${seg("use-period", [["today", "I dag"], ["month", "Måned"], ["last_month", "Forrige"]], period)}${seg("use-sort", [["kr", "kr"], ["kwh", "kWh"]], sort)}</header>
+      <header><ha-icon icon="mdi:podium"></ha-icon><h2>Hva bruker mest</h2>${this._infoTip("Ovner, bereder og lader tas med automatisk. Flere apparater velges under Innstillinger → Strøm og priser. «Resten av huset» er det som ikke måles for seg.")}<span class="spacer"></span>${seg("use-period", [["today", "I dag"], ["month", "Måned"], ["last_month", "Forrige"]], period)}${seg("use-sort", [["kr", "kr"], ["kwh", "kWh"]], sort)}</header>
       ${body}
     </section>`;
   }
@@ -3714,7 +3915,7 @@ class EffektstyringPanel extends HTMLElement {
     return `<section class="card wide">
       <header><ha-icon icon="mdi:cash-multiple"></ha-icon><h2>Norgespris mot spotpris</h2></header>
       <p>Velg en spotpris-sensor for å se hva Norgespris sparer deg mot spotpris.</p>
-      <p class="muted small">Innstillinger → Enheter og tjenester → Effektstyring → ⋮ → Konfigurer på nytt → Spotpris</p>
+      <p class="muted small">Innstillinger (tannhjulet) → Strøm og priser → Spotpris</p>
       <div class="controls"><a class="text-btn" href="/config/integrations/integration/effektstyring" target="_top"><ha-icon icon="mdi:cog"></ha-icon> Åpne integrasjonen</a></div>
     </section>`;
   }
@@ -4454,6 +4655,14 @@ const CSS = `
 .vac-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .vac-in { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--es-muted); flex: 1; min-width: 120px; }
 .vac-in input { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--es-line); border-radius: 6px; background: var(--es-card); color: var(--primary-text-color); }
+.equip { margin-bottom: 10px; }
+.equip .opt { border-top: 1px solid var(--es-line); }
+.equip .opts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); column-gap: 32px; }
+.equip input.wide { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--es-line); background: var(--primary-background-color); color: var(--primary-text-color); }
+.eq-heater { display: grid; grid-template-columns: minmax(120px, 1fr) 2fr 2fr; gap: 6px 20px; padding: 10px 0; border-top: 1px solid var(--es-line); align-items: start; font-size: 14px; }
+.eq-heater > div { display: grid; gap: 4px; min-width: 0; }
+@media (max-width: 700px) { .eq-heater { grid-template-columns: 1fr; } }
+.setup-bar { position: sticky; bottom: 12px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--primary-color); border-radius: 12px; background: var(--es-card); box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font-size: 14px; }
 .vac-set { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--es-line); }
 .card .vac-set select, .card .vac-set input { width: 100%; box-sizing: border-box; }
 .vac-set select, .vac-set input { font: inherit; padding: 6px 8px; border: 1px solid var(--es-line); border-radius: 6px; background: var(--es-card); color: var(--primary-text-color); max-width: 420px; }
@@ -5091,6 +5300,7 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
   .opt { flex-wrap: wrap; }
   .opt-text { flex: 1 1 160px; }
   .opt-ctl { margin-left: auto; }
+  .opt.stack .opt-text, .opt.stack .opt-ctl { flex: none; margin-left: 0; }
   .cs-table.cs-stack thead { display: none; }
   .cs-table.cs-stack, .cs-table.cs-stack tbody, .cs-table.cs-stack tr, .cs-table.cs-stack td { display: block; width: 100%; }
   .cs-table.cs-stack tr { border-top: 1px solid var(--es-line); padding: 8px 0; }

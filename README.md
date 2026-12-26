@@ -64,7 +64,9 @@ innstillingene fra integrasjonen, i de samme seksjonene og med de samme forklari
 kapasitetsledd, billading, bereder, komfortplan og nattsenk, og varsler (mottakere velges med avkrysning).
 Bryterne for ovnsstyring, komfortplan og nattsenk ligger i
 seksjonen de hører til. Endringer kontrolleres med de samme grensene som i innstillingsdialogen og lagres når du
-forlater feltet. Valg av ovner, sensorer, lader og bereder gjøres under **Konfigurer på nytt**.
+forlater feltet. Siden er delt i temaer (Strøm og priser, Sikring og grenser,
+Ovner, Varmepumpe, Bereder, Billader, Ventilasjon, Ferie, Varsler og brann). Øverst i hvert tema velger du ovner,
+sensorer og enheter under **Utstyr og sensorer**. De endringene samles til du trykker **Lagre og start på nytt**.
 
 Trykk på en ovn eller et problem for å åpne detaljene i Home Assistant. Siden følger temaet ditt (lyst/mørkt)
 og fungerer på mobil. Grafene bruker historikken i Home Assistant (recorder).
@@ -647,6 +649,8 @@ Automasjoner og dashbord som bruker dem må oppdateres. Siden i menyen erstatter
 
 ## Konfigurer på nytt
 
+Alt her kan også endres på **Innstillinger**-siden i Effektstyring. Menyen er en reserve.
+
 Effektstyring → ⋮ → **Konfigurer på nytt** er en meny: Ovner og effektsensorer · Måling, priser og forbrukere ·
 Sikring og utkobling · Billader · Bereder, komfort og nattsenk · Dører, vinduer og brannalarm · Ferie. Endringene lagres når du velger **Lagre og start på
 nytt**.
@@ -909,7 +913,8 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 | Nattsenk / til bilen har fått / senest til | 2° / 10 kWh / 04:30 |
 | Varsler | Via TTS-soner, ingen push-mottakere, høyttaler og kvittering ved alarm |
 
-Innstillingene er delt i seksjoner. Ovner, sensorer, lader, bereder og varmepumpe endres med **Konfigurer på nytt**.
+Innstillingene er delt i seksjoner. Ovner, sensorer, lader, bereder og varmepumpe endres på Innstillinger-siden
+i Effektstyring, eller med **Konfigurer på nytt**.
 
 ## Varsler
 

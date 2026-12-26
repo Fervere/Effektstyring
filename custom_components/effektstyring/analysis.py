@@ -439,7 +439,7 @@ def meter(inp: Inputs) -> list[dict[str, Any]]:
                 "meter",
                 "info",
                 "Bruk målerens teller",
-                "Velg målerens kWh-teller under Konfigurer på nytt → Måling. Da blir "
+                "Velg målerens kWh-teller under Innstillinger → Strøm. Da blir "
                 "kapasitetsleddet og kostnaden lik fakturaen.",
             )
         ]

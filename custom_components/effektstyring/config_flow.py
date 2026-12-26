@@ -286,7 +286,60 @@ EXTRAS_SCHEMA = vol.Schema(
 )
 
 
-def _validate_load(data: dict[str, Any]) -> dict[str, str]:
+SMOKE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_SMOKE): _entities(
+            "binary_sensor", multiple=True, device_class=["smoke", "heat", "gas"]
+        ),
+    }
+)
+
+# Dører og vinduer for én ovn
+OPENING = _entities(
+    "binary_sensor",
+    multiple=True,
+    device_class=["door", "window", "opening", "garage_door"],
+)
+
+VENT_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_VENT_FAN): _entities("select"),
+        vol.Optional(CONF_VENT_POWER): _entities("sensor", device_class="power"),
+        vol.Optional(CONF_VENT_PERSONS): _entities("person", multiple=True),
+        vol.Optional(CONF_VENT_HOME_ENTITIES): _entities(
+            ["input_boolean", "switch", "binary_sensor"], multiple=True
+        ),
+    }
+)
+
+
+def vent_details_schema(options: list[str]) -> vol.Schema:
+    """Trinn hjemme og borte, og sensorene fra aggregatet."""
+    return vol.Schema(
+        {
+            vol.Optional(CONF_VENT_HOME_OPTION): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=options)
+            ),
+            vol.Optional(CONF_VENT_AWAY_OPTION): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=options)
+            ),
+            vol.Optional(CONF_VENT_HEATER): _entities(["sensor", "binary_sensor"]),
+            vol.Optional(CONF_VENT_SUPPLY): _entities(
+                "sensor", device_class="temperature"
+            ),
+            vol.Optional(CONF_VENT_OUTDOOR): _entities(
+                "sensor", device_class="temperature"
+            ),
+            vol.Optional(CONF_VENT_EXTRACT): _entities(
+                "sensor", device_class="temperature"
+            ),
+            vol.Optional(CONF_VENT_EFFICIENCY): _entities("sensor"),
+            vol.Optional(CONF_VENT_FILTER): _entities("binary_sensor"),
+        }
+    )
+
+
+def validate_load(data: dict[str, Any]) -> dict[str, str]:
     """Lader krever måling, status og effekt."""
     if not data.get(CONF_CHARGER):
         return {}
@@ -446,7 +499,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         """Steg 4: billader (valgfritt)."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate_load({**self._data, **user_input})
+            errors = validate_load({**self._data, **user_input})
             if not errors:
                 self._data.update(user_input)
                 return await self.async_step_extras()
@@ -553,7 +606,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
             trial = dict(self._data)
             for key in CHARGER_SCHEMA.schema:
                 trial.pop(str(key), None)
-            errors = _validate_load({**trial, **user_input})
+            errors = validate_load({**trial, **user_input})
             if not errors:
                 self._re_update(CHARGER_SCHEMA, user_input)
                 return await self.async_step_reconfigure()
@@ -573,21 +626,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Røykvarslere, og dører og vinduer per ovn."""
         heaters = list(self._data.get(CONF_HEATERS) or [])
-        opening = _entities(
-            "binary_sensor",
-            multiple=True,
-            device_class=["door", "window", "opening", "garage_door"],
-        )
-        schema = vol.Schema(
-            {
-                vol.Optional(CONF_SMOKE): _entities(
-                    "binary_sensor",
-                    multiple=True,
-                    device_class=["smoke", "heat", "gas"],
-                ),
-                **{vol.Optional(h): opening for h in heaters},
-            }
-        )
+        schema = SMOKE_SCHEMA.extend({vol.Optional(h): OPENING for h in heaters})
         if user_input is not None:
             smoke = user_input.get(CONF_SMOKE) or []
             if smoke:
@@ -646,26 +685,14 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ventilasjon: viftetrinn, effekt og hvem som må være ute."""
-        schema = vol.Schema(
-            {
-                vol.Optional(CONF_VENT_FAN): _entities("select"),
-                vol.Optional(CONF_VENT_POWER): _entities(
-                    "sensor", device_class="power"
-                ),
-                vol.Optional(CONF_VENT_PERSONS): _entities("person", multiple=True),
-                vol.Optional(CONF_VENT_HOME_ENTITIES): _entities(
-                    ["input_boolean", "switch", "binary_sensor"], multiple=True
-                ),
-            }
-        )
         if user_input is not None:
-            self._re_update(schema, user_input)
+            self._re_update(VENT_SCHEMA, user_input)
             if self._data.get(CONF_VENT_FAN):
                 return await self.async_step_re_ventilation_details()
-            for key in _VENT_DETAILS:
+            for key in VENT_DETAILS:
                 self._data.pop(key, None)
             return await self.async_step_reconfigure()
-        return self._re_form("re_ventilation", schema)
+        return self._re_form("re_ventilation", VENT_SCHEMA)
 
     async def async_step_re_ventilation_details(
         self, user_input: dict[str, Any] | None = None
@@ -674,32 +701,11 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         fan = self._data[CONF_VENT_FAN]
         state = self.hass.states.get(fan)
         options = list(state.attributes.get("options") or []) if state else []
-        schema = vol.Schema(
-            {
-                vol.Optional(CONF_VENT_HOME_OPTION): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=options)
-                ),
-                vol.Optional(CONF_VENT_AWAY_OPTION): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=options)
-                ),
-                vol.Optional(CONF_VENT_HEATER): _entities(["sensor", "binary_sensor"]),
-                vol.Optional(CONF_VENT_SUPPLY): _entities(
-                    "sensor", device_class="temperature"
-                ),
-                vol.Optional(CONF_VENT_OUTDOOR): _entities(
-                    "sensor", device_class="temperature"
-                ),
-                vol.Optional(CONF_VENT_EXTRACT): _entities(
-                    "sensor", device_class="temperature"
-                ),
-                vol.Optional(CONF_VENT_EFFICIENCY): _entities("sensor"),
-                vol.Optional(CONF_VENT_FILTER): _entities("binary_sensor"),
-            }
-        )
+        schema = vent_details_schema(options)
         if user_input is not None:
             self._re_update(schema, user_input)
             return await self.async_step_reconfigure()
-        suggested = {**_vent_suggestions(self.hass, fan, options), **self._data}
+        suggested = {**vent_suggestions(self.hass, fan, options), **self._data}
         return self.async_show_form(
             step_id="re_ventilation_details",
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
@@ -709,7 +715,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Lagre og start på nytt."""
-        errors = _validate_load(self._data)
+        errors = validate_load(self._data)
         if errors:
             return self._re_form("re_charger", CHARGER_SCHEMA, errors)
         return self.async_update_and_abort(
@@ -717,7 +723,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-_VENT_DETAILS = (
+VENT_DETAILS = (
     CONF_VENT_HOME_OPTION,
     CONF_VENT_AWAY_OPTION,
     CONF_VENT_HEATER,
@@ -739,7 +745,7 @@ _VENT_WORDS = {
 }
 
 
-def _vent_suggestions(hass: Any, fan: str, options: list[str]) -> dict[str, Any]:
+def vent_suggestions(hass: Any, fan: str, options: list[str]) -> dict[str, Any]:
     """Foreslå sensorer fra samme enhet som viften, og trinnene."""
     out: dict[str, Any] = {}
     if len(options) >= 2:

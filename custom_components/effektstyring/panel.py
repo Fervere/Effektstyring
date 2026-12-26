@@ -76,6 +76,8 @@ from .load import EMERGENCY_FACTOR, FUSE_EMERGENCY_HOLD
 from .night_temp import parse_clock
 from .notify import receiver_name, tts_available, tts_receivers
 from .prices import as_info
+from .setup_panel import apply as apply_setup
+from .setup_panel import describe as describe_setup
 from .tariff import parse_numbers
 from .water_plan import profile, profile_days
 
@@ -133,6 +135,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_set_option)
     websocket_api.async_register_command(hass, ws_forget)
     websocket_api.async_register_command(hass, ws_vacation)
+    websocket_api.async_register_command(hass, ws_setup)
     websocket_api.async_register_command(hass, ws_heater_control)
 
 
@@ -279,6 +282,7 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             {"id": r, "name": receiver_name(r)} for r in dict.fromkeys(receivers)
         ],
         "tts_soner": tts_available(hass),
+        "setup": describe_setup(hass, entry),
     }
 
 
@@ -1320,6 +1324,32 @@ def _when(value: Any) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
     return dt_util.as_utc(parsed)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/setup",
+        vol.Required("entry_id"): str,
+        vol.Required("changes"): dict,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_setup(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Lagre endringer i oppsettet. Integrasjonen lastes på nytt."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN:
+        connection.send_error(msg["id"], "not_found", "Fant ikke oppføringen")
+        return
+    try:
+        data = apply_setup(hass, entry, msg["changes"])
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    hass.config_entries.async_update_entry(entry, data=data)
+    connection.send_result(msg["id"], {})
 
 
 # Feltene på Ferie-fanen som ligger i oppsettet: domene, og om det er en liste
