@@ -29,6 +29,8 @@ from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .pacer import Pacer
+
 _LOGGER = logging.getLogger(__name__)
 
 ON_W = 100.0
@@ -164,9 +166,15 @@ class Floor:
 class FloorAlternator:
     """Vekslingen og læringen."""
 
-    def __init__(self, hass: HomeAssistant, floors: dict[str, str | None]) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        floors: dict[str, str | None],
+        pacer: Pacer | None = None,
+    ) -> None:
         """Gulvvarmene med effektsensor."""
         self.hass = hass
+        self.pacer = pacer or Pacer()
         self.floors = {e: Floor(e, s) for e, s in floors.items() if s}
         self._last: datetime | None = None
         self._lock = asyncio.Lock()
@@ -214,6 +222,7 @@ class FloorAlternator:
 
     async def _send(self, f: Floor, value: float, now: datetime) -> bool:
         """Alle endringer går hit: vi husker hva vi sendte."""
+        await self.pacer.wait()
         f.sent, f.sent_at, f.echo = value, now, None
         try:
             await self.hass.services.async_call(

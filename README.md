@@ -419,6 +419,8 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Ovner som er av** tar ofte ikke imot en ny temperatur. Da styrer listen etter bortetemperaturen likevel, og den
   sendes på nytt når ovnen slås på. Det samme gjelder den vanlige temperaturen ved hjemkomst.
 - **Aldri varmere:** et rom som vanligvis står lavere enn bortetemperaturen, beholder den lave temperaturen.
+- **Én og én:** alle kommandoer til termostatene går med et halvt sekunds pause mellom, så Zigbee-nettet ikke får alt
+  på en gang. Det gjelder også listen til vanlig. Brannalarm, brannfare og utkobling av laster venter ikke.
 - **Svarer ikke en termostat** når temperaturen skal settes tilbake, prøves den hvert minutt til den svarer.
 - **Komfortplan og nattsenk** venter mens ferien har senket varmepumpen. Den får temperaturen planen sier når
   ferien er over.

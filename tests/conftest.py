@@ -18,6 +18,12 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture(autouse=True)
+def no_command_gap(monkeypatch):
+    """Ingen pause mellom kommandoene, så testene ikke venter."""
+    monkeypatch.setattr("custom_components.effektstyring.pacer.COMMAND_GAP", 0)
+
+
+@pytest.fixture(autouse=True)
 def fixed_day(request):
     """Tester som styrer klokka starter midt på dagen.
 
