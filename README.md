@@ -416,9 +416,13 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Opp:** hver termostat starter når (settpunkt − temperatur nå) / oppvarming per time + en halv time er igjen til
   hjemkomst. Oppvarmingen læres per termostat; før det brukes 12 timer for gulvvarme og 3 timer for ovner. Ovnene
   varmes gjennom listen innenfor effektgrensen, så hjemkomsten ikke gir ny topp.
-- **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien. Ser Proximity at dere er på vei
-  hjem, regnes hjemkomsten ut fra avstanden og oppvarmingen starter i tide.
-  Snur dere (ikke på vei hjem på 30 minutter), gjelder den planlagte hjemkomsten igjen.
+- **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien.
+- **På vei hjem:** med avstandssensorer fra Proximity starter oppvarmingen når en av dere er innenfor 35 km i luftlinje
+  og har kommet minst 10 km nærmere på 20 minutter. Telefonene og bilene du velger, får et varsel med
+  knappen «Avslutt ferien». Ferien avsluttes
+  av seg selv når dere har vært fremme i 10 minutter. Snur dere (ikke nærmere på 30 minutter), senkes varmen igjen.
+  Regelen gjelder fra 2 timer etter avreise. Står en telefon plutselig som hjemme uten å ha kommet nærmere først, teller
+  den ikke her.
 - **Ovner som er av** tar ofte ikke imot en ny temperatur. Da styrer listen etter bortetemperaturen likevel, og den
   sendes på nytt når ovnen slås på. Det samme gjelder den vanlige temperaturen ved hjemkomst.
 - **Aldri varmere:** et rom som vanligvis står lavere enn bortetemperaturen, beholder den lave temperaturen.

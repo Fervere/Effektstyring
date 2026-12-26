@@ -3182,6 +3182,8 @@ class LoadController:
         speak: bool = True,
         quiet: bool = False,
         spoken: str | None = None,
+        buttons: list[dict[str, str]] | None = None,
+        receivers: Any = None,
     ) -> None:
         """Logg på siden og varsle valgte mottakere."""
         self.notifier.send(
@@ -3194,6 +3196,8 @@ class LoadController:
             speak=speak,
             quiet=quiet,
             spoken=spoken,
+            buttons=buttons,
+            receivers=receivers,
         )
 
     @callback

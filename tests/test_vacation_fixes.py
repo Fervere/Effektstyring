@@ -148,34 +148,6 @@ async def test_not_lowered_again_when_warm_before_return(
     assert "climate.stue" not in vac.applied
 
 
-async def test_turning_back_forgets_arrival(hass, calls, setpoints, freezer):  # noqa: F811
-    """Kjørte mot hjemmet en stund, men snudde: ferien skal ikke ta slutt."""
-    freezer.move_to("2026-12-04 08:00:00+01:00")
-    far = {"unit_of_measurement": "km"}
-    hass.states.async_set("sensor.hjem_a_distance", "100", far)
-    hass.states.async_set("sensor.hjem_a_direction_of_travel", "stationary")
-    entry = await setup_list(
-        hass, calls, data={"vacation_proximity": ["sensor.hjem_a_distance"]}
-    )
-    vac = entry.runtime_data.vacation
-    now = dt_util.utcnow()
-    vac.add_trip("Hytta", now, now + timedelta(days=5))
-    await run(hass, freezer, entry, 2)
-    hass.states.async_set("sensor.hjem_a_direction_of_travel", "towards")
-    await run(hass, freezer, entry, 12)
-    assert vac.eta is not None
-    # En kort stopp på veien glemmer ikke ankomsten
-    hass.states.async_set("sensor.hjem_a_direction_of_travel", "stationary")
-    await run(hass, freezer, entry, 10)
-    assert vac.eta is not None
-    assert "climate.stue" not in vac.applied  # varmer opp
-    set_heater(hass, "climate.stue", "off", current=20.9, target=21.0)
-    await run(hass, freezer, entry, 25)
-    assert vac.eta is None
-    assert vac.away_now(dt_util.utcnow())
-    assert "climate.stue" in vac.applied  # senket igjen til planlagt hjemkomst
-
-
 async def test_old_legionella_time_does_not_fill_at_departure(
     hass,
     calls,

@@ -217,6 +217,8 @@ class Notifier:
         speak: bool = True,
         quiet: bool = False,
         spoken: str | None = None,
+        buttons: list[dict[str, str]] | None = None,
+        receivers: Any = None,
     ) -> None:
         """Logg, send hendelse og varsle med TTS-soner.
 
@@ -226,6 +228,8 @@ class Notifier:
         ingen høyttaler. quiet=True: bare på siden (TTS-soner sier fra selv).
         spoken: kort, fast tekst til høyttalerne i stedet for tittelen. Uten den
         sier høyttalerne bare tittelen; meldingen med tall står på telefonen.
+        buttons: egne knapper på telefonen, foran «Åpne Effektstyring».
+        receivers: andre mottakere enn de som er valgt for prioriteten.
         """
         priority = priority or priority_of(title)
         entry = {
@@ -254,7 +258,15 @@ class Notifier:
                     (
                         "varsle",
                         self.varsle_data(
-                            title, message, priority, kind, group, speak, spoken
+                            title,
+                            message,
+                            priority,
+                            kind,
+                            group,
+                            speak,
+                            spoken,
+                            buttons,
+                            receivers,
                         ),
                     )
                 )
@@ -281,10 +293,12 @@ class Notifier:
         group: str | None = None,
         speak: bool = True,
         spoken: str | None = None,
+        buttons: list[dict[str, str]] | None = None,
+        receivers: Any = None,
     ) -> dict[str, Any]:
         """Feltene til tts_soner.varsle etter valgene for prioriteten."""
         option = self.load.option
-        receivers = self.receivers(priority)
+        receivers = receiver_list(receivers) or self.receivers(priority)
         if not spoken:
             # Høyttalerne sier bare tittelen: tall og detaljer står på telefonen
             spoken = _plain(title)
@@ -309,8 +323,11 @@ class Notifier:
             data["undertittel"] = f"Effektstyring · {name}" if name else "Effektstyring"
         if option(OPT_NOTIFY_LINK):
             data["url"] = PAGE
+        keys: list[dict[str, str]] = [*(buttons or [])]
         if option(OPT_NOTIFY_BUTTON):
-            data["knapper"] = [{"tittel": "Åpne Effektstyring", "uri": PAGE}]
+            keys.append({"tittel": "Åpne Effektstyring", "uri": PAGE})
+        if keys:
+            data["knapper"] = keys
         if priority in self._levels(OPT_NOTIFY_ACK):
             data["kvittering"] = True
             if group:
