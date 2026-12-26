@@ -411,6 +411,9 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien. Ser Proximity at dere er på vei
   hjem, regnes hjemkomsten ut fra avstanden og oppvarmingen starter i tide.
   Snur dere (ikke på vei hjem på 30 minutter), gjelder den planlagte hjemkomsten igjen.
+- **Ovner som er av** tar ofte ikke imot en ny temperatur. Da styrer listen etter bortetemperaturen likevel, og den
+  sendes på nytt når ovnen slås på. Det samme gjelder den vanlige temperaturen ved hjemkomst.
+- **Aldri varmere:** et rom som vanligvis står lavere enn bortetemperaturen, beholder den lave temperaturen.
 - **Svarer ikke en termostat** når temperaturen skal settes tilbake, prøves den hvert minutt til den svarer.
 - **Komfortplan og nattsenk** venter mens ferien har senket varmepumpen. Den får temperaturen planen sier når
   ferien er over.

@@ -2223,6 +2223,10 @@ class RotationController:
         """
         if heater.pending is None:
             return False
+        if heater.entity_id in self.vacation.applied:
+            heater.pending = None  # ferien husker det til dere kommer hjem
+            heater.pending_tries = 0
+            return False
         value = heater.pending
         ours = (value, value - heater.lower, value + heater.boost)
         if any(abs(target - x) < 0.05 for x in ours):
@@ -2230,7 +2234,7 @@ class RotationController:
             heater.pending_tries = 0
             self._save()
             return False
-        if on and heater.entity_id not in self.vacation.applied:
+        if on:
             if heater.pending_tries >= PENDING_TRIES:
                 _LOGGER.warning(
                     "%s tok ikke imot settpunktet %.1f °C, bruker %.1f °C",
@@ -2261,13 +2265,15 @@ class RotationController:
 
     def _track_setpoint(self, heater: Heater, target: float) -> None:
         """Det vanlige settpunktet, også når listen har senket eller løftet det."""
-        vacation = heater.entity_id in self.vacation.applied
-        if not heater.managed or heater.normal is None:
-            heater.normal = target if not vacation else heater.normal or target
-            heater.setpoint = target
+        away = self.vacation.applied.get(heater.entity_id)
+        if away is not None:
+            # Ferien styrer: bortetemperaturen gjelder, og den husker den vanlige
+            normal = away.get("setpoint")
+            heater.normal = normal if normal is not None else heater.normal or target
+            heater.setpoint = self.vacation.away_setpoint(heater.entity_id, target)
             return
-        if vacation:
-            heater.setpoint = target  # ferien styrer: bortetemperaturen gjelder
+        if not heater.managed or heater.normal is None:
+            heater.normal = heater.setpoint = target
             return
         ours = (
             heater.normal,
@@ -2361,15 +2367,20 @@ class RotationController:
                 blocking=True,
             )
 
-    async def async_set_normal(self, entity_id: str, value: float) -> None:
-        """Nytt vanlig settpunkt fra siden (senket/løftet flyttes like mye)."""
-        heater = self.heaters[entity_id]
+    def expect_setpoint(self, heater: Heater, value: float) -> None:
+        """Settpunktet gjelder til termostaten melder det tilbake.
+
+        Eller til den er slått på og har fått det noen ganger uten å ta imot.
+        """
         heater.normal = heater.setpoint = value
-        # Gjelder til termostaten melder det tilbake (eller er slått på og
-        # har fått det noen ganger uten å ta imot)
         heater.pending = value
         heater.pending_tries = 0
         heater.pending_sent = time.monotonic()
+
+    async def async_set_normal(self, entity_id: str, value: float) -> None:
+        """Nytt vanlig settpunkt fra siden (senket/løftet flyttes like mye)."""
+        heater = self.heaters[entity_id]
+        self.expect_setpoint(heater, value)
         state = self.hass.states.get(entity_id)
         if heater.managed:
             if heater.control == "setpoint" and heater.lowered:

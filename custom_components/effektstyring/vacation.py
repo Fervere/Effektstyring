@@ -63,6 +63,7 @@ LEGIONELLA_DAYS = 7
 WATER_FULL_IDLE = 180  # s uten strømtrekk etter varming: full
 WATER_BOOST_MAX = 4 * 3600
 REACHED = 0.3  # grader under settpunkt regnes som varmt
+SEND_TRIES = 3  # forsøk mens termostaten står på før dens egen verdi gjelder
 KEEP_HISTORY = 20
 KEEP_DONE = timedelta(days=1)
 # Ferdige turer fra kalenderen: hendelsen kan vare lenger enn turen gjorde
@@ -207,13 +208,8 @@ class Vacation:
         except TypeError, ValueError:
             return None
 
-    def _setpoint(self, entity_id: str) -> float | None:
-        fixed = self.rotation.floor_alt.normal(entity_id)
-        if fixed is not None:
-            return fixed  # gulvvarmen: den faste temperaturen, ikke den senkede
-        heater = self.rotation.heaters.get(entity_id)
-        if heater is not None and heater.managed and heater.normal is not None:
-            return heater.normal  # ikke det senkede eller løftede settpunktet
+    def _reported(self, entity_id: str) -> float | None:
+        """Settpunktet termostaten selv melder."""
         state = self.rotation.hass.states.get(entity_id)
         if state is None:
             return None
@@ -222,8 +218,40 @@ class Vacation:
                 return float(state.attributes.get(attr))
             except TypeError, ValueError:
                 continue
+        return None
+
+    def _setpoint(self, entity_id: str) -> float | None:
+        fixed = self.rotation.floor_alt.normal(entity_id)
+        if fixed is not None:
+            return fixed  # gulvvarmen: den faste temperaturen, ikke den senkede
         heater = self.rotation.heaters.get(entity_id)
+        if heater is not None and heater.pending is not None:
+            return heater.pending  # termostaten har ikke tatt imot det ennå
+        if heater is not None and heater.managed and heater.normal is not None:
+            return heater.normal  # ikke det senkede eller løftede settpunktet
+        reported = self._reported(entity_id)
+        if reported is not None:
+            return reported
+        if self.rotation.hass.states.get(entity_id) is None:
+            return None
         return heater.setpoint if heater else None
+
+    def _away_target(self, entity_id: str, normal: float | None) -> float:
+        """Bortetemperaturen, men aldri varmere enn rommet har til vanlig."""
+        temp = self.device(entity_id)["temp"]
+        return temp if normal is None else min(temp, normal)
+
+    def away_setpoint(self, entity_id: str, reported: float) -> float:
+        """Settpunktet listen skal styre etter mens ferien har senket ovnen.
+
+        En ovn som er av, tar ofte ikke imot et nytt settpunkt og melder det
+        gamle. Da gjelder bortetemperaturen til termostaten har tatt imot den.
+        """
+        memory = self.applied.get(entity_id, {})
+        if memory.get("action") != "lower" or memory.get("accepted"):
+            return reported
+        target = memory.get("target")
+        return reported if target is None else target
 
     # ------------------------------------------------------------------ turer
 
@@ -513,6 +541,8 @@ class Vacation:
                 if entity_id in self.applied:
                     if up_due:
                         await self._restore(entity_id, now, "varmer opp til hjemkomst")
+                    else:
+                        await self._confirm(entity_id)
                 elif now >= down and not up_due and not self._done_for(entity_id, trip):
                     await self._apply(entity_id, dev, now)
             self._learn_step(now)
@@ -523,6 +553,48 @@ class Vacation:
         """Allerede satt opp igjen for denne turen (ikke senk på nytt)."""
         return (self._raised.get(entity_id) or {}).get("trip") == trip.id
 
+    async def _confirm(self, entity_id: str) -> None:
+        """Send bortetemperaturen på nytt til termostaten har tatt imot den."""
+        memory = self.applied[entity_id]
+        if memory.get("action") != "lower" or memory.get("accepted"):
+            return
+        if memory.get("target") is None:  # senket av en eldre versjon
+            memory["target"] = self._away_target(entity_id, memory.get("setpoint"))
+        target = memory["target"]
+        state = self.rotation.hass.states.get(entity_id)
+        reported = self._reported(entity_id)
+        if (
+            state is None
+            or state.state in ("unavailable", "unknown")
+            or reported is None
+        ):
+            return
+        if abs(reported - target) < 0.05:
+            memory["accepted"] = True
+            self.rotation._save()
+            return
+        if state.state == "off":
+            return  # sendes når den slås på
+        if memory.get("tries", 0) >= SEND_TRIES:
+            _LOGGER.warning(
+                "Ferie: %s tok ikke imot %.1f °C, bruker %.1f °C",
+                entity_id,
+                target,
+                reported,
+            )
+            memory["accepted"] = True
+            self.rotation._save()
+            return
+        memory["tries"] = memory.get("tries", 0) + 1
+        try:
+            await self._call(
+                "climate",
+                "set_temperature",
+                {ATTR_ENTITY_ID: entity_id, "temperature": target},
+            )
+        except Exception as err:  # noqa: BLE001 - termostater fra mange integrasjoner
+            _LOGGER.warning("Ferie: kunne ikke endre %s: %s", entity_id, err)
+
     async def _apply(self, entity_id: str, dev: dict[str, Any], now: datetime) -> None:
         state = self.rotation.hass.states.get(entity_id)
         if state is None or state.state in ("unavailable", "unknown"):
@@ -531,13 +603,20 @@ class Vacation:
         comfort = load.comfort if load is not None else None
         # Senket av nattsenk nå: husk det vanlige settpunktet, ikke det senkede
         normal = comfort.base.get(entity_id) if comfort is not None else None
+        if normal is None:
+            normal = self._setpoint(entity_id)
+        target = self._away_target(entity_id, normal)
         memory = {
-            "setpoint": normal if normal is not None else self._setpoint(entity_id),
+            "setpoint": normal,
             "hvac": state.state,
             "since": now.isoformat(),
             "action": dev["action"],
+            "target": target,
         }
         heater = self.rotation.heaters.get(entity_id)
+        # Før kallet: svarer termostaten med en gang, er det ferien som senket
+        # den, ikke et nytt vanlig settpunkt
+        self.applied[entity_id] = memory
         try:
             if dev["action"] == "off":
                 if heater is not None:
@@ -553,12 +632,14 @@ class Vacation:
                 await self._call(
                     "climate",
                     "set_temperature",
-                    {ATTR_ENTITY_ID: entity_id, "temperature": dev["temp"]},
+                    {ATTR_ENTITY_ID: entity_id, "temperature": target},
                 )
         except Exception as err:  # noqa: BLE001 - termostater fra mange integrasjoner
             _LOGGER.warning("Ferie: kunne ikke endre %s: %s", entity_id, err)
+            self.applied.pop(entity_id, None)
+            if heater is not None:
+                heater.vacation_off = False
             return
-        self.applied[entity_id] = memory
         if comfort is not None:
             comfort.release(entity_id)
         temp = self._temp(entity_id)
@@ -568,7 +649,14 @@ class Vacation:
                 "t0": now.isoformat(),
                 "temp0": temp,
             }
-        text = "av" if dev["action"] == "off" else f"senket til {dev['temp']:g}°"
+        if dev["action"] == "off":
+            text = "av"
+        elif normal is not None and target >= normal:
+            text = f"holdes på {target:g}°"
+        elif state.state == "off":
+            text = f"senkes til {target:g}° (er av nå)"
+        else:
+            text = f"senket til {target:g}°"
         self.rotation.note_switch(
             entity_id, False, f"Ferie: {self.name(entity_id)} {text}", "heater_off"
         )
@@ -613,6 +701,9 @@ class Vacation:
             self._log_retry(entity_id, str(err))
             return
         self._retry_logged.discard(entity_id)
+        if heater is not None and memory.get("setpoint") is not None:
+            # Er ovnen av, sender listen settpunktet når den slås på
+            self.rotation.expect_setpoint(heater, memory["setpoint"])
         trip = self.active(now)
         if trip is not None:
             self._raised[entity_id] = {"trip": trip.id, "eta": self.eta is not None}
