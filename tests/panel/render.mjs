@@ -60,6 +60,19 @@ for (const narrow of [false, true]) {
     await new Promise((r) => setTimeout(r, 20));
   }
 }
+// Endringer i oppsettet samles til de lagres, og forsvinner når de angres
+el.route = { path: "/innstillinger/grenser" };
+const field = (key) => el.entry.settings.setup.fields.find((f) => f.key === key);
+if (field("fuse_amps")) {
+  const bar = () => el.shadowRoot.querySelector(".setup-bar")?.textContent || "";
+  const was = field("fuse_amps").value;
+  el._setupSet("fuse_amps", was + 1);
+  el._render();
+  if (!bar().includes("1 endring er ikke lagret")) errors.push(`utkast: «${bar()}»`);
+  el._setupSet("fuse_amps", was);
+  el._render();
+  if (bar()) errors.push("utkastet ble ikke borte");
+}
 if (errors.length) {
   console.log(errors.join("\n"));
   process.exit(1);
