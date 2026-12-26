@@ -215,3 +215,15 @@ async def test_night_setback_and_vacation(hass, calls, setpoints, freezer):  # n
     vac.stop_now()
     await step(hass, freezer, entry)
     assert hass.states.get(PUMP).attributes["temperature"] == 22
+
+
+async def test_away_temp_stops_at_thermostat_minimum(hass, calls, setpoints, freezer):  # noqa: F811
+    """Pumpen tar ikke imot 16°: da senkes den til 18°, ikke ingenting."""
+    entry, vac, _comfort = await pump_entry(hass, calls)
+    state = hass.states.get(PUMP)
+    hass.states.async_set(PUMP, state.state, {**state.attributes, "min_temp": 18})
+    assert vac.device(PUMP)["temp"] == 16
+    vac.start_now()
+    await run(hass, freezer, entry, 2)
+    assert [t for kind, e, t in setpoints if e == PUMP and kind == "temp"] == [18.0]
+    assert vac.applied[PUMP]["target"] == 18.0

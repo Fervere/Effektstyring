@@ -279,9 +279,19 @@ class Vacation:
         return heater.setpoint if heater else None
 
     def _away_target(self, entity_id: str, normal: float | None) -> float:
-        """Bortetemperaturen, men aldri varmere enn rommet har til vanlig."""
+        """Bortetemperaturen, men aldri varmere enn rommet har til vanlig.
+
+        Tar termostaten ikke imot så lavt (mange varmepumper stopper på 18°),
+        brukes det laveste den tar imot. Ellers ble den ikke senket i det hele tatt.
+        """
         temp = self.device(entity_id)["temp"]
-        return temp if normal is None else min(temp, normal)
+        if normal is not None:
+            temp = min(temp, normal)
+        state = self.rotation.hass.states.get(entity_id)
+        try:
+            return max(temp, float(state.attributes["min_temp"]))
+        except AttributeError, KeyError, TypeError, ValueError:
+            return temp
 
     def away_setpoint(self, entity_id: str, reported: float) -> float:
         """Settpunktet listen skal styre etter mens ferien har senket ovnen.
