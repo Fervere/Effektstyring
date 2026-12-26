@@ -419,7 +419,8 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Varmepumpen først:** kryss av «Får varme fra pumpen» for ovnene i rommene varmepumpen når. Ved planlagt hjemkomst
   starter pumpen 3 timer (kan endres) før den første av dem. Ovnene starter senere jo varmere rommet er blitt, og tar
   bare resten. Kommer dere hjem før planen, er det ikke noe forsprang.
-- **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien.
+- **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien. En
+  telefon eller bil som ble igjen hjemme, teller ikke.
 - **På vei hjem:** med avstandssensorer fra Proximity starter oppvarmingen når en av dere er innenfor 35 km i luftlinje
   og har kommet minst 10 km nærmere på 20 minutter. Telefonene og bilene du velger, får et varsel med
   knappen «Avslutt ferien». Ferien avsluttes
