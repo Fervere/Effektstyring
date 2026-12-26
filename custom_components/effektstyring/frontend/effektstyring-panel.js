@@ -899,7 +899,8 @@ class EffektstyringPanel extends HTMLElement {
         const n = parseFloat(String(el.value).replace(",", "."));
         if (!Number.isFinite(n)) return;
         msg.temp = n;
-      } else msg[el.dataset.field] = el.value;
+      } else if (el.type === "checkbox") msg[el.dataset.field] = el.checked;
+      else msg[el.dataset.field] = el.value;
       this._vacation(msg);
     } else if (kind === "time") {
       if (el.value) this._call("time", "set_value", { entity_id: el.dataset.entity, time: `${el.value}:00` });
@@ -2310,7 +2311,7 @@ class EffektstyringPanel extends HTMLElement {
         return `<tr><td>${esc(r.name)} <span class="tag">${{ floor: "gulvvarme", pump: "varmepumpe" }[r.type] || "ovn"}</span></td><td><span class="chip ${cls}">${label}</span></td><td class="num">${this._vacWhen(r.down)}</td><td class="num">${this._vacWhen(r.up)}</td><td class="num">${fmt(r.now, 1, "°")} → ${fmt(r.setpoint, 1, "°")}</td></tr>`;
       })
       .join("");
-    return `<section class="card wide"><header><ha-icon icon="mdi:timeline-clock-outline"></ha-icon><h2>Plan</h2>${this._infoTip("«Ned» er når termostaten senkes eller slås av. «Opp» er beregnet ut fra hvor mange grader rommet må opp og hvor raskt det varmes (lært per termostat), pluss en halv time. Tiden flytter seg etter hvert som rommet kjøles ned, og når dere er på vei hjem.")}</header>
+    return `<section class="card wide"><header><ha-icon icon="mdi:timeline-clock-outline"></ha-icon><h2>Plan</h2>${this._infoTip("«Ned» er når termostaten senkes eller slås av. «Opp» er beregnet ut fra hvor mange grader rommet må opp og hvor raskt det varmes (lært per termostat), pluss en halv time. Varmepumpen starter i tillegg noen timer før ovnene i rommene den når. Tiden flytter seg etter hvert som rommet kjøles ned, og når dere er på vei hjem.")}</header>
       <div class="cs-table-wrap"><table class="cs-table"><thead><tr><th>Termostat</th><th>Nå</th><th class="num">Ned</th><th class="num">Opp</th><th class="num">Temp → mål</th></tr></thead><tbody>${body}</tbody></table></div>
     </section>`;
   }
@@ -2338,12 +2339,17 @@ class EffektstyringPanel extends HTMLElement {
 
   _vacDevices(e) {
     const v = e.vacation;
+    const pump = (v.devices || []).some((r) => r.type === "pump" && r.action !== "keep");
     const rows = (v.devices || [])
       .map((r) => {
         const sel = (field, value, opts) => `<select data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="${field}">${opts.map(([o, l]) => `<option value="${o}" ${o === value ? "selected" : ""}>${l}</option>`).join("")}</select>`;
-        return `<tr><td>${esc(r.name)}</td><td data-label="Type">${sel("device_type", r.type, [["heater", "Ovn"], ["floor", "Gulvvarme"], ["pump", "Varmepumpe"]])}</td><td data-label="Ved ferie">${sel("device_action", r.action, [["lower", "Senk"], ["off", "Av"], ["keep", "Ikke endre"]])}</td>${r.action === "lower" ? `<td data-label="Bortetemp"><input class="vac-temp" type="number" step="0.5" min="5" max="30" data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="temp" value="${r.temp}"> °</td>` : `<td data-label="Bortetemp" class="na"><span class="muted small">–</span></td>`}</tr>`;
+        return `<tr><td>${esc(r.name)}</td><td data-label="Type">${sel("device_type", r.type, [["heater", "Ovn"], ["floor", "Gulvvarme"], ["pump", "Varmepumpe"]])}</td><td data-label="Ved ferie">${sel("device_action", r.action, [["lower", "Senk"], ["off", "Av"], ["keep", "Ikke endre"]])}</td>${r.action === "lower" ? `<td data-label="Bortetemp"><input class="vac-temp" type="number" step="0.5" min="5" max="30" data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="temp" value="${r.temp}"> °</td>` : `<td data-label="Bortetemp" class="na"><span class="muted small">–</span></td>`}${pump ? (r.type === "heater" && r.action !== "keep" ? `<td data-label="Får varme fra pumpen"><input type="checkbox" aria-label="${esc(r.name)}: får varme fra varmepumpen" data-change="vac-dev" data-entity="${esc(r.entity_id)}" data-field="pumped" ${r.pumped ? "checked" : ""}><span class="vac-pumped">Får varme fra pumpen</span></td>` : `<td data-label="Får varme fra pumpen" class="na"><span class="muted small">–</span></td>`) : ""}</tr>`;
       })
       .join("");
+    const lead = e.settings?.values?.vacation_pump_lead_h ?? 3;
+    const pumpLead = pump
+      ? `<div class="set-row"><span>Varmepumpen starter før ovnene${this._infoTip("Kryss av «Får varme fra pumpen» for ovnene i rommene varmepumpen når. Ved planlagt hjemkomst starter pumpen så mange timer før den første av dem, så ovnene bare tar resten. Døren til rommet må stå åpen. Kommer dere hjem før planen, er det ikke noe forsprang. 0: av.")}</span><span class="input"><input type="number" inputmode="decimal" data-change="opt" data-type="number" data-key="vacation_pump_lead_h" value="${esc(lead)}" min="0" max="12" step="0.5"><em>t</em></span></div>`
+      : "";
     const water = e.settings?.values?.vacation_water || v.water.mode;
     const waterSel = `<select data-change="opt" data-key="vacation_water"><option value="normal" ${water === "normal" ? "selected" : ""}>Som vanlig</option><option value="cheap" ${water === "cheap" ? "selected" : ""}>Bare billige timer</option><option value="off" ${water === "off" ? "selected" : ""}>Av, varm før hjemkomst</option></select>`;
     const cheapH = e.settings?.values?.vacation_water_cheap_h ?? 5;
@@ -2353,7 +2359,8 @@ class EffektstyringPanel extends HTMLElement {
         ? `${v.water.spot ? `<div class="set-row"><span>Billigste timer i døgnet</span><span class="input"><input type="number" inputmode="numeric" data-change="opt" data-type="number" data-key="vacation_water_cheap_h" value="${esc(cheapH)}" min="1" max="12" step="1"><em>t</em></span></div>` : ""}${blocks.length ? `<p class="muted small">Får gå: ${blocks.map(([s, end]) => `${this._vacWhen(s)}–${clock(new Date(end))}`).join(", ")}</p>` : ""}`
         : "";
     return `<section class="card"><header><ha-icon icon="mdi:thermostat"></ha-icon><h2>Termostater og bereder</h2>${this._infoTip("Type: ovn varmer raskt, gulvvarme tregt. Senk: settes til bortetemperaturen (ikke for lavt, ellers tar oppvarmingen lang tid). Av: slås helt av (f.eks. sauna). Ikke endre: ferien rører den ikke. Ovnene i listen er alltid med. Berederen: «Bare billige timer» går i den billige perioden (natt), eller i de billigste timene i døgnet med spotavtale. «Av, varm før hjemkomst» står av og fyller hele tanken før dere kommer hjem, og varmes helt opp hver 7. dag mot legionella.")}</header>
-      <div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Termostat</th><th>Type</th><th>Ved ferie</th><th>Bortetemp</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Termostat</th><th>Type</th><th>Ved ferie</th><th>Bortetemp</th>${pump ? "<th>Får varme fra pumpen</th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div>
+      ${pumpLead}
       <div class="vac-set"><b>Flere termostater</b><span class="muted small">Varmepumpe, gulvvarme på bad og annet som ikke er i ovnslisten. Bare ferien senker dem.</span>${this._entPicker(this._vacConfigured().extra, ["climate"], `data-field="vacation_extra"`, "vac-ent", "dl-vacation_extra")}</div>
       ${e.water?.configured !== false ? `<div class="set-row"><span>Bereder</span>${waterSel}</div>${waterCheap}` : ""}
     </section>`;
@@ -4679,6 +4686,8 @@ const CSS = `
 .use.more .use-bar > div { background: var(--es-bad); }
 .vac-dev select, .vac-temp { font: inherit; font-size: 13px; padding: 3px 4px; border: 1px solid var(--es-line); border-radius: 6px; background: var(--es-card); color: var(--primary-text-color); }
 .vac-temp { width: 64px; }
+.vac-pumped { display: none; }
+.vac-dev input[type="checkbox"] { margin: 0; width: 16px; flex: none; }
 :host {
   display: block;
   min-height: 100vh;
@@ -5319,6 +5328,7 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
   .cs-table-wrap:has(.cs-table.cs-stack) { max-height: none; }
   .cs-table.cs-stack td { display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; }
   .cs-table.cs-stack td.na { display: none; }
+  .vac-pumped { display: inline; }
   .cs-table.cs-stack td select, .cs-table.cs-stack td input { max-width: 60%; }
   .cs-table.stack td:first-child { font-weight: 600; }
   .cs-table.stack td[data-label]::before { content: attr(data-label); color: var(--es-muted); font-size: 12px; font-weight: 400; flex: 0 0 120px; }

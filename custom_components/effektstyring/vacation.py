@@ -10,6 +10,8 @@ Tider:
   før læres av hvor raskt rommet kjøles ned (1 grad før avreise).
 - Opp: hver termostat starter når (settpunkt − temperatur nå) / oppvarming
   per time + en halv time er igjen til hjemkomst. Oppvarmingen læres.
+- Varmepumpen starter noen timer før ovnene i rommene den når, så de slipper å
+  varme alt selv. Ikke når dere kommer hjem før planen: da haster det.
 - Kommer noen hjem før, eller er på vei hjem (Proximity), varmes alt opp nå.
   Ferien avsluttes når de er fremme.
 
@@ -43,6 +45,7 @@ from .const import (
     OPT_VAC_FLOOR_ON,
     OPT_VAC_HEATER_ON,
     OPT_VAC_NOTIFY,
+    OPT_VAC_PUMP_LEAD,
     OPT_VAC_RETURN,
     OPT_VAC_WATER,
     OPT_VAC_WATER_ON,
@@ -213,6 +216,8 @@ class Vacation:
             "type": kind if kind in DEFAULT_TEMP else "heater",
             "action": stored.get("action") or "lower",
             "temp": float(stored.get("temp") or DEFAULT_TEMP.get(kind, 16.0)),
+            # Rommet får varme fra varmepumpen
+            "pumped": bool(stored.get("pumped")) and kind == "heater",
         }
 
     def devices(self) -> dict[str, dict[str, Any]]:
@@ -506,16 +511,41 @@ class Vacation:
         rate = self._rate(entity_id)
         return max(target - temp, 0.0) / rate + MARGIN_H
 
+    def _helped(self) -> list[str]:
+        """Ovnene varmepumpen skal starte før."""
+        return [
+            e
+            for e, dev in self.devices().items()
+            if dev["pumped"] and dev["action"] != "keep"
+        ]
+
+    def up_at(self, entity_id: str, trip: Trip) -> datetime | None:
+        """Når termostaten skal starte for å være varm til hjemkomst."""
+        end = self._end(trip)
+        if end is None:
+            return None
+        own = end - timedelta(hours=self.heat_hours(entity_id))
+        lead = float(self.option(OPT_VAC_PUMP_LEAD))
+        if (
+            self.device(entity_id)["type"] != "pump"
+            or not lead
+            or end != trip.end  # hjem før planen: alt starter så fort det trengs
+        ):
+            return own
+        starts = [
+            end - timedelta(hours=self.heat_hours(e) + lead) for e in self._helped()
+        ]
+        return min([own, *starts])
+
     def plan(self, now: datetime) -> list[dict[str, Any]]:
         """Når hver termostat går ned og opp for turen som pågår eller kommer."""
         trip = self.active(now) or next(iter(self.upcoming(now)), None)
         if trip is None:
             return []
-        end = self._end(trip)
         rows = []
         for entity_id, dev in self.devices().items():
             down = trip.start - timedelta(hours=self.off_lead(entity_id))
-            up = end - timedelta(hours=self.heat_hours(entity_id)) if end else None
+            up = self.up_at(entity_id, trip)
             state = "home"
             if entity_id in self.applied:
                 state = self.applied[entity_id]["action"]
@@ -570,14 +600,12 @@ class Vacation:
             self._track_saving(trip, now)
             for entity_id in [e for e in self.applied if e not in self.entities()]:
                 await self._restore(entity_id, now, "er tatt ut av ferien")
-            end = self._end(trip)
             for entity_id, dev in self.devices().items():
                 if dev["action"] == "keep":
                     continue
                 down = trip.start - timedelta(hours=self.off_lead(entity_id))
-                up_due = end is not None and now >= end - timedelta(
-                    hours=self.heat_hours(entity_id)
-                )
+                up = self.up_at(entity_id, trip)
+                up_due = up is not None and now >= up
                 if entity_id in self.applied:
                     if up_due:
                         await self._restore(entity_id, now, "varmer opp til hjemkomst")

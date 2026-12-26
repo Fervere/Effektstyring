@@ -116,6 +116,10 @@ async def test_panel_renders_vacation(
             **full_entry.options,
             "vacation_water": "cheap",
             "price_agreement": "spot",
+            "vacation_devices": {
+                "climate.stue": {"type": "pump"},
+                "climate.gang": {"type": "heater", "pumped": True},
+            },
         },
     )
     vac = full_entry.runtime_data.vacation

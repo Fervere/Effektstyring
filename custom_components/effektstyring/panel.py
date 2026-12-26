@@ -1358,6 +1358,7 @@ def ws_setup(
         vol.Optional("device_type"): vol.In(VAC_TYPES),
         vol.Optional("device_action"): vol.In(VAC_ACTIONS),
         vol.Optional("temp"): vol.All(vol.Coerce(float), vol.Range(min=5, max=30)),
+        vol.Optional("pumped"): bool,
     }
 )
 @websocket_api.require_admin
@@ -1406,6 +1407,7 @@ def ws_vacation(
             "type": kind,
             "action": msg.get("device_action", current["action"]),
             **({"temp": temp} if temp is not None else {}),
+            **({"pumped": True} if msg.get("pumped", stored.get("pumped")) else {}),
         }
         hass.config_entries.async_update_entry(
             entry, options={**entry.options, OPT_VAC_DEVICES: devices}

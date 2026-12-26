@@ -86,6 +86,12 @@ if (el.entry.vacation) {
   el._setupSet("vacation_keyword", "ferie");
   el._render();
   if (page().includes("ikke lagret")) errors.push("ferie: utkastet ble ikke borte");
+  if (el.entry.vacation.devices.some((d) => d.type === "pump")) {
+    // Rommene varmepumpen når, og forspranget
+    const box = el.shadowRoot.querySelector('[data-field="pumped"][data-entity="climate.gang"]');
+    if (!box?.checked) errors.push("ferie: «Får varme fra pumpen» er ikke krysset av");
+    if (!el.shadowRoot.querySelector('[data-key="vacation_pump_lead_h"]')) errors.push("ferie: mangler forsprang");
+  }
 }
 if (errors.length) {
   console.log(errors.join("\n"));

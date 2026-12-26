@@ -584,6 +584,7 @@
               "vacation_floor_off_h": "Floor heating off before departure",
               "vacation_floor_on_h": "Floor heating: warm-up",
               "vacation_heater_on_h": "Heaters: warm-up",
+              "vacation_pump_lead_h": "Heat pump: head start",
               "vacation_notify_to": "Notify when on the way home"
             },
             "data_description": {
@@ -595,6 +596,7 @@
               "vacation_floor_off_h": "Until cooling is learned: how long before departure floor heating turns off.",
               "vacation_floor_on_h": "Until warm-up is learned: how long floor heating takes from vacation to normal temperature.",
               "vacation_heater_on_h": "Until warm-up is learned: how long the heaters take.",
+              "vacation_pump_lead_h": "How long the heat pump starts before the heaters in the rooms it reaches (chosen on the Vacation tab). 0: no head start.",
               "vacation_notify_to": "Phones and cars that get the notification. None chosen: those that get info notifications."
             }
           }
