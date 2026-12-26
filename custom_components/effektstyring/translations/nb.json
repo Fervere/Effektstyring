@@ -584,6 +584,7 @@
               "vacation_floor_off_h": "Gulvvarme av før avreise",
               "vacation_floor_on_h": "Gulvvarme: oppvarming",
               "vacation_heater_on_h": "Ovner: oppvarming",
+              "vacation_pump_lead_h": "Varmepumpe: forsprang",
               "vacation_notify_to": "Varsel når dere er på vei hjem"
             },
             "data_description": {
@@ -595,6 +596,7 @@
               "vacation_floor_off_h": "Til nedkjølingen er lært: så lenge før avreise slås gulvvarmen av.",
               "vacation_floor_on_h": "Til oppvarmingen er lært: så lenge bruker gulvvarmen fra bortetemperatur til vanlig.",
               "vacation_heater_on_h": "Til oppvarmingen er lært: så lenge bruker ovnene.",
+              "vacation_pump_lead_h": "Så lenge før ovnene starter varmepumpen, i rommene den når (velges på Ferie-fanen). 0: ikke noe forsprang.",
               "vacation_notify_to": "Telefoner og biler som får varselet. Ingen valgt: de som får info-varsler."
             }
           }

@@ -416,6 +416,9 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Opp:** hver termostat starter når (settpunkt − temperatur nå) / oppvarming per time + en halv time er igjen til
   hjemkomst. Oppvarmingen læres per termostat; før det brukes 12 timer for gulvvarme og 3 timer for ovner. Ovnene
   varmes gjennom listen innenfor effektgrensen, så hjemkomsten ikke gir ny topp.
+- **Varmepumpen først:** kryss av «Får varme fra pumpen» for ovnene i rommene varmepumpen når. Ved planlagt hjemkomst
+  starter pumpen 3 timer (kan endres) før den første av dem. Ovnene starter senere jo varmere rommet er blitt, og tar
+  bare resten. Kommer dere hjem før planen, er det ikke noe forsprang.
 - **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien.
 - **På vei hjem:** med avstandssensorer fra Proximity starter oppvarmingen når en av dere er innenfor 35 km i luftlinje
   og har kommet minst 10 km nærmere på 20 minutter. Telefonene og bilene du velger, får et varsel med
