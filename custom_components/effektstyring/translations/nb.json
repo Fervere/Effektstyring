@@ -212,9 +212,9 @@
       },
       "re_vacation": {
         "title": "Ferie",
-        "description": "Alle ovnene i ovnslisten er alltid med i ferien. Type (ovn eller gulvvarme), hva som skjer og bortetemperatur stiller du på Ferie-fanen. Her velger du det ferien trenger fra Home Assistant, og eventuelt termostater som ikke er i ovnslisten.",
+        "description": "Alle ovnene i ovnslisten er alltid med i ferien. Type (ovn, gulvvarme eller varmepumpe), hva som skjer og bortetemperatur stiller du på Ferie-fanen. Her velger du det ferien trenger fra Home Assistant, og eventuelt termostater som ikke er i ovnslisten.",
         "data": {
-          "vacation_extra": "Gulvvarme som styrer seg selv",
+          "vacation_extra": "Flere termostater (varmepumpe, gulvvarme)",
           "vacation_calendar": "Kalender",
           "vacation_keyword": "Nøkkelord i tittelen",
           "vacation_persons": "Personer",

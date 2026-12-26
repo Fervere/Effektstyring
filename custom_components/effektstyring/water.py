@@ -536,7 +536,7 @@ class WaterHeater:
     def _make_plan(self, now: datetime, mode: str) -> None:
         """Legg blokkene der huset ellers bruker minst (eller billigst med spot)."""
         rotation = self.load.rotation
-        prof = profile(rotation.cost.hourly, now)
+        prof = profile(rotation.normal_hourly(now), now)
         rated_kw = self.rated / 1000
         plan: dict[str, list[str]] = {}
         reasons: dict[str, dict[str, Any]] = {}
@@ -586,7 +586,7 @@ class WaterHeater:
                     continue
                 # Hverdag eller fridag for døgnet blokken slutter i
                 prof = profile(
-                    rotation.cost.hourly,
+                    rotation.normal_hourly(now),
                     now,
                     workday=self._workday(end),
                     workdays=rotation.workdays,
@@ -941,7 +941,7 @@ class WaterHeater:
             return self.evening_window(now)  # ellers skal vannet holdes varmt
         if self.in_off_window(now):
             return True
-        prof = profile(self.load.rotation.cost.hourly, now)
+        prof = profile(self.load.rotation.normal_hourly(now), now)
         if len(prof) >= 12:
             hour = dt_util.as_local(now).hour
             ordered = sorted(prof.values())

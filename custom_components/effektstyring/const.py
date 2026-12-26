@@ -451,7 +451,7 @@ OPT_VAC_FLOOR_ON = "vacation_floor_on_h"
 OPT_VAC_HEATER_ON = "vacation_heater_on_h"
 OPT_VAC_WATER_ON = "vacation_water_on_h"
 VAC_WATER_MODES = ["normal", "off"]
-VAC_TYPES = ["heater", "floor"]
+VAC_TYPES = ["heater", "floor", "pump"]
 VAC_ACTIONS = ["lower", "off", "keep"]
 DEFAULTS.update(
     {

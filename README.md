@@ -400,9 +400,12 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
   kl. 12 siste dag (endres under Innstillinger → Ferie). Sett hjemkomst til det tidligste dere kan komme.
   Endres hendelsen mens dere er borte, følger hjemkomsten med. En tur som er avsluttet eller slettet, kommer ikke
   tilbake selv om hendelsen fortsatt ligger i kalenderen.
-- **Termostater:** ovnene i listen er med, og ekstra termostater (f.eks. gulvvarme på badene) legges til under
-  Konfigurer på nytt → **Ferie**. Per termostat velger du type (ovn eller gulvvarme), hva som skjer (senk, av eller
-  ikke endre) og bortetemperatur (standard 16° for ovner, 20° for gulvvarme).
+- **Termostater:** ovnene i listen er med, og flere termostater (varmepumpe, gulvvarme på bad) legges til under
+  **Oppsett** på fanen. Per termostat velger du type (ovn, gulvvarme eller varmepumpe), hva som skjer (senk, av eller
+  ikke endre) og bortetemperatur (standard 16° for ovner, 20° for gulvvarme, 17° for varmepumpe). Endrer du
+  bortetemperaturen mens dere er borte, gjelder den med en gang.
+- **Kalender, nøkkelord, personer og Proximity** velges også under Oppsett (eller Konfigurer på nytt → Ferie).
+  Effektstyring starter på nytt i noen sekunder når du endrer dem. En ferie som pågår, fortsetter.
 - **Ned:** ovnene ved avreise. Gulvvarmen slås av før, fordi den holder på varmen: så lenge før at rommet faller
   omtrent 1 grad (lært), standard 8 timer.
 - **Opp:** hver termostat starter når (settpunkt − temperatur nå) / oppvarming per time + en halv time er igjen til
@@ -411,14 +414,24 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Hjem før:** er noen (valgte personer) hjemme i 10 minutter, avsluttes ferien. Ser Proximity at dere er på vei
   hjem, regnes hjemkomsten ut fra avstanden og oppvarmingen starter i tide.
   Snur dere (ikke på vei hjem på 30 minutter), gjelder den planlagte hjemkomsten igjen.
+- **Ovner som er av** tar ofte ikke imot en ny temperatur. Da styrer listen etter bortetemperaturen likevel, og den
+  sendes på nytt når ovnen slås på. Det samme gjelder den vanlige temperaturen ved hjemkomst.
+- **Aldri varmere:** et rom som vanligvis står lavere enn bortetemperaturen, beholder den lave temperaturen.
 - **Svarer ikke en termostat** når temperaturen skal settes tilbake, prøves den hvert minutt til den svarer.
 - **Komfortplan og nattsenk** venter mens ferien har senket varmepumpen. Den får temperaturen planen sier når
   ferien er over.
 - **Bereder:** «Av, varm før hjemkomst» står av og fylles helt før dere kommer hjem (standard 6 timer før), og
   varmes helt opp hver 7. dag mot legionella. «Som vanlig» lar den være.
 - **Borte nå:** knappen på fanen, eller `switch.effektstyring_ferie`, for turer som ikke er planlagt.
-- **Tidligere turer:** døgn, kWh og kroner spart mot vanlig forbruk de samme timene, og om alle rom var varme ved
-  hjemkomst.
+- **Sparing:** forbruket per døgn mot det huset vanligvis bruker de samme timene, i kWh og kroner, også mens dere er
+  borte, og hvilke forbrukere sparingen kommer fra. «Vanlig» er døgnene før avreise, og er ikke justert for vær.
+- **Grafer:** romtemperaturene og forbruket, med ferien skravert.
+- **Lært:** oppvarming og nedkjøling per termostat, med kurve og logg.
+- **Vanlig forbruk påvirkes ikke:** timene dere er borte, holdes utenfor husprofilen, tipsene, prognosene og planene
+  for bereder og bil. Mens dere er borte, regner prognosen med det lave forbruket fram til hjemkomst. Grafer over
+  målt forbruk og kostnad viser det huset faktisk brukte. Er det mindre enn åtte døgn uten ferie i timeloggen, brukes
+  alle døgnene.
+- **Tidligere turer:** døgn, kWh og kroner spart, og om alle rom var varme ved hjemkomst.
 
 Settpunktene huskes av integrasjonen, så egne input_number-hjelpere og ferie-automasjoner kan slettes.
 

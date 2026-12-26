@@ -6,6 +6,7 @@ Fanger feil som bare viser seg i nettleseren, som da Innstillinger ikke
 
 from datetime import timedelta
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -98,4 +99,42 @@ async def test_panel_renders_load_only(hass, load_entry, hass_ws_client, tmp_pat
 
 
 async def test_panel_renders_basic(hass, entry, hass_ws_client, tmp_path):
+    await _render(hass, hass_ws_client, tmp_path)
+
+
+async def test_panel_renders_vacation(
+    hass,
+    full_entry,  # noqa: F811
+    freezer,
+    hass_ws_client,
+    tmp_path,
+):
+    """Ferie-fanen med en tur som pågår og en som er ferdig."""
+    vac = full_entry.runtime_data.vacation
+    now = dt_util.utcnow()
+    trip = vac.add_trip("Hytta", now - timedelta(days=2), now + timedelta(days=3))
+    day = {"normal": 48.0, "used": 20.0, "kr": 28.0}
+    vac.saving = {
+        "id": trip.id,
+        "base": {},
+        "until": now.isoformat(),
+        "days": {"2026-12-01": day, "2026-12-02": day},
+        "by": {"water": 9.0, "charger": -2.0},
+        "priced": True,
+    }
+    vac.history = [
+        {
+            "id": "a",
+            "name": "Høstferie",
+            "start": (now - timedelta(days=60)).isoformat(),
+            "end": (now - timedelta(days=55)).isoformat(),
+            "days": 5.0,
+            "saved_kwh": 90.0,
+            "saved_kr": None,
+            "devices": {},
+        }
+    ]
+    await tick(hass, freezer)
+    if keep := os.environ.get("PANEL_DATA"):  # data for å se på siden i en nettleser
+        tmp_path = Path(keep)
     await _render(hass, hass_ws_client, tmp_path)

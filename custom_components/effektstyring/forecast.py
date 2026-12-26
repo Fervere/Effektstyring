@@ -106,6 +106,50 @@ def hour_profile(
 
 
 @dataclass
+class Away:
+    """Huset står tomt til «until» (None: hjemkomsten er ikke kjent)."""
+
+    until: datetime | None
+    rows: dict[int, tuple[float, float | None]]  # klokketime: kWh og pris
+
+    def covers(self, hour: datetime) -> bool:
+        """Timen er før hjemkomst."""
+        return self.until is None or hour < self.until
+
+    def covers_day(self, day: date) -> bool:
+        """Hele døgnet er før hjemkomst."""
+        return self.until is None or day < dt_util.as_local(self.until).date()
+
+    @property
+    def peak(self) -> float:
+        """Høyeste vanlige time mens huset står tomt."""
+        return max(row[0] for row in self.rows.values())
+
+
+def away_rows(
+    hourly: dict[str, dict[str, float]], start: datetime, now: datetime
+) -> dict[int, tuple[float, float | None]] | None:
+    """Snitt per klokketime siden avreise. None til det er seks hele timer."""
+    hours: dict[int, list[tuple[float, float | None]]] = {}
+    for local, values in _parsed(hourly):
+        if start <= local and local + timedelta(hours=1) <= now:
+            hours.setdefault(local.hour, []).append(
+                (values.get("house", 0.0), values.get("price"))
+            )
+    every = [item for items in hours.values() for item in items]
+    if len(every) < 6:
+        return None
+
+    def average(items: list) -> tuple[float, float | None]:
+        prices = [p for _, p in items if p is not None]
+        return _mean([k for k, _ in items]), _mean(prices) if prices else None
+
+    # Klokketimer som ikke er målt ennå får snittet av dem som er
+    rest = average(every)
+    return {h: average(hours[h]) if h in hours else rest for h in range(24)}
+
+
+@dataclass
 class TierForecast:
     """Trinnet ved månedsslutt."""
 
@@ -156,12 +200,14 @@ def tier_forecast(
     prices: list[float],
     today_rest: float | None = None,
     workdays: Workdays = None,
+    away: Away | None = None,
 ) -> TierForecast | None:
     """Simuler resten av måneden.
 
     month_peaks: døgntoppene så langt i måneden (uten i dag).
     today_peak: dagens høyeste time så langt; today_rest: forventet høyeste
-    time resten av dagen (fra profilen).
+    time resten av dagen (fra profilen). Døgn før hjemkomst får toppen huset
+    har mens det står tomt.
     """
     if len(history) < MIN_DAYS or not tiers:
         return None
@@ -193,7 +239,12 @@ def tier_forecast(
             )
             today_final = max(today_peak, today_rest * factor)
         peaks = [*known, today_final]
-        peaks += [rng.choice(by_type[_workday(d, workdays)]) for d in remaining]
+        peaks += [
+            away.peak
+            if away is not None and away.covers_day(d)
+            else rng.choice(by_type[_workday(d, workdays)])
+            for d in remaining
+        ]
         top = sorted(peaks, reverse=True)[:3]
         average = sum(top) / 3
         tier = tier_of(average, tiers)
@@ -234,11 +285,17 @@ def rest_of_day(
     profile: dict[bool, dict[int, tuple[float, float | None]]],
     now: datetime,
     workdays: Workdays = None,
+    away: Away | None = None,
 ) -> DayForecast:
     """Forventet kWh for timene etter denne i dag."""
     local = dt_util.as_local(now)
     prof = profile.get(_workday(local.date(), workdays), {})
-    hours = {h: round(prof[h][0], 3) for h in range(local.hour + 1, 24) if h in prof}
+    hours = {}
+    for h in range(local.hour + 1, 24):
+        start = local.replace(hour=h, minute=0, second=0, microsecond=0)
+        row = away.rows[h] if away is not None and away.covers(start) else prof.get(h)
+        if row is not None:
+            hours[h] = round(row[0], 3)
     if not hours:
         return DayForecast()
     peak_hour = max(hours, key=hours.get)
@@ -265,6 +322,7 @@ def month_energy(
     totals: dict[date, float],
     fallback_price: float | None,
     workdays: Workdays = None,
+    away: Away | None = None,
 ) -> EnergyForecast | None:
     """Resten av måneden time for time fra profilen.
 
@@ -276,6 +334,12 @@ def month_energy(
     local = dt_util.as_local(now)
     today = local.date()
     last_day = monthrange(today.year, today.month)[1]
+
+    def expected(at: datetime) -> tuple[float, float | None] | None:
+        if away is not None and away.covers(at):
+            return away.rows[at.hour]
+        return profile[_workday(at.date(), workdays)].get(at.hour)
+
     kwh = 0.0
     cost = 0.0
     priced = True
@@ -286,7 +350,7 @@ def month_energy(
         tzinfo=local.tzinfo,
     )
     # Resten av timen nå regnes som en halv profiltime
-    first = profile[_workday(today, workdays)].get(local.hour)
+    first = expected(local)
     if first:
         part = 1 - local.minute / 60
         kwh += first[0] * part
@@ -296,7 +360,7 @@ def month_energy(
         else:
             cost += first[0] * part * price
     while hour < end:
-        row = profile[_workday(hour.date(), workdays)].get(hour.hour)
+        row = expected(hour)
         if row:
             kwh += row[0]
             price = row[1] if row[1] is not None else fallback_price

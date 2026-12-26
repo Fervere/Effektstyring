@@ -1994,7 +1994,7 @@ class LoadController:
         # Husets vanlige forbruk uten berederen og uten bilen selv (ellers
         # ser timene bilen ladet i fjor natt ut som fulle)
         prof = (
-            profile(self.rotation.cost.hourly, now, exclude=("water", "charger"))
+            profile(self.rotation.normal_hourly(now), now, exclude=("water", "charger"))
             if limit
             else {}
         )
