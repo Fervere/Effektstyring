@@ -443,7 +443,7 @@ CONF_VENT_HOME_OPTION = "vent_home_option"
 CONF_VENT_AWAY_OPTION = "vent_away_option"
 CONF_VAC_EXTRA = "vacation_extra"  # termostater bare ferien styrer (gulvvarme)
 OPT_VAC_DEVICES = "vacation_devices"  # {entitet: {"type", "action", "temp"}}
-OPT_VAC_WATER = "vacation_water"  # «normal» eller «off»
+OPT_VAC_WATER = "vacation_water"  # «normal», «cheap» eller «off»
 OPT_VAC_DEPART = "vacation_depart"
 OPT_VAC_RETURN = "vacation_return"
 OPT_VAC_FLOOR_OFF = "vacation_floor_off_h"
@@ -451,7 +451,8 @@ OPT_VAC_FLOOR_ON = "vacation_floor_on_h"
 OPT_VAC_HEATER_ON = "vacation_heater_on_h"
 OPT_VAC_WATER_ON = "vacation_water_on_h"
 OPT_VAC_NOTIFY = "vacation_notify_to"  # mottakere av «på vei hjem», tomt = som info
-VAC_WATER_MODES = ["normal", "off"]
+OPT_VAC_WATER_CHEAP = "vacation_water_cheap_h"  # billigste timer med spotpris
+VAC_WATER_MODES = ["normal", "cheap", "off"]
 VAC_TYPES = ["heater", "floor", "pump"]
 VAC_ACTIONS = ["lower", "off", "keep"]
 DEFAULTS.update(
@@ -465,6 +466,7 @@ DEFAULTS.update(
         OPT_VAC_HEATER_ON: 3.0,
         OPT_VAC_WATER_ON: 6.0,
         OPT_VAC_NOTIFY: [],
+        OPT_VAC_WATER_CHEAP: 5.0,
     }
 )
 

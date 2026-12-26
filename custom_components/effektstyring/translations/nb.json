@@ -579,6 +579,7 @@
               "vacation_depart": "Avreise (heldag i kalenderen)",
               "vacation_return": "Hjemme (heldag i kalenderen)",
               "vacation_water": "Bereder på ferie",
+              "vacation_water_cheap_h": "Bereder: billigste timer med spotpris",
               "vacation_water_on_h": "Bereder: fyll før hjemkomst",
               "vacation_floor_off_h": "Gulvvarme av før avreise",
               "vacation_floor_on_h": "Gulvvarme: oppvarming",
@@ -588,7 +589,8 @@
             "data_description": {
               "vacation_depart": "Klokkeslett for avreise når turen er en heldagshendelse.",
               "vacation_return": "Tidligste dere kan være hjemme. Huset skal være varmt da.",
-              "vacation_water": "Av: står av, fylles helt før hjemkomst og hver 7. dag (legionella).",
+              "vacation_water": "Bare billige timer: på om natten, eller i de billigste timene med spotpris. Av: står av, fylles helt før hjemkomst og hver 7. dag (legionella).",
+              "vacation_water_cheap_h": "Bare billige timer med spotavtale: så mange timer i døgnet, de billigste. Med Norgespris eller fastpris brukes den billige perioden (natt).",
               "vacation_water_on_h": "Timer før hjemkomst berederen slås på.",
               "vacation_floor_off_h": "Til nedkjølingen er lært: så lenge før avreise slås gulvvarmen av.",
               "vacation_floor_on_h": "Til oppvarmingen er lært: så lenge bruker gulvvarmen fra bortetemperatur til vanlig.",
@@ -697,6 +699,7 @@
     "vacation_water": {
       "options": {
         "normal": "Som vanlig",
+        "cheap": "Bare billige timer",
         "off": "Av, varm før hjemkomst"
       }
     },
@@ -828,6 +831,8 @@
           "full": "Full",
           "vacation": "Ferie (av)",
           "vacation_boost": "Fyller før hjemkomst",
+          "vacation_cheap": "Ferie (billig time)",
+          "vacation_wait": "Ferie (venter på billig time)",
           "extending": "Varmer ferdig etter blokken",
           "checking": "Sjekker om den trenger varme",
           "manual": "Styres ikke (termostaten)",

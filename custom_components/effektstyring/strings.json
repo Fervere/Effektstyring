@@ -579,6 +579,7 @@
               "vacation_depart": "Departure (all-day calendar event)",
               "vacation_return": "Home (all-day calendar event)",
               "vacation_water": "Water heater on vacation",
+              "vacation_water_cheap_h": "Water heater: cheapest hours with spot price",
               "vacation_water_on_h": "Water heater: fill before return",
               "vacation_floor_off_h": "Floor heating off before departure",
               "vacation_floor_on_h": "Floor heating: warm-up",
@@ -588,7 +589,8 @@
             "data_description": {
               "vacation_depart": "Departure time when the trip is an all-day event.",
               "vacation_return": "The earliest you may be home. The house should be warm then.",
-              "vacation_water": "Off: stays off, filled completely before return and every 7 days (legionella).",
+              "vacation_water": "Cheap hours only: on at night, or in the cheapest hours with a spot price. Off: stays off, filled completely before return and every 7 days (legionella).",
+              "vacation_water_cheap_h": "Cheap hours only, with a spot price agreement: this many hours per day, the cheapest ones. With Norgespris or a fixed price the cheap period (night) is used.",
               "vacation_water_on_h": "Hours before return the water heater turns on.",
               "vacation_floor_off_h": "Until cooling is learned: how long before departure floor heating turns off.",
               "vacation_floor_on_h": "Until warm-up is learned: how long floor heating takes from vacation to normal temperature.",
@@ -697,6 +699,7 @@
     "vacation_water": {
       "options": {
         "normal": "As usual",
+        "cheap": "Cheap hours only",
         "off": "Off, heat before return"
       }
     },
@@ -828,6 +831,8 @@
           "full": "Full",
           "vacation": "Vacation (off)",
           "vacation_boost": "Filling before return",
+          "vacation_cheap": "Vacation (cheap hour)",
+          "vacation_wait": "Vacation (waiting for cheap hour)",
           "extending": "Finishing after the block",
           "checking": "Checking if it needs heat",
           "manual": "Not controlled (thermostat)",

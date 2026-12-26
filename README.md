@@ -432,7 +432,9 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Komfortplan og nattsenk** venter mens ferien har senket varmepumpen. Den får temperaturen planen sier når
   ferien er over.
 - **Bereder:** «Av, varm før hjemkomst» står av og fylles helt før dere kommer hjem (standard 6 timer før), og
-  varmes helt opp hver 7. dag mot legionella. «Som vanlig» lar den være.
+  varmes helt opp hver 7. dag mot legionella. «Bare billige timer» lar den gå i den billige perioden (natt, også i
+  helgene) med Norgespris eller fastpris, og i de billigste timene i døgnet (standard 5) med spotavtale. Er tanken
+  ikke blitt full det siste døgnet, fylles den likevel før hjemkomst. «Som vanlig» lar den være.
 - **Borte nå:** knappen på fanen, eller `switch.effektstyring_ferie`, for turer som ikke er planlagt.
 - **Sparing:** forbruket per døgn mot det huset vanligvis bruker de samme timene, i kWh og kroner, også mens dere er
   borte, og hvilke forbrukere sparingen kommer fra. «Vanlig» er døgnene før avreise, og er ikke justert for vær.

@@ -70,6 +70,8 @@ CALENDAR_DAYS = 90
 LEGIONELLA_DAYS = 7
 WATER_FULL_IDLE = 180  # s uten strømtrekk etter varming: full
 WATER_BOOST_MAX = 4 * 3600
+# Bare billige timer: fylles før hjemkomst bare når den ikke er blitt full på så lenge
+WATER_CHEAP_FRESH = timedelta(hours=24)
 REACHED = 0.3  # grader under settpunkt regnes som varmt
 SEND_TRIES = 3  # forsøk mens termostaten står på før dens egen verdi gjelder
 KEEP_HISTORY = 20
@@ -1171,8 +1173,13 @@ class Vacation:
     # ------------------------------------------------------------------ bereder
 
     def water_hold(self, now: datetime) -> str | None:
-        """«hold» (står av), «boost» (fyll tanken) eller None (som vanlig)."""
-        if self.option(OPT_VAC_WATER) != "off":
+        """Hva berederen gjør på ferie.
+
+        «hold» (står av), «cheap» (bare billige timer), «boost» (fyll tanken)
+        eller None (som vanlig).
+        """
+        choice = self.option(OPT_VAC_WATER)
+        if choice not in ("off", "cheap"):
             return None
         trip = self.active(now)
         if trip is None or trip.start > now:
@@ -1187,18 +1194,38 @@ class Vacation:
         last = dt_util.parse_datetime(str(self.water.get("last_full") or ""))
         last = max(last, trip.start) if last is not None else trip.start
         legionella = now - last >= timedelta(days=LEGIONELLA_DAYS)
-        if (end is not None and now >= end - before) or legionella:
+        soon = end is not None and now >= end - before
+        if choice == "cheap" and now - last < WATER_CHEAP_FRESH:
+            soon = False  # varmet i de billige timene: allerede varmt til hjemkomst
+        if soon or legionella:
             self.water["boost"] = {
                 "start": now.isoformat(),
                 "heat": 0.0,
                 "idle": 0.0,
-                "why": "legionella"
-                if legionella and not (end and now >= end - before)
-                else "return",
+                "why": "return" if soon else "legionella",
             }
             self.rotation._save()
             return "boost"
-        return "hold"
+        return "cheap" if choice == "cheap" else "hold"
+
+    def water_full(self, now: datetime) -> None:
+        """Termostaten brøt i en billig time: tanken er varm."""
+        self.water["last_full"] = now.isoformat()
+        self.rotation._save()
+
+    def _water_blocks(self, now: datetime) -> list[list[str]]:
+        """De billige timene berederen får gå i, til siden."""
+        load = self.rotation.load
+        if (
+            self.option(OPT_VAC_WATER) != "cheap"
+            or load is None
+            or not load.water.configured
+        ):
+            return []
+        return [
+            [start.isoformat(), end.isoformat()]
+            for start, end in load.water.cheap_blocks(now)
+        ]
 
     def water_sample(
         self, now: datetime, seconds: float, running: bool, has_power: bool
@@ -1289,6 +1316,8 @@ class Vacation:
                 "mode": self.option(OPT_VAC_WATER),
                 "boost": self.water.get("boost"),
                 "last_full": self.water.get("last_full"),
+                "spot": self.rotation.price_settings().agreement == "spot",
+                "blocks": self._water_blocks(now),
             },
             "configured": {
                 "calendar": self.data.get(CONF_VAC_CALENDAR),
