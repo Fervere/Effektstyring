@@ -93,6 +93,15 @@ if (el.entry.vacation) {
     if (!el.shadowRoot.querySelector('[data-key="vacation_pump_lead_h"]')) errors.push("ferie: mangler forsprang");
   }
 }
+// «Styrer seg selv»: på ferie vises det termostaten står på, ellers den vanlige temperaturen
+const floorRow = (vacation) => {
+  const box = w.document.createElement("div");
+  const f = { entity_id: "climate.testgulv", name: "Gulv", temperature: 21.5, setpoint: 20, normal: 24, vacation };
+  box.innerHTML = el._floorRows({ floors: [f] });
+  return ["h-temp", "h-dev"].map((c) => box.querySelector(`.${c}`).textContent.replace(/\s/g, "")).join(" ");
+};
+if (floorRow(true) !== "21,5°→20,0° +1,5°") errors.push(`gulv på ferie: ${floorRow(true)}`);
+if (floorRow(false) !== "21,5°→24,0° −2,5°") errors.push(`gulv til vanlig: ${floorRow(false)}`);
 // Oppsett på fanene: de samme kortene som bak tannhjulet, og riktig tema
 const cards = () => [...el.shadowRoot.querySelectorAll(".settings-page .set-card")].map((c) => c.textContent).join("|");
 for (const [view, topics] of Object.entries(w.__T)) {
