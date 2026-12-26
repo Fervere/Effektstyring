@@ -1107,11 +1107,10 @@ class Vacation:
         saved = max(normal - used, 0.0)
         kr = max(sum(d["kr"] for d in days.values()), 0.0)
         names = self.rotation.consumers()
-        by = {
-            names[key][1] if key in names else key: round(value, 1)
-            for key, value in self.saving["by"].items()
-        }
-        rest = normal - used - sum(self.saving["by"].values())
+        # Det som ikke følges lenger, eller var dobbelt, hører til resten av huset
+        known = {k: v for k, v in self.saving["by"].items() if k in names}
+        by = {names[key][1]: round(value, 1) for key, value in known.items()}
+        rest = normal - used - sum(known.values())
         return {
             "kwh": round(saved, 1),
             "kr": round(kr) if self.saving.get("priced") else None,

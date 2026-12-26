@@ -281,7 +281,8 @@ nettleien** (kr/mnd) under ⚙ → Kapasitetsledd for resten. Statistikken start
 Strøm-fanen viser kWh og kr per forbruker i dag, denne og forrige måned, sortert etter kr eller kWh. Ovner
 (med effektsensor), bereder og billader tas med automatisk; flere apparater velges under Konfigurer på nytt →
 **Forbrukere å følge** (effektsensorer i W, f.eks. en smartplugg på vaskemaskinen). «Resten av huset» er husets
-forbruk minus forbrukerne. Hver forbruker får samme pris per kWh som huset hadde det minuttet.
+forbruk minus forbrukerne. Hver forbruker får samme pris per kWh som huset hadde det minuttet. Bilens egen
+måling av ladingen telles ikke når laderen har effektsensor, for det er den samme strømmen.
 
 Sensorene `sensor.effektstyring_stromkostnad_i_dag` og `_stromkostnad_maned` har kostnad per forbruker som
 attributter, og `_spart_norgespris_maned` viser hva Norgespris har spart denne måneden (krever spotpris).
@@ -407,6 +408,8 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
   ikke endre) og bortetemperatur (standard 16° for ovner, 20° for gulvvarme, 17° for varmepumpe). Endrer du
   bortetemperaturen mens dere er borte, gjelder den med en gang.
 - **Kalender, nøkkelord, personer og Proximity** velges også under Oppsett (eller Konfigurer på nytt → Ferie).
+  Endringene samles til du trykker «Lagre og start på nytt». Lar du personer og Proximity stå tomme, følger ferien
+  bare kalenderen.
   Effektstyring starter på nytt i noen sekunder når du endrer dem. En ferie som pågår, fortsetter.
 - **Ned:** ovnene ved avreise. Gulvvarmen slås av før, fordi den holder på varmen: så lenge før at rommet faller
   omtrent 1 grad (lært), standard 8 timer.

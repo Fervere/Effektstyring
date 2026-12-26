@@ -615,6 +615,7 @@ class RotationController:
                 self.heaters[entity_id].mode = mode
         self.hour.restore(data.get("hour", {}))
         self.cost.restore(data.get("cost") or {})
+        self.cost.fold(self.car_doubles())
         self.energy.restore(data.get("energy") or {})
         self.learn.restore(data.get("learn") or {})
         self.heater_list.restore(data.get("list_changed") or {})
@@ -1222,6 +1223,26 @@ class RotationController:
         """Norgespris nå, alt inkludert."""
         return self.prices().norgespris.total
 
+    def car_doubles(self) -> set[str]:
+        """Valgte forbrukere som er bilens egen måling av ladingen.
+
+        Laderen måler den samme strømmen. Bilen teller dessuten lading andre steder.
+        """
+        load = self.load
+        if load is None or not load.charger_power_source or not load.soc_source:
+            return set()
+        registry = er.async_get(self.hass)
+        soc = registry.async_get(load.soc_source)
+        if soc is None or soc.device_id is None:
+            return set()
+        return {
+            source
+            for source in self.data.get(CONF_CONSUMERS) or []
+            if source != load.charger_power_source
+            and (entry := registry.async_get(source)) is not None
+            and entry.device_id == soc.device_id
+        }
+
     def consumers(self) -> dict[str, tuple[str, str]]:
         """Forbrukere med effektsensor: nøkkel -> (sensor, navn)."""
         out: dict[str, tuple[str, str]] = {}
@@ -1242,7 +1263,7 @@ class RotationController:
         if load is not None and load.charger_power_source:
             out["charger"] = (load.charger_power_source, "Billader")
         out.update(self.stove_sources())
-        used = {source for source, _ in out.values()}
+        used = {source for source, _ in out.values()} | self.car_doubles()
         for source in self.data.get(CONF_CONSUMERS) or []:
             if source not in used:
                 out[source] = (source, self._device_name(source))

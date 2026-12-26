@@ -609,7 +609,7 @@ class EffektstyringPanel extends HTMLElement {
         this._setupSave();
         break;
       case "vac-ent-remove":
-        this._vacSetupSave(data.field, this._vacSetupList(data.field).filter((id) => id !== data.value));
+        this._setupSet(data.field, (this._setupValue(data.field) || []).filter((id) => id !== data.value));
         break;
       case "opt-ent-remove": {
         const current = this.entry?.settings?.values?.[data.key] || [];
@@ -836,14 +836,14 @@ class EffektstyringPanel extends HTMLElement {
       el.blur(); // så brikken tegnes med en gang
       this._setupChoose(el.dataset, (list) => (many ? [...list.filter((x) => x !== id), id] : id));
     } else if (kind === "vac-setup") {
-      this._vacSetupSave(el.dataset.field, el.value || null);
+      this._setupSet(el.dataset.field, el.value.trim() || null);
     } else if (kind === "vac-ent-add") {
       const id = this._entityFrom(el.value);
       if (!id) return;
-      const current = this._vacSetupList(el.dataset.field);
+      const current = this._setupValue(el.dataset.field) || [];
       el.value = "";
       el.blur(); // så brikken tegnes med en gang
-      if (!current.includes(id)) this._vacSetupSave(el.dataset.field, [...current, id]);
+      if (!current.includes(id)) this._setupSet(el.dataset.field, [...current, id]);
     } else if (kind === "opt-ent-add") {
       // Godta både entitets-id og navnet slik det vises
       const id = this._entityFrom(el.value);
@@ -918,16 +918,10 @@ class EffektstyringPanel extends HTMLElement {
     }
   }
 
-  _vacSetupList(field) {
-    const c = this.entry?.vacation?.configured || {};
-    return { vacation_extra: c.extra, vacation_persons: c.persons, vacation_proximity: c.proximity }[field] || [];
-  }
-
-  async _vacSetupSave(field, value) {
-    if (await this._vacation({ action: "setup", field, value })) {
-      this._toast("Lagret. Effektstyring starter på nytt.");
-      setTimeout(() => this._loadInfo(), 5000);
-    }
+  // Valgene på Ferie-fanen, med det som ikke er lagret ennå
+  _vacConfigured() {
+    const get = (key) => this._setupValue(key);
+    return { extra: get("vacation_extra") || [], persons: get("vacation_persons") || [], proximity: get("vacation_proximity") || [], calendar: get("vacation_calendar"), keyword: get("vacation_keyword") };
   }
 
   _vacDraftValues() {
@@ -1918,7 +1912,7 @@ class EffektstyringPanel extends HTMLElement {
       ${this._equipmentCard(e, sub)}
       ${sub === "ovner" ? this._controlCard(e) : ""}
       ${cards.length ? `<div class="set-grid set-list">${cards.join("")}</div>` : ""}
-      ${sub === "ferie" && e.vacation ? this._row([this._vacDevices(e), this._vacSetup(e)]) : ""}
+      ${sub === "ferie" && e.vacation ? this._row([this._vacDevices(e), this._vacSetup()]) : ""}
       ${this._setupBar()}
     </div>`;
   }
@@ -1994,7 +1988,7 @@ class EffektstyringPanel extends HTMLElement {
   _setupHeaters(e, setup, lists) {
     const draft = this._setupDraft || {};
     const heaters = draft.heaters || setup.fields.find((f) => f.key === "heaters")?.value || [];
-    const extra = (e.vacation?.configured?.extra || []).filter((id) => !heaters.includes(id));
+    const extra = (this._setupValue("vacation_extra") || []).filter((id) => !heaters.includes(id));
     const power = draft.heater_power || setup.heater_power;
     const doors = draft.openings || setup.openings;
     const name = (id) => this._hass?.states?.[id]?.attributes?.friendly_name || id;
@@ -2022,6 +2016,7 @@ class EffektstyringPanel extends HTMLElement {
     const setup = this.entry?.settings?.setup;
     if (this._setupDraft && key in this._setupDraft) return this._setupDraft[key];
     if (key === "heater_power" || key === "openings") return setup?.[key] || {};
+    if (key.startsWith("vacation_")) return this.entry?.vacation?.configured?.[key.slice(9)] ?? null;
     return setup?.fields.find((f) => f.key === key)?.value ?? null;
   }
 
@@ -2132,7 +2127,7 @@ class EffektstyringPanel extends HTMLElement {
   _vacationPage(e, sub = "") {
     const v = e.vacation;
     if (!v) return `<div class="empty"><p>Ingen data ennå.</p></div>`;
-    if (sub === "oppsett") return this._page([this._row([this._vacDevices(e), this._vacSetup(e)])]);
+    if (sub === "oppsett") return this._page([this._row([this._vacDevices(e), this._vacSetup()]), this._setupBar()]);
     if (sub === "sparing") return this._page([this._vacSaving(e), this._row([this._vacSources(e), this._vacTotals(e)]), this._vacHistory(e)]);
     if (sub === "grafer") return this._graphsView(e, "vacation");
     if (sub === "laert" && e.learning) return this._page([this._learnOverview(e, ["vacation"], "Lært om ferien"), this._learnLog(e, 30, "vacation")]);
@@ -2242,19 +2237,19 @@ class EffektstyringPanel extends HTMLElement {
   }
 
   // Valgene som før bare lå under Konfigurer på nytt → Ferie
-  _vacSetup(e) {
-    const c = e.vacation.configured || {};
+  _vacSetup() {
+    const c = this._vacConfigured();
     const states = this._hass?.states || {};
     const calendars = Object.keys(states).filter((id) => id.startsWith("calendar."));
     if (c.calendar && !calendars.includes(c.calendar)) calendars.push(c.calendar);
     const name = (id) => states[id]?.attributes?.friendly_name || id;
     const row = (label, about, control) => `<div class="vac-set"><b>${label}</b><span class="muted small">${about}</span>${control}</div>`;
     const pick = (field, list, domains) => this._entPicker(list || [], domains, `data-field="${field}"`, "vac-ent", `dl-${field}`);
-    return `<section class="card"><header><ha-icon icon="mdi:cog-outline"></ha-icon><h2>Når ferien starter og slutter</h2>${this._infoTip("En endring her lagres med en gang, og Effektstyring starter på nytt i noen sekunder. En ferie som pågår, fortsetter.")}</header>
+    return `<section class="card"><header><ha-icon icon="mdi:cog-outline"></ha-icon><h2>Når ferien starter og slutter</h2>${this._infoTip("Endringene samles, og lagres når du trykker «Lagre og start på nytt» nederst. Omstarten tar noen sekunder. En ferie som pågår, fortsetter.\n\nVil du at ferien bare skal følge kalenderen, lar du Personer og Avstand hjem stå tomme.")}</header>
       ${row("Kalender", "Hendelser med nøkkelordet i tittelen blir turer.", `<select data-change="vac-setup" data-field="vacation_calendar"><option value="">Ingen</option>${calendars.map((id) => `<option value="${esc(id)}" ${id === c.calendar ? "selected" : ""}>${esc(name(id))}</option>`).join("")}</select>`)}
       ${row("Nøkkelord", "Store og små bokstaver er det samme.", `<input type="text" data-change="vac-setup" data-field="vacation_keyword" value="${esc(c.keyword || "")}">`)}
-      ${row("Personer", "Er noen hjemme i 10 minutter, avsluttes ferien.", pick("vacation_persons", c.persons, ["person"]))}
-      ${row("Avstand hjem", "Avstandssensorer fra Proximity. Er dere på vei hjem, varmes huset opp.", pick("vacation_proximity", c.proximity, ["sensor"]))}
+      ${row("Personer", "Er noen hjemme i 10 minutter, avsluttes ferien. Tomt: ferien varer til den er over i kalenderen.", pick("vacation_persons", c.persons, ["person"]))}
+      ${row("Avstand hjem", "Avstandssensorer fra Proximity. Er dere på vei hjem i 10 minutter, varmes huset opp, uansett hvor langt unna dere er. Tomt: bare kalenderen.", pick("vacation_proximity", c.proximity, ["sensor"]))}
     </section>`;
   }
 
@@ -2344,7 +2339,7 @@ class EffektstyringPanel extends HTMLElement {
     const waterSel = `<select data-change="opt" data-key="vacation_water"><option value="normal" ${water === "normal" ? "selected" : ""}>Som vanlig</option><option value="off" ${water === "off" ? "selected" : ""}>Av, varm før hjemkomst</option></select>`;
     return `<section class="card"><header><ha-icon icon="mdi:thermostat"></ha-icon><h2>Termostater og bereder</h2>${this._infoTip("Type: ovn varmer raskt, gulvvarme tregt. Senk: settes til bortetemperaturen (ikke for lavt, ellers tar oppvarmingen lang tid). Av: slås helt av (f.eks. sauna). Ikke endre: ferien rører den ikke. Ovnene i listen er alltid med. Berederen: «Av, varm før hjemkomst» står av og fyller hele tanken før dere kommer hjem, og varmes helt opp hver 7. dag mot legionella.")}</header>
       <div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Termostat</th><th>Type</th><th>Ved ferie</th><th>Bortetemp</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="vac-set"><b>Flere termostater</b><span class="muted small">Varmepumpe, gulvvarme på bad og annet som ikke er i ovnslisten. Bare ferien senker dem.</span>${this._entPicker(v.configured.extra || [], ["climate"], `data-field="vacation_extra"`, "vac-ent", "dl-vacation_extra")}</div>
+      <div class="vac-set"><b>Flere termostater</b><span class="muted small">Varmepumpe, gulvvarme på bad og annet som ikke er i ovnslisten. Bare ferien senker dem.</span>${this._entPicker(this._vacConfigured().extra, ["climate"], `data-field="vacation_extra"`, "vac-ent", "dl-vacation_extra")}</div>
       ${e.water?.configured !== false ? `<div class="set-row"><span>Bereder</span>${waterSel}</div>` : ""}
     </section>`;
   }
