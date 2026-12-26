@@ -159,6 +159,8 @@ const WATER = {
   cooking: "Gir plass til komfyren",
   vacation: "Ferie (av)",
   vacation_boost: "Fyller før hjemkomst",
+  vacation_cheap: "Ferie (billig time)",
+  vacation_wait: "Ferie (venter på billig time)",
   manual: "Styres ikke (termostaten)",
 };
 const ORDER_NAMES = { low: "lav", medium: "medium", water: "bereder" };
@@ -2341,11 +2343,17 @@ class EffektstyringPanel extends HTMLElement {
       })
       .join("");
     const water = e.settings?.values?.vacation_water || v.water.mode;
-    const waterSel = `<select data-change="opt" data-key="vacation_water"><option value="normal" ${water === "normal" ? "selected" : ""}>Som vanlig</option><option value="off" ${water === "off" ? "selected" : ""}>Av, varm før hjemkomst</option></select>`;
-    return `<section class="card"><header><ha-icon icon="mdi:thermostat"></ha-icon><h2>Termostater og bereder</h2>${this._infoTip("Type: ovn varmer raskt, gulvvarme tregt. Senk: settes til bortetemperaturen (ikke for lavt, ellers tar oppvarmingen lang tid). Av: slås helt av (f.eks. sauna). Ikke endre: ferien rører den ikke. Ovnene i listen er alltid med. Berederen: «Av, varm før hjemkomst» står av og fyller hele tanken før dere kommer hjem, og varmes helt opp hver 7. dag mot legionella.")}</header>
+    const waterSel = `<select data-change="opt" data-key="vacation_water"><option value="normal" ${water === "normal" ? "selected" : ""}>Som vanlig</option><option value="cheap" ${water === "cheap" ? "selected" : ""}>Bare billige timer</option><option value="off" ${water === "off" ? "selected" : ""}>Av, varm før hjemkomst</option></select>`;
+    const cheapH = e.settings?.values?.vacation_water_cheap_h ?? 5;
+    const blocks = (v.water.blocks || []).filter(([, end]) => new Date(end) > new Date());
+    const waterCheap =
+      water === "cheap"
+        ? `${v.water.spot ? `<div class="set-row"><span>Billigste timer i døgnet</span><span class="input"><input type="number" inputmode="numeric" data-change="opt" data-type="number" data-key="vacation_water_cheap_h" value="${esc(cheapH)}" min="1" max="12" step="1"><em>t</em></span></div>` : ""}${blocks.length ? `<p class="muted small">Får gå: ${blocks.map(([s, end]) => `${this._vacWhen(s)}–${clock(new Date(end))}`).join(", ")}</p>` : ""}`
+        : "";
+    return `<section class="card"><header><ha-icon icon="mdi:thermostat"></ha-icon><h2>Termostater og bereder</h2>${this._infoTip("Type: ovn varmer raskt, gulvvarme tregt. Senk: settes til bortetemperaturen (ikke for lavt, ellers tar oppvarmingen lang tid). Av: slås helt av (f.eks. sauna). Ikke endre: ferien rører den ikke. Ovnene i listen er alltid med. Berederen: «Bare billige timer» går i den billige perioden (natt), eller i de billigste timene i døgnet med spotavtale. «Av, varm før hjemkomst» står av og fyller hele tanken før dere kommer hjem, og varmes helt opp hver 7. dag mot legionella.")}</header>
       <div class="cs-table-wrap"><table class="cs-table vac-dev cs-stack"><thead><tr><th>Termostat</th><th>Type</th><th>Ved ferie</th><th>Bortetemp</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="vac-set"><b>Flere termostater</b><span class="muted small">Varmepumpe, gulvvarme på bad og annet som ikke er i ovnslisten. Bare ferien senker dem.</span>${this._entPicker(v.configured.extra || [], ["climate"], `data-field="vacation_extra"`, "vac-ent", "dl-vacation_extra")}</div>
-      ${e.water?.configured !== false ? `<div class="set-row"><span>Bereder</span>${waterSel}</div>` : ""}
+      ${e.water?.configured !== false ? `<div class="set-row"><span>Bereder</span>${waterSel}</div>${waterCheap}` : ""}
     </section>`;
   }
 

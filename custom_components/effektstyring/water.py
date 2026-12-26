@@ -42,6 +42,7 @@ from .const import (
     OPT_CHEAP_END,
     OPT_CHEAP_START,
     OPT_MARGIN,
+    OPT_VAC_WATER_CHEAP,
     OPT_WATER_DAY,
     OPT_WATER_DAY_END,
     OPT_WATER_FINISH_W,
@@ -55,6 +56,7 @@ from .const import (
 )
 from .controller import _number
 from .learn import PowerLearner
+from .vacation import WATER_BOOST_MAX
 from .water_plan import (
     best_block,
     cheapest_hours,
@@ -89,6 +91,8 @@ REASONS = [
     "full",
     "vacation",
     "vacation_boost",
+    "vacation_cheap",
+    "vacation_wait",
     "extending",
     "checking",
     "cooking",
@@ -177,6 +181,10 @@ class WaterHeater:
         self.session: dict[str, Any] | None = None
         self._smart_last: datetime | None = None
         self._vac_last: datetime | None = None
+        self._vac_on = 0.0  # s på i billige timer på ferie
+        self._vac_idle = 0.0  # s på uten strømtrekk (termostaten har brutt)
+        self._cheap_key: tuple[Any, ...] | None = None
+        self._cheap: list[tuple[datetime, datetime]] = []
         self.last_full: datetime | None = None
         self.history: list[dict[str, Any]] = []  # siste målinger av varmetid
         self.plan_reason: dict[str, dict[str, Any]] = {}
@@ -669,7 +677,9 @@ class WaterHeater:
                 "water", "Bereder av før kl. 22", before, self.evening_off, "t", why
             )
 
-    def _prices(self, now: datetime) -> list[tuple[datetime, datetime, float]]:
+    def _prices(
+        self, now: datetime, until: datetime | None = None
+    ) -> list[tuple[datetime, datetime, float]]:
         """Hele prisen per time etter avtalen din (energi + nettleie + avgifter).
 
         Timesnitt av kvarterprisene, så berederen går i hele timer og ikke slås
@@ -683,7 +693,9 @@ class WaterHeater:
             source = rotation.data.get(CONF_SPOT)
             if not source or self.load.hass.states.get(source) is None:
                 return []
-        slots = rotation.slot_prices(now, now + timedelta(hours=36), known_only=True)
+        slots = rotation.slot_prices(
+            now, until or now + timedelta(hours=36), known_only=True
+        )
         hours: dict[datetime, list[tuple[datetime, datetime, float]]] = {}
         for start, end, price in slots:
             hours.setdefault(
@@ -699,6 +711,38 @@ class WaterHeater:
                 )
             )
         return out
+
+    def cheap_blocks(self, now: datetime) -> list[tuple[datetime, datetime]]:
+        """Billige timer berederen får gå i på ferie, fra i dag og fremover.
+
+        Spotavtale: de billigste timene hvert døgn (kl. 00–24), så valget ligger
+        fast hele døgnet. Ellers, eller uten kjente priser: billig periode (natt).
+        """
+        local = dt_util.as_local(now)
+        count = int(float(self.option(OPT_VAC_WATER_CHEAP)))
+        spot = self.load.rotation.price_settings().agreement == "spot"
+        night = self._windows(now)["night"]
+        key = (local.date(), local.hour, local.minute // 10, count, spot, night)
+        if key == self._cheap_key:
+            return self._cheap
+        blocks: list[tuple[datetime, datetime]] = []
+        if spot:
+            today = dt_util.start_of_local_day(local)
+            tomorrow = dt_util.start_of_local_day(local.date() + timedelta(days=1))
+            after = dt_util.start_of_local_day(local.date() + timedelta(days=2))
+            for start, end in ((today, tomorrow), (tomorrow, after)):
+                prices = self._prices(dt_util.as_utc(start), dt_util.as_utc(end))
+                chosen = sorted(prices, key=lambda p: (p[2], p[0]))[:count]
+                for s, e, _price in sorted(chosen):
+                    if blocks and blocks[-1][1] == s:
+                        blocks[-1] = (blocks[-1][0], e)
+                    else:
+                        blocks.append((s, e))
+                if not prices and start == today:
+                    break
+        self._cheap_key = key
+        self._cheap = blocks or [night]
+        return self._cheap
 
     def _active_block(self, now: datetime) -> str | None:
         for name, (start, end) in self.plan.items():
@@ -790,20 +834,23 @@ class WaterHeater:
     async def _vacation_step(
         self, now: datetime, on: bool, held: bool, room: float, rated: float
     ) -> bool:
-        """Ferie: står av, og fylles helt før hjemkomst og hver 7. dag."""
+        """Ferie: av eller bare i billige timer, og fylles før hjemkomst ved behov."""
         vacation = self.load.rotation.vacation
         mode = vacation.water_hold(now)
         last = self._vac_last
         self._vac_last = now
         if mode is None:
             return False
+        seconds = (now - last).total_seconds() if last else 0.0
+        seconds = seconds if 0 < seconds <= 300 else 0.0
+        if mode == "cheap":
+            await self._cheap_step(now, seconds, on, held, room, rated)
+            return True
         if mode == "hold" or (vacation.water.get("boost") or {}).get("done"):
             self.reason = "vacation"
             if on and not held:
                 await self._soft_off(now)
             return True
-        seconds = (now - last).total_seconds() if last else 0.0
-        seconds = seconds if 0 < seconds <= 300 else 0.0
         if on and vacation.water_sample(
             now, seconds, self.running, self.power_source is not None
         ):
@@ -818,6 +865,44 @@ class WaterHeater:
             else:
                 self.reason = "no_room"
         return True
+
+    async def _cheap_step(
+        self,
+        now: datetime,
+        seconds: float,
+        on: bool,
+        held: bool,
+        room: float,
+        rated: float,
+    ) -> None:
+        """Ferie: på i de billige timene (termostaten styrer), ellers av."""
+        if not any(start <= now < end for start, end in self.cheap_blocks(now)):
+            self._vac_on = self._vac_idle = 0.0
+            self.reason = "vacation_wait"
+            if on and not held:
+                # Ikke myk utkobling: den kan vare en time inn i den dyre tiden
+                self._finish_start = None
+                await self._set(False, now)
+            return
+        self.reason = "vacation_cheap"
+        if on:
+            was_full = self._vac_full()
+            self._vac_on += seconds
+            self._vac_idle = 0.0 if self.running else self._vac_idle + seconds
+            if self._vac_full() and not was_full:
+                self.load.rotation.vacation.water_full(now)
+            return
+        self._vac_on = self._vac_idle = 0.0
+        if room < rated + MARGIN_W:
+            self.reason = "no_room"
+        elif not held:
+            await self._turn_on(now)
+
+    def _vac_full(self) -> bool:
+        """Termostaten har brutt, eller (uten effektsensor) lenge nok på."""
+        if self.power_source:
+            return self._vac_idle >= HOT_AFTER
+        return self._vac_on >= WATER_BOOST_MAX
 
     async def _smart_step(
         self, now: datetime, on: bool, held: bool, room: float, rated: float, mode: str

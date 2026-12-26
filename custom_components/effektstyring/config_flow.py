@@ -177,6 +177,7 @@ from .const import (
     OPT_VAC_HEATER_ON,
     OPT_VAC_RETURN,
     OPT_VAC_WATER,
+    OPT_VAC_WATER_CHEAP,
     OPT_VAC_WATER_ON,
     OPT_VAT,
     OPT_VENT_AWAY,
@@ -978,6 +979,7 @@ OPTION_SECTIONS["vacation"] = {
             options=VAC_WATER_MODES, translation_key="vacation_water"
         )
     ),
+    OPT_VAC_WATER_CHEAP: _number(1, 12, 1, "t"),
     OPT_VAC_WATER_ON: _number(1, 24, 0.5, "t"),
     OPT_VAC_FLOOR_OFF: _number(0, 24, 0.5, "t"),
     OPT_VAC_FLOOR_ON: _number(1, 48, 0.5, "t"),

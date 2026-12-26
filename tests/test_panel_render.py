@@ -110,6 +110,14 @@ async def test_panel_renders_vacation(
     tmp_path,
 ):
     """Ferie-fanen med en tur som pågår og en som er ferdig."""
+    hass.config_entries.async_update_entry(
+        full_entry,
+        options={
+            **full_entry.options,
+            "vacation_water": "cheap",
+            "price_agreement": "spot",
+        },
+    )
     vac = full_entry.runtime_data.vacation
     now = dt_util.utcnow()
     trip = vac.add_trip("Hytta", now - timedelta(days=2), now + timedelta(days=3))
