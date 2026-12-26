@@ -320,6 +320,11 @@ class EffektstyringPanel extends HTMLElement {
     if (!this._hass) return;
     try {
       const result = await this._hass.callWS({ type: "effektstyring/info" });
+      if (!result.entries.length && this._info?.entries.length && Date.now() < (this._reloadUntil || 0)) {
+        // Starter på nytt etter en endring i oppsettet: behold siden til den er klar
+        setTimeout(() => this._loadInfo(), 1000);
+        return;
+      }
       const changed = !this._info || this._info.entries.map((e) => e.entry_id).join() !== result.entries.map((e) => e.entry_id).join();
       this._info = result;
       this._error = null;
@@ -845,6 +850,7 @@ class EffektstyringPanel extends HTMLElement {
   async _vacation(msg) {
     const e = this.entry;
     if (!e) return false;
+    this._reloadUntil = Date.now() + 30000;
     try {
       await this._hass.callWS({ type: "effektstyring/vacation", entry_id: e.entry_id, ...msg });
       setTimeout(() => this._loadInfo(), 400);
