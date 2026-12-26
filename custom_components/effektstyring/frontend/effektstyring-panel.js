@@ -1695,8 +1695,10 @@ class EffektstyringPanel extends HTMLElement {
         const a = s?.attributes || {};
         const temp = num(a.current_temperature) ?? f.temperature;
         const now = num(a.temperature) ?? f.setpoint;
-        // Den faste temperaturen i Effektstyring: den vises, og avviket regnes mot den
-        const set = f.normal ?? now;
+        // Den faste temperaturen i Effektstyring: den stilles, og vises til vanlig.
+        // På ferie vises det termostaten står på, og avviket regnes mot det
+        const normal = f.normal ?? now;
+        const set = f.vacation ? now ?? normal : normal;
         const state = s?.state;
         const off = !state || ["off", "unavailable", "unknown"].includes(state);
         const power = f.power_source ? this._val(f.power_source) : null;
@@ -1706,9 +1708,9 @@ class EffektstyringPanel extends HTMLElement {
         const alt = e.floor_alt?.floors?.[f.entity_id];
         const tags = [
           f.waiting || alt?.waiting
-            ? `<span class="tag warn" title="${alt?.reason === "peak" ? "Venter til det er plass i timen (timesgrensen)" : "Venter på tur til den andre gulvvarmen er ferdig"}${alt?.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}, høyst ${alt?.max_wait ?? 30} min. Termostaten står på ${fmt(now, 1, "°")} så lenge, og settes tilbake til ${fmt(set, 1, "°")}.">${alt?.reason === "peak" ? "venter: effekttopp" : "venter på tur"}</span>`
+            ? `<span class="tag warn" title="${alt?.reason === "peak" ? "Venter til det er plass i timen (timesgrensen)" : "Venter på tur til den andre gulvvarmen er ferdig"}${alt?.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}, høyst ${alt?.max_wait ?? 30} min. Termostaten står på ${fmt(now, 1, "°")} så lenge, og settes tilbake til ${fmt(normal, 1, "°")}.">${alt?.reason === "peak" ? "venter: effekttopp" : "venter på tur"}</span>`
             : "",
-          f.vacation ? `<span class="tag warn" title="Ferien har senket eller slått av termostaten">ferie</span>` : "",
+          f.vacation ? `<span class="tag warn" title="Ferien har senket eller slått av termostaten. Vanlig temperatur er ${fmt(normal, 1, "°")}, og den kommer tilbake til hjemkomst">ferie</span>` : "",
           state === "off" ? `<span class="tag">av</span>` : "",
           state === "unavailable" ? `<span class="tag bad">borte</span>` : "",
           f.power_source ? "" : `<span class="tag" title="Uten effektsensor vises «varmer» fra termostatens egen melding">uten W</span>`,
@@ -1721,7 +1723,7 @@ class EffektstyringPanel extends HTMLElement {
           <div class="h-tags">${tags}</div>
           ${
             this._tempEdit
-              ? `<div class="h-temp h-edit"><span class="muted">${fmt(temp, 1, "°")}</span><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="-0.5" aria-label="Ned">−</button><b>${fmt(this._tempPending?.[f.entity_id] ?? set, 1, "°")}</b><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="0.5" aria-label="Opp">+</button></div>`
+              ? `<div class="h-temp h-edit"><span class="muted">${fmt(temp, 1, "°")}</span><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="-0.5" aria-label="Ned">−</button><b>${fmt(this._tempPending?.[f.entity_id] ?? normal, 1, "°")}</b><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="0.5" aria-label="Opp">+</button></div>`
               : `<div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>`
           }
           <div class="h-dev ${devClass}">${dev === null ? "–" : `${dev > 0 ? "+" : ""}${fmt(dev, 1, "°")}`}</div>
