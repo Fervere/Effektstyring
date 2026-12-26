@@ -20,7 +20,7 @@ eller kort fra HACS:
 - **Komfort og bereder:** status, driftstid og komfortplanen på en tidslinje
 - **Faner etter tema** øverst: Oversikt, Strøm, Varme, Bil, Ventilasjon og Ferie (⚙ til høyre er innstillinger).
   På mobil får alle fanene plass, med ikonet over navnet.
-- **Underfaner** på Strøm, Varme og Bil, så hver visning har noen få kort i stedet for én lang side. Hver underfane
+- **Underfaner** på hver fane, med **Oppsett** sist, så hver visning har noen få kort i stedet for én lang side. Hver underfane
   har sin egen adresse, så den kan bokmerkes. Gamle lenker går til underfanen de hører til: `/trinn` → Strøm ›
   Kapasitetsledd, `/kostnad` → Strøm › Kostnad, `/grafer` → Strøm › Grafer, `/laering` → Varme › Lært, `/lading` → Bil.
 - **Grafer som kan leses:** hver graf tegnes i bredden den faktisk får, så tall og tekst har samme størrelse på
@@ -67,6 +67,10 @@ seksjonen de hører til. Endringer kontrolleres med de samme grensene som i inns
 forlater feltet. Siden er delt i temaer (Strøm og priser, Sikring og grenser,
 Ovner, Varmepumpe, Bereder, Billader, Ventilasjon, Ferie, Varsler og brann). Øverst i hvert tema velger du ovner,
 sensorer og enheter under **Utstyr og sensorer**. De endringene samles til du trykker **Lagre og start på nytt**.
+
+De samme innstillingene står også under **Oppsett** på fanen de hører til: Strøm (Strøm og priser, Sikring og
+grenser), Varme (Ovner, Varmepumpe, Bereder), Bil, Ventilasjon og Ferie. Varsler og brann står under Oppsett på
+Oversikt. Det er de samme verdiene, så det spiller ingen rolle hvor du endrer dem.
 
 Trykk på en ovn eller et problem for å åpne detaljene i Home Assistant. Siden følger temaet ditt (lyst/mørkt)
 og fungerer på mobil. Grafene bruker historikken i Home Assistant (recorder).
