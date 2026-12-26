@@ -725,6 +725,10 @@ class Vacation:
                         {ATTR_ENTITY_ID: entity_id, "hvac_mode": memory["hvac"]},
                     )
             if memory.get("setpoint") is not None:
+                if heater is not None:
+                    # Før kallet, så bortetemperaturen ikke blir den vanlige mens vi
+                    # venter. Er ovnen av, sender listen den når den slås på
+                    self.rotation.expect_setpoint(heater, memory["setpoint"])
                 await self._call(
                     "climate",
                     "set_temperature",
@@ -735,9 +739,6 @@ class Vacation:
             self._log_retry(entity_id, str(err))
             return
         self._retry_logged.discard(entity_id)
-        if heater is not None and memory.get("setpoint") is not None:
-            # Er ovnen av, sender listen settpunktet når den slås på
-            self.rotation.expect_setpoint(heater, memory["setpoint"])
         trip = self.active(now)
         if trip is not None:
             self._raised[entity_id] = {"trip": trip.id, "eta": self.eta is not None}
@@ -773,6 +774,7 @@ class Vacation:
             await self._restore(entity_id, now, reason)
 
     async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        await self.rotation.pacer.wait()
         await self.rotation.hass.services.async_call(
             domain, service, data, blocking=True
         )

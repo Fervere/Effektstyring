@@ -1478,6 +1478,8 @@ class LoadController:
 
     async def _switch(self, service: str, entity_ids: list[str]) -> None:
         async def send(entity_id: str) -> None:
+            # Utkobling skjer med en gang, inn igjen går én og én
+            await self.rotation.pacer.wait(urgent=service == SERVICE_TURN_OFF)
             try:
                 async with asyncio.timeout(30):
                     await self.hass.services.async_call(

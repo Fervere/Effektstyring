@@ -116,6 +116,7 @@ from .learn import PowerLearner
 from .learning import LearnLog
 from .night_temp import PHASE_NIGHT, night_plan, wanted_phase
 from .notify import tts_fire_sensors
+from .pacer import Pacer
 from .prices import Price, PriceSettings, PricesNow, price, prices_now, support
 from .tariff import parse_numbers
 from .vacation import Vacation, is_heat_pump
@@ -383,6 +384,7 @@ class RotationController:
         for heater in self.heaters.values():
             heater.openings = list(openings.get(heater.entity_id) or [])
         self.fire = False
+        self.pacer = Pacer()
         # Natt-temperatur per ovn: gjeldende fase og komforttemperaturen som
         # settes tilbake når natten er over
         self.night_phase: dict[str, str] = {}
@@ -403,7 +405,7 @@ class RotationController:
             for entity_id in entry.data.get(CONF_VAC_EXTRA) or []
             if entity_id not in self.heaters and not is_heat_pump(entry, entity_id)
         }
-        self.floor_alt = FloorAlternator(hass, self.floors)
+        self.floor_alt = FloorAlternator(hass, self.floors, self.pacer)
         self.ventilation = Ventilation(self, entry.data)
         self.floor_alt.on_learn = self._floor_learned
         # Automatikk per gruppe: ovner, gulvvarme, bereder, billader, laststyring
@@ -529,6 +531,7 @@ class RotationController:
             old = data.get("enabled", True) if group == "heaters" else True
             self.groups[group] = bool(stored.get(group, old))
         self.fire = bool(data.get("fire"))
+        self.pacer.rush = self.fire
         since = dt_util.parse_datetime(str(data.get("fire_since") or ""))
         self.fire_since = dt_util.as_utc(since) if since else None
         self.vacation.restore(data.get("vacation"))
@@ -2039,6 +2042,7 @@ class RotationController:
         if not active or self.fire:
             return
         self.fire = True
+        self.pacer.rush = self.fire
         self.fire_since = now
         names = ", ".join(self._where(e) for e in active)
         if self.load is not None:
@@ -2148,6 +2152,7 @@ class RotationController:
         if not self.fire:
             return
         self.fire = False
+        self.pacer.rush = self.fire
         self.fire_since = None
         if self.load is not None:
             self.load._event("fire_reset")
@@ -2380,19 +2385,25 @@ class RotationController:
             return heater.normal + heater.boost
         return heater.normal
 
-    async def _climate(self, entity_id: str, service: str) -> None:
+    async def _climate(
+        self, entity_id: str, service: str, urgent: bool = False
+    ) -> None:
+        await self.pacer.wait(urgent)
         async with asyncio.timeout(30):
             await self.hass.services.async_call(
                 "climate", service, {ATTR_ENTITY_ID: entity_id}, blocking=True
             )
 
-    async def _set_temp(self, heater: Heater, value: float | None) -> None:
+    async def _set_temp(
+        self, heater: Heater, value: float | None, urgent: bool = False
+    ) -> None:
         if value is None or heater.entity_id in self.vacation.applied:
             return
         state = self.hass.states.get(heater.entity_id)
         current = _number(state.attributes.get("temperature")) if state else None
         if current is not None and abs(current - value) < 0.05:
             return
+        await self.pacer.wait(urgent)
         async with asyncio.timeout(30):
             await self.hass.services.async_call(
                 "climate",
@@ -2691,10 +2702,11 @@ class RotationController:
                         await self._set_temp(heater, heater.normal - heater.lower)
                         heater.lowered = True
                     else:
-                        await self._climate(entity_id, "turn_off")
-                        await self._set_temp(heater, heater.normal)
+                        await self._climate(entity_id, "turn_off", hard)
+                        await self._set_temp(heater, heater.normal, hard)
                         heater.lowered = False
                     return None
+                await self.pacer.wait(hard)
                 async with asyncio.timeout(30):
                     await self.hass.services.async_call(
                         "climate",
