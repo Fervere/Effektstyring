@@ -446,6 +446,8 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
 - **Borte nå:** knappen på fanen, eller `switch.effektstyring_ferie`, for turer som ikke er planlagt.
 - **Sparing:** forbruket per døgn mot det huset vanligvis bruker de samme timene, i kWh og kroner, også mens dere er
   borte, og hvilke forbrukere sparingen kommer fra. «Vanlig» er døgnene før avreise, og er ikke justert for vær.
+  Etter hjemkomst telles oppvarmingen med til rommene er omtrent som før, i høyst ett døgn. Billading, vask og annet
+  med egen måler holdes utenfor da.
 - **Grafer:** romtemperaturene og forbruket, med ferien skravert.
 - **Lært:** oppvarming og nedkjøling per termostat, med kurve og logg.
 - **Vanlig forbruk påvirkes ikke:** timene dere er borte, holdes utenfor husprofilen, tipsene, prognosene og planene

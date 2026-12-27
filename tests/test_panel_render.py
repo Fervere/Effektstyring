@@ -142,6 +142,7 @@ async def test_panel_renders_vacation(
             "end": (now - timedelta(days=55)).isoformat(),
             "days": 5.0,
             "saved_kwh": 90.0,
+            "counting": True,
             "saved_kr": None,
             "devices": {},
         }
