@@ -84,6 +84,9 @@ REACHED = 0.3  # grader under settpunkt regnes som varmt
 SEND_TRIES = 3  # forsøk mens termostaten står på før dens egen verdi gjelder
 KEEP_HISTORY = 20
 SAVING_SETTLE = timedelta(minutes=10)
+# Etter hjemkomst teller oppvarmingen med til rommene omtrent er som før
+AFTER_NEAR = 0.5  # grader
+AFTER_MAX = timedelta(hours=24)
 KEEP_LOG = timedelta(days=31)  # like lenge som timeloggen
 KEEP_DONE = timedelta(days=1)
 # Ferdige turer fra kalenderen: hendelsen kan vare lenger enn turen gjorde
@@ -170,6 +173,7 @@ class Vacation:
         self.away_log: list[list[str]] = []
         # Turen som pågår: vanlig forbruk ved avreise og sparingen per døgn
         self.saving: dict[str, Any] = {}
+        self.after: dict[str, Any] = {}  # siste tur, mens huset varmes opp igjen
         self.water: dict[str, Any] = {}
         self._calendar_at: datetime | None = None
         self._home_since: datetime | None = None
@@ -610,6 +614,7 @@ class Vacation:
                     self._close(old, now)
                     self.rotation._save()
             trip = self.active(now)
+            self._track_after(trip, now)
             if trip is None:
                 await self._restore_all(now, reason="ferdig")
                 self._learn_step(now)
@@ -702,6 +707,7 @@ class Vacation:
             "since": now.isoformat(),
             "action": dev["action"],
             "target": target,
+            "temp": self._temp(entity_id),
         }
         heater = self.rotation.heaters.get(entity_id)
         # Før kallet: svarer termostaten med en gang, er det ferien som senket
@@ -805,6 +811,7 @@ class Vacation:
                 "t0": now.isoformat(),
                 "temp0": temp,
                 "target": memory["setpoint"],
+                "was": memory.get("temp"),
                 "trip": trip.id if trip else None,
                 "due": self._end(trip).isoformat()
                 if trip and self._end(trip)
@@ -1059,6 +1066,14 @@ class Vacation:
         saved_kwh, saved_kr = saving.get("kwh"), saving.get("kr")
         if start < now:
             self._log_away(start, min(end, now))
+        rooms = self._cold_rooms()
+        if rooms and saving:
+            self.after = {
+                "id": trip.id,
+                "end": end.isoformat(),
+                "rooms": rooms,
+                "saving": self.saving,
+            }
         self.saving = {}
         item = {
             "id": trip.id,
@@ -1071,6 +1086,8 @@ class Vacation:
             "by": saving.get("by") or {},
             "by_day": saving.get("days") or {},
             "devices": {},
+            # Tallet er ikke endelig: huset varmes opp igjen
+            "counting": bool(rooms and saving),
         }
         # Termostater som allerede var varme ved hjemkomst
         for entity_id in self.entities():
@@ -1189,7 +1206,102 @@ class Vacation:
             hour += timedelta(hours=1)
             saving["until"] = hour.isoformat()
 
-    def _add_hour(self, saving: dict[str, Any], hour: datetime) -> None:
+    def _cold_rooms(self) -> dict[str, float]:
+        """Rom som ikke er varme igjen ved hjemkomst: temperaturen de skal til.
+
+        Rommet er som før når det er tilbake på settpunktet, eller på det det
+        hadde ved avreise (noen rom når aldri settpunktet).
+        """
+        rooms: dict[str, float] = {}
+        waiting = [
+            (e, m.get("setpoint"), m.get("temp")) for e, m in self.applied.items()
+        ]
+        heating = [
+            (e, ep.get("target"), ep.get("was"))
+            for e, ep in self._episodes.items()
+            if ep["kind"] == "heat"
+        ]
+        for entity_id, setpoint, was in [*heating, *waiting]:
+            goals = [t for t in (setpoint, was) if t is not None]
+            if goals:
+                rooms[entity_id] = min(goals) - AFTER_NEAR
+        return {
+            e: goal
+            for e, goal in rooms.items()
+            if (temp := self._temp(e)) is None or temp < goal
+        }
+
+    def _track_after(self, trip: Trip | None, now: datetime) -> None:
+        """Oppvarmingen etter hjemkomst hører til turen: trekk den fra sparingen.
+
+        Teller til rommene omtrent er som før, i høyst ett døgn. Lading, vask og
+        annet med egen måler holdes utenfor, for det er dere som er hjemme.
+        """
+        after = self.after
+        if not after:
+            return
+        item = next((h for h in self.history if h.get("id") == after["id"]), None)
+        home = dt_util.parse_datetime(after["end"])
+        if item is None or home is None:
+            self.after = {}
+            return
+        stop = dt_util.parse_datetime(after.get("stop") or "")
+        if stop is None:
+            for entity_id, goal in list(after["rooms"].items()):
+                temp = self._temp(entity_id)
+                if temp is not None and temp >= goal:
+                    del after["rooms"][entity_id]
+            if trip is not None and trip.start <= now:
+                stop = trip.start  # ny tur
+            elif not after["rooms"]:
+                stop = now
+            elif now >= home + AFTER_MAX:
+                stop = home + AFTER_MAX
+            if stop is not None:
+                after["stop"] = stop.isoformat()
+        saving = after["saving"]
+        hour = dt_util.parse_datetime(saving["until"]) or home
+        full = hour.replace(minute=0, second=0, microsecond=0)
+        hour = full if full == hour else full + timedelta(hours=1)
+        heating = {
+            *self.rotation.heaters,
+            *self.rotation.floors,
+            *self.entities(),
+            "water",
+        }
+        skip = set(self.rotation.consumers()) - heating
+        before = hour
+        while hour + timedelta(hours=1) <= now - SAVING_SETTLE and (
+            stop is None or hour < stop
+        ):
+            self._add_hour(saving, hour, skip)
+            hour += timedelta(hours=1)
+            saving["until"] = hour.isoformat()
+        done = stop is not None and hour >= stop
+        if hour == before and not done:
+            return
+        total = self.saving_summary(saving) or {}
+        item.update(
+            saved_kwh=total.get("kwh"),
+            saved_kr=total.get("kr"),
+            by=total.get("by") or {},
+            by_day=total.get("days") or {},
+            counting=not done,
+        )
+        if done:
+            self.after = {}
+            if self.rotation.load is not None and total:
+                self.rotation.load.timeline.add(
+                    "vacation",
+                    f"Ferie: huset er varmt igjen. {item['name']} sparte "
+                    f"ca. {total['kwh']:.0f} kWh, med oppvarmingen trukket fra",
+                )
+        self.rotation._save()
+
+    def _add_hour(
+        self, saving: dict[str, Any], hour: datetime, skip: set[str] | None = None
+    ) -> None:
+        """Legg til en time. skip: forbrukere som holdes utenfor."""
         local = dt_util.as_local(hour)
         kind = "work" if _workday(local.date(), self.rotation.workdays) else "off"
         normal = (saving["base"].get(kind) or {}).get(str(local.hour))
@@ -1199,9 +1311,14 @@ class Vacation:
         day = saving["days"].setdefault(
             local.date().isoformat(), {"normal": 0.0, "used": 0.0, "kr": 0.0}
         )
-        diff = normal.get("house", 0.0) - used.get("house", 0.0)
-        day["normal"] = round(day["normal"] + normal.get("house", 0.0), 3)
-        day["used"] = round(day["used"] + used.get("house", 0.0), 3)
+        skip = skip or set()
+        usual, actual = (
+            max(row.get("house", 0.0) - sum(row.get(k, 0.0) for k in skip), 0.0)
+            for row in (normal, used)
+        )
+        diff = usual - actual
+        day["normal"] = round(day["normal"] + usual, 3)
+        day["used"] = round(day["used"] + actual, 3)
         if used.get("price") is not None:
             day["kr"] = round(day["kr"] + diff * used["price"], 3)
             saving["priced"] = True
@@ -1209,13 +1326,16 @@ class Vacation:
         known = {
             k for rows in saving["base"].values() for r in rows.values() for k in r
         }
-        for key in known - {"house"}:
+        for key in known - {"house"} - skip:
             part = normal.get(key, 0.0) - used.get(key, 0.0)
             by[key] = round(by.get(key, 0.0) + part, 3)
 
-    def saving_summary(self) -> dict[str, Any] | None:
+    def saving_summary(
+        self, saving: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
         """Sparingen så langt i turen, i alt, per døgn og per forbruker."""
-        days = self.saving.get("days") or {}
+        saving = self.saving if saving is None else saving
+        days = saving.get("days") or {}
         if not days:
             return None
         normal = sum(d["normal"] for d in days.values())
@@ -1224,12 +1344,12 @@ class Vacation:
         kr = max(sum(d["kr"] for d in days.values()), 0.0)
         names = self.rotation.consumers()
         # Det som ikke følges lenger, eller var dobbelt, hører til resten av huset
-        known = {k: v for k, v in self.saving["by"].items() if k in names}
+        known = {k: v for k, v in saving["by"].items() if k in names}
         by = {names[key][1]: round(value, 1) for key, value in known.items()}
         rest = normal - used - sum(known.values())
         return {
             "kwh": round(saved, 1),
-            "kr": round(kr) if self.saving.get("priced") else None,
+            "kr": round(kr) if saving.get("priced") else None,
             "normal": round(normal, 1),
             "used": round(used, 1),
             "by": {**by, "Resten av huset": round(rest, 1)},
@@ -1337,6 +1457,7 @@ class Vacation:
             "history": self.history,
             "away_log": self.away_log,
             "saving": self.saving,
+            "after": self.after,
             "water": self.water,
             "raised": self._raised,
         }
@@ -1356,6 +1477,7 @@ class Vacation:
             data.get("away_log") or [[h["start"], h["end"]] for h in self.history]
         )
         self.saving = dict(data.get("saving") or {})
+        self.after = dict(data.get("after") or {})
         self.water = dict(data.get("water") or {})
         self._raised = dict(data.get("raised") or {})
         for entity_id, memory in self.applied.items():

@@ -2196,7 +2196,7 @@ class EffektstyringPanel extends HTMLElement {
     if (!h) return null;
     const days = Object.values(h.by_day);
     const sum = (k) => days.reduce((n, d) => n + d[k], 0);
-    return { live: false, name: h.name, kwh: h.saved_kwh, kr: h.saved_kr, normal: sum("normal"), used: sum("used"), by: h.by || {}, days: h.by_day };
+    return { live: false, counting: h.counting, name: h.name, kwh: h.saved_kwh, kr: h.saved_kr, normal: sum("normal"), used: sum("used"), by: h.by || {}, days: h.by_day };
   }
 
   _vacKpis(e) {
@@ -2226,7 +2226,7 @@ class EffektstyringPanel extends HTMLElement {
       const list = (v.history || []).filter((h) => String(h.end).startsWith(year));
       if (!list.length) return "";
       const sum = (k) => list.reduce((n, h) => n + (h[k] || 0), 0);
-      tiles.push(tile(`Spart i ${year}`, fmt(sum("saved_kwh"), 0, "kWh"), `${list.length} ${list.length === 1 ? "tur" : "turer"}`, "pos"));
+      tiles.push(tile(`Spart i ${year}`, fmt(sum("saved_kwh"), 0, "kWh"), list.some((h) => h.counting) ? "teller til huset er varmt igjen" : `${list.length} ${list.length === 1 ? "tur" : "turer"}`, "pos"));
       if (sum("saved_kr")) tiles.push(tile("I kroner", fmt(sum("saved_kr"), 0, "kr"), `${fmt(sum("days"), 0)} døgn borte`, "pos"));
     }
     return `<section class="card wide kpis">${tiles.join("")}</section>`;
@@ -2234,7 +2234,7 @@ class EffektstyringPanel extends HTMLElement {
 
   _vacSaving(e) {
     const s = this._vacShown(e);
-    const head = `<header><ha-icon icon="mdi:chart-bar"></ha-icon><h2>Forbruk mot vanlig</h2>${s ? `<span class="muted">${esc(s.name)} · per døgn</span>` : ""}${this._infoTip("Blå søyle: det huset brukte det døgnet. Stiplet omriss: det huset vanligvis bruker de samme timene, fra døgnene før dere dro (arbeidsdag og fridag hver for seg). Bare timer dere var borte telles, så første og siste døgn er kortere. Det er ikke justert for vær: er det mye kaldere enn før turen, blir sparingen vist for lav.")}</header>`;
+    const head = `<header><ha-icon icon="mdi:chart-bar"></ha-icon><h2>Forbruk mot vanlig</h2>${s ? `<span class="muted">${esc(s.name)} · per døgn</span>` : ""}${this._infoTip("Blå søyle: det huset brukte det døgnet. Stiplet omriss: det huset vanligvis bruker de samme timene, fra døgnene før dere dro (arbeidsdag og fridag hver for seg). Bare timer dere var borte telles, så første og siste døgn er kortere. Etter hjemkomst telles oppvarmingen med til rommene er omtrent som før (høyst ett døgn), men ikke billading og annet med egen måler. Det er ikke justert for vær: er det mye kaldere enn før turen, blir sparingen vist for lav.")}</header>`;
     if (!s) return `<section class="card">${head}<div class="nodata">Søylene kommer etter den første hele timen borte.</div></section>`;
     const days = Object.keys(s.days).sort();
     const f = this._barFrame("vac_saving", days.length, Math.max(1, ...days.map((d) => Math.max(s.days[d].normal, s.days[d].used))), { unit: "kWh", height: 230 });
@@ -2261,7 +2261,7 @@ class EffektstyringPanel extends HTMLElement {
       <div class="stats">
         <div><span>Vanlig</span><b>${fmt(s.normal, 0, "kWh")}</b></div>
         <div><span>Brukt</span><b>${fmt(s.used, 0, "kWh")}</b></div>
-        <div><span>Spart${s.live ? " så langt" : ""}</span><b class="pos">${fmt(s.kwh, 0, "kWh")}</b>${s.kr !== null && s.kr !== undefined ? `<small>${fmt(s.kr, 0, "kr")}</small>` : ""}</div>
+        <div><span>Spart${s.live || s.counting ? " så langt" : ""}</span><b class="pos">${fmt(s.kwh, 0, "kWh")}</b>${s.kr !== null && s.kr !== undefined ? `<small>${fmt(s.kr, 0, "kr")}</small>` : ""}</div>
       </div>
       <div class="chart" data-chart="vac_saving" data-cw="vac_saving" data-w="${f.w}"><svg viewBox="0 0 ${f.w} ${f.height}" width="${f.w}" height="${f.height}" role="img" aria-label="Forbruk mot vanlig per døgn">${svg}<line class="cursor" x1="0" x2="0" y1="0" y2="0"/></svg><div class="tip"></div>
       <div class="legend"><span><i class="dc-sw-paid"></i>Brukt</span><span><i class="dc-sw-ref"></i>Vanlig</span></div></div></section>`;
@@ -2423,10 +2423,10 @@ class EffektstyringPanel extends HTMLElement {
     const body = list
       .map((h) => {
         const late = Object.values(h.devices || {}).filter((x) => x.late_min > 15);
-        return `<tr><td>${esc(h.name)}</td><td>${this._vacWhen(h.start)} – ${this._vacWhen(h.end)}</td><td class="num">${fmt(h.days, 1)}</td><td class="num">${h.saved_kwh !== null && h.saved_kwh !== undefined ? fmt(h.saved_kwh, 0, "kWh") : "–"}</td><td class="num">${h.saved_kr ? fmt(h.saved_kr, 0, "kr") : "–"}</td><td>${late.length ? `<span class="chip warn">sent: ${esc(late.map((x) => `${x.name} ${x.late_min} min`).join(", "))}</span>` : `<span class="chip ok">varmt i tide</span>`}</td></tr>`;
+        return `<tr><td>${esc(h.name)}</td><td>${this._vacWhen(h.start)} – ${this._vacWhen(h.end)}</td><td class="num">${fmt(h.days, 1)}</td><td class="num">${h.saved_kwh !== null && h.saved_kwh !== undefined ? fmt(h.saved_kwh, 0, "kWh") : "–"}${h.counting ? `<br><small class="muted">teller fortsatt</small>` : ""}</td><td class="num">${h.saved_kr ? fmt(h.saved_kr, 0, "kr") : "–"}</td><td>${late.length ? `<span class="chip warn">sent: ${esc(late.map((x) => `${x.name} ${x.late_min} min`).join(", "))}</span>` : `<span class="chip ok">varmt i tide</span>`}</td></tr>`;
       })
       .join("");
-    return `<section class="card wide"><header><ha-icon icon="mdi:history"></ha-icon><h2>Tidligere turer</h2>${this._infoTip("Spart er forbruket mot det huset vanligvis bruker de samme timene (arbeidsdag og fridag hver for seg), med prisen du hadde. «Sent» viser termostater som ikke var varme ved hjemkomst; neste gang starter de tidligere.")}</header>
+    return `<section class="card wide"><header><ha-icon icon="mdi:history"></ha-icon><h2>Tidligere turer</h2>${this._infoTip("Spart er forbruket mot det huset vanligvis bruker de samme timene (arbeidsdag og fridag hver for seg), med prisen du hadde. Oppvarmingen etter hjemkomst trekkes fra til rommene er omtrent som før, i høyst ett døgn. «Sent» viser termostater som ikke var varme ved hjemkomst; neste gang starter de tidligere.")}</header>
       <div class="cs-table-wrap"><table class="cs-table"><thead><tr><th>Tur</th><th>Når</th><th class="num">Døgn</th><th class="num">Spart</th><th class="num">kr</th><th>Varmt?</th></tr></thead><tbody>${body}</tbody></table></div>
     </section>`;
   }

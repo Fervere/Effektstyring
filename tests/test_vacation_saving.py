@@ -91,6 +91,67 @@ async def test_saving_while_away_and_in_history(hass, away, freezer, monkeypatch
     assert not vac.away_on(date(2026, 12, 17))
 
 
+async def home_again(hass, away, freezer, monkeypatch):
+    """Turen avsluttes med kaldt hus, og bilen lades når dere er hjemme."""
+    c = away.runtime_data
+    names = {
+        "water": ("sensor.vvb", "Bereder"),
+        "charger": ("sensor.lader", "Billader"),
+    }
+    monkeypatch.setattr(c, "consumers", lambda: names)
+    vac = c.vacation
+    await run(hass, freezer, away, 11)
+    assert set(vac.applied) >= {"climate.stue", "climate.gang"}
+    for room in ("stue", "kjokken", "gang", "bad"):
+        set_heater(hass, f"climate.{room}", "off", current=15.0, target=16.0)
+    before = vac.saving_summary()["kwh"]
+    vac.stop_now()
+    now = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    # 5 kWh i timen til varme over de vanlige 2, og 7 kWh til bilen
+    c.cost.hourly.update(hours(now, now + timedelta(days=2), 14.0, charger=7.0))
+    return vac, before
+
+
+async def test_reheating_after_return_is_subtracted(hass, away, freezer, monkeypatch):
+    vac, before = await home_again(hass, away, freezer, monkeypatch)
+    item = vac.history[-1]
+    assert item["counting"]
+    assert item["saved_kwh"] == pytest.approx(before)
+    await run(hass, freezer, away, 130)
+    # Overlever en omstart
+    vac.restore(vac.as_dict())
+    item = vac.history[-1]
+    assert item["counting"]
+    # To hele timer à 7 kWh uten bilen, mot 2 til vanlig
+    assert item["saved_kwh"] == pytest.approx(before - 2 * 5)
+    for room in ("stue", "kjokken", "gang", "bad"):
+        set_heater(hass, f"climate.{room}", "off", current=20.9, target=21.0)
+    await run(hass, freezer, away, 75)
+    item = vac.history[-1]
+    assert not item["counting"]
+    assert vac.after == {}
+    final = item["saved_kwh"]
+    assert final == pytest.approx(before - 3 * 5)
+    await run(hass, freezer, away, 70)
+    assert vac.history[-1]["saved_kwh"] == final
+
+
+async def test_reheating_counts_at_most_a_day(hass, away, freezer, monkeypatch):
+    vac, _before = await home_again(hass, away, freezer, monkeypatch)
+    freezer.tick(timedelta(hours=26))
+    await run(hass, freezer, away, 2)
+    assert vac.after == {}
+    assert not vac.history[-1]["counting"]
+
+
+async def test_warm_house_is_final_at_once(hass, away, freezer, monkeypatch):
+    vac = away.runtime_data.vacation
+    await run(hass, freezer, away, 11)
+    vac.stop_now()
+    assert vac.after == {}
+    assert not vac.history[-1]["counting"]
+
+
 async def test_deleted_trip_is_still_kept_out(away):
     c = away.runtime_data
     c.vacation.delete_trip(c.vacation.trips[0].id)
