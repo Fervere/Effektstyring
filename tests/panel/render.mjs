@@ -100,8 +100,37 @@ const floorRow = (vacation) => {
   box.innerHTML = el._floorRows({ floors: [f] });
   return ["h-temp", "h-dev"].map((c) => box.querySelector(`.${c}`).textContent.replace(/\s/g, "")).join(" ");
 };
-if (floorRow(true) !== "21,5°→20,0° +1,5°") errors.push(`gulv på ferie: ${floorRow(true)}`);
-if (floorRow(false) !== "21,5°→24,0° −2,5°") errors.push(`gulv til vanlig: ${floorRow(false)}`);
+const held = (action, normal) => ({ action, normal, target: 18, up: "2027-01-02T04:46:00+00:00" });
+if (floorRow(held("lower", 24)) !== "21,5°→20,0° +1,5°") errors.push(`gulv på ferie: ${floorRow(held("lower", 24))}`);
+if (floorRow(null) !== "21,5°→24,0° −2,5°") errors.push(`gulv til vanlig: ${floorRow(null)}`);
+// Ferie-merket er likt på ovner og gulvvarme, og komfortplanen sier at den venter
+const drawn = (html) => {
+  const box = w.document.createElement("div");
+  box.innerHTML = html;
+  return box;
+};
+const plain = (node) => (node?.textContent || "").replace(/\s+/g, " ").trim();
+const oven = (vacation) => ({ entity_id: "climate.testovn", name: "Ovn", temperature: 16.2, setpoint: vacation?.action === "lower" ? 14 : 21, normal: 21, deviation: -4.8, vacation });
+const ovens = (vacation) => drawn(el._cardHeaters({ ...el.entry, floors: [], heaters: [oven(vacation)] }));
+const off = ovens(held("off", 21));
+if (plain(off.querySelector(".tag.vac")) !== "ferie: av · vanlig 21,0 °") errors.push(`ovn av på ferie: ${plain(off.querySelector(".tag.vac"))}`);
+if (plain(off.querySelector(".h-dev")) !== "–") errors.push("ovn av på ferie viser avvik");
+if (plain(ovens(held("lower", 21)).querySelector(".tag.vac")) !== "ferie · vanlig 21,0 °") errors.push("ovn senket på ferie mangler merket");
+if (ovens(null).querySelector(".tag.vac, .vac-note, .on-vac")) errors.push("ferie-merke uten ferie");
+// Ventilasjonen: dato når det ikke var i dag, og ferie-merket bare på ferie
+const vent = (vacation, since) => plain(drawn(el._cardVent({ ventilation: { applied: true, applied_since: since, vacation, away_option: "Trinn 1", home_option: "Trinn 2", options: [] } })).querySelector("header"));
+const old = vent(true, new Date(Date.now() - 2 * 86400000).toISOString());
+if (!/ferie · vanlig Trinn 2/.test(old) || !/siden \S+ \d+\. \S+ \d\d:\d\d/.test(old)) errors.push(`ventilasjon på ferie: ${old}`);
+const today = vent(false, new Date().toISOString());
+if (/ferie/.test(today) || !/siden \d\d:\d\d/.test(today)) errors.push(`ventilasjon i dag: ${today}`);
+const comfort = (vacation) => {
+  const points = [{ time: "04:00", temp: 23 }, { time: "20:00", temp: 20 }];
+  el._hass.states["switch.testplan"] = { entity_id: "switch.testplan", state: "on", attributes: {} };
+  return drawn(el._cardComfort({ comfort: { points, vacation }, entities: { comfort: "switch.testplan" }, sources: {} }));
+};
+if (!plain(comfort(held("lower", 22))).includes("Komfortplan venter (ferie)")) errors.push("komfort: sier ikke at planen venter");
+if (comfort(held("lower", 22)).querySelector(".tl-point.now")) errors.push("komfort: planen ser aktiv ut på ferie");
+if (!comfort(null).querySelector(".tl-point.now") || comfort(null).querySelector(".vac-note")) errors.push("komfort: feil uten ferie");
 // Oppsett på fanene: de samme kortene som bak tannhjulet, og riktig tema
 const cards = () => [...el.shadowRoot.querySelectorAll(".settings-page .set-card")].map((c) => c.textContent).join("|");
 for (const [view, topics] of Object.entries(w.__T)) {

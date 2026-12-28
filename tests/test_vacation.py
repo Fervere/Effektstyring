@@ -65,6 +65,10 @@ async def test_floor_off_before_and_warm_before_return(hass, calls, setpoints, f
     await run(hass, freezer, entry, 2)
     assert ("temp", "climate.stue", 16.0) in setpoints
     assert vac.away_now(dt_util.utcnow())
+    # Siden får vite hva ferien holder, og hva som er vanlig
+    held = vac.held("climate.stue", dt_util.utcnow())
+    assert (held["action"], held["normal"], held["target"]) == ("lower", 21.0, 16.0)
+    assert dt_util.parse_datetime(held["up"]) < end
     # Rommene har kjølt ned
     set_heater(hass, FLOOR, "heat", current=20.0, target=20.0)
     set_heater(hass, "climate.stue", "off", current=16.0, target=16.0)
@@ -81,6 +85,7 @@ async def test_floor_off_before_and_warm_before_return(hass, calls, setpoints, f
     await run(hass, freezer, entry, 2)
     assert "climate.stue" not in vac.applied
     assert ("temp", "climate.stue", 21.0) in setpoints
+    assert vac.held("climate.stue", dt_util.utcnow()) is None
     # Gulvvarmen når 23: oppvarmingen læres
     set_heater(hass, FLOOR, "heat", current=22.9, target=23.0)
     await run(hass, freezer, entry, 1)
