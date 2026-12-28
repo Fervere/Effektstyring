@@ -163,7 +163,7 @@ class Ventilation:
         enabled = bool(rot.option(OPT_VENT_AWAY)) and bool(
             self.home_option and self.away_option
         )
-        vacation = rot.vacation.configured and rot.vacation.away_now(now)
+        vacation = self.on_vacation(now)
         away = vacation or self.everyone_away()
         if not enabled:
             if self.applied:
@@ -181,6 +181,11 @@ class Ventilation:
             self.released = False
             if self.applied:
                 await self._restore()
+
+    def on_vacation(self, now: datetime) -> bool:
+        """Huset står tomt på grunn av en ferie."""
+        vacation = self.rotation.vacation
+        return bool(vacation.configured and vacation.away_now(now))
 
     async def _set_away(self, now: datetime) -> None:
         current = self.option
@@ -262,6 +267,7 @@ class Ventilation:
             "applied_since": self.applied_since.isoformat()
             if self.applied_since
             else None,
+            "vacation": self.on_vacation(dt_util.utcnow()),
             "away_since": self.away_since.isoformat() if self.away_since else None,
             "everyone_away": self.everyone_away(),
             "persons": self.persons,

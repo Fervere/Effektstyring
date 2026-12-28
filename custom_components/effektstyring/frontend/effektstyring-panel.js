@@ -1197,7 +1197,7 @@ class EffektstyringPanel extends HTMLElement {
   // Alt som er galt: sensorer som er borte, måleren, laderen og ovnene. Vises bak merket øverst.
   _issues(e) {
     const sensors = (e.health || []).map((m) => {
-      const since = m.since ? ` · borte siden ${clock(new Date(m.since))}` : "";
+      const since = m.since ? ` · borte siden ${this._sinceWhen(m.since)}` : "";
       return `<li data-action="more" data-entity="${esc(m.entity_id)}"><b>${esc(m.role)}</b> <span class="muted small">${esc(m.entity_id)}${since}</span><div class="muted small">${esc(m.consequence)}</div></li>`;
     });
     if (e.measured.fault) sensors.unshift(`<li><b>Strømmåleren</b><div class="muted small">Ingen måling: billadingen er stoppet til målingen er tilbake.</div></li>`);
@@ -1205,7 +1205,7 @@ class EffektstyringPanel extends HTMLElement {
     const p = e.problems || {};
     const heaters = [];
     for (const d of p.deviations || []) {
-      const since = d.since ? ` siden ${clock(new Date(d.since))}` : "";
+      const since = d.since ? ` siden ${this._sinceWhen(d.since)}` : "";
       const dev = d.deviation !== null && d.deviation !== undefined ? `${d.deviation > 0 ? "+" : ""}${fmt(d.deviation, 1, "°")}` : "";
       heaters.push(`<li data-action="more" data-entity="${esc(d.entity_id)}"><b>${esc(d.name)}</b> ${d.kind === "warm" ? "for varm" : "for kald"} ${dev}${since}<div class="muted small">${d.kind === "warm" ? "Ovnen står på selv om rommet er varmt. Sjekk termostaten eller releet." : "Avviket har vart lenger enn «Forsinkelse før varsel». Sjekk vindu eller dør, settpunktet, eller om ovnen er for liten eller ikke slår seg på."}</div></li>`);
     }
@@ -1242,7 +1242,7 @@ class EffektstyringPanel extends HTMLElement {
   _cardFire(e) {
     const f = e.fire;
     if (!f || !f.active) return "";
-    const since = f.since ? clock(new Date(f.since)) : "";
+    const since = f.since ? this._sinceWhen(f.since) : "";
     const still = f.sensors.length ? `Utløst nå: ${esc(f.sensors.join(", "))}.` : "Røykvarslerne er stille.";
     const btn = e.entities.fire_reset ? this._button(e.entities.fire_reset, "Gjenopprett etter brannalarm", "mdi:fire-off") : "";
     return `<section class="card wide alarm fire">
@@ -1547,9 +1547,28 @@ class EffektstyringPanel extends HTMLElement {
 
   // ------------------------------------------------------------------ kort: ovner
 
+  // Samme merke overalt der ferien har endret noe, med den vanlige temperaturen
+  _vacTag(v, normal = v?.normal) {
+    if (!v) return "";
+    const back = v.up ? ` Varmes opp igjen fra ${this._vacWhen(v.up)}.` : " Vanlig temperatur kommer tilbake til hjemkomst.";
+    const usual = normal !== null && normal !== undefined ? ` · vanlig ${fmt(normal, 1, "°")}` : "";
+    return `<span class="tag vac" title="${esc(`${v.action === "off" ? "Ferien holder den av." : "Ferien styrer temperaturen."}${back}`)}"><ha-icon icon="mdi:island"></ha-icon>${v.action === "off" ? "ferie: av" : "ferie"}${usual}</span>`;
+  }
+
+  // Øverst på Ovner: hvor mange ferien holder nede, og til når
+  _vacNote(e) {
+    const held = [...(e.heaters || []), ...(e.floors || [])].map((x) => x.vacation).filter(Boolean);
+    if (!held.length) return "";
+    const off = held.filter((v) => v.action === "off").length;
+    const parts = [held.length - off ? `${held.length - off} på bortetemperatur` : "", off ? `${off} holdes av` : ""].filter(Boolean).join(", ");
+    const end = e.vacation?.active?.end;
+    return `<div class="vac-note"><ha-icon icon="mdi:island"></ha-icon><span><b>Ferie${end ? ` til ${this._vacWhen(end)}` : ""}</b> · ${parts}. Vanlig temperatur kommer tilbake til hjemkomst.</span></div>`;
+  }
+
   _cardHeaters(e) {
     const list = e.list || { used: 0, budget: 0 };
     const order = (h) => {
+      if (h.vacation?.action === "off") return 98; // holdes av: ikke for kald
       const dev = this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation;
       return dev === null || dev === undefined ? 99 : dev;
     };
@@ -1565,7 +1584,9 @@ class EffektstyringPanel extends HTMLElement {
     }
     const rows = sorted
       .map((h) => {
-        const dev = this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation;
+        // Holdt av på ferie: det vanlige settpunktet gjelder ikke, og rommet har ikke noe avvik
+        const vacOff = h.vacation?.action === "off";
+        const dev = vacOff ? null : this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation ?? null;
         const temp = this._val(e.entities[`${h.entity_id}_temperature`]) ?? h.temperature;
         const set = this._val(e.entities[`${h.entity_id}_setpoint`]) ?? h.setpoint;
         const power = h.power_source ? this._val(h.power_source) : h.power;
@@ -1578,6 +1599,7 @@ class EffektstyringPanel extends HTMLElement {
           ? `<button class="mode-btn ${mode}" data-action="mode" data-entity="${esc(modeEntity)}" data-value="${next}" title="${esc(HEATER_MODE[mode].title)} – trykk for ${esc(HEATER_MODE[next].label.toLowerCase())}" aria-label="Styring: ${esc(HEATER_MODE[mode].label)}"><ha-icon icon="${HEATER_MODE[mode].icon}"></ha-icon></button>`
           : "";
         const tags = [
+          this._vacTag(h.vacation, h.normal ?? h.vacation?.normal),
           mode !== "auto" ? `<span class="tag ${mode === "on" ? "warn" : ""}">${HEATER_MODE[mode].label.toLowerCase()}</span>` : "",
           h.blocked ? `<span class="tag bad">utkoblet</span>` : "",
           h.alarm ? `<span class="tag warn">avvik</span>` : h.warm_off ? `<span class="tag" title="Varmere enn settpunktet, men ovnen er av: varmen kommer fra noe annet (peis, sol, rommet ved siden av). Ingen alarm.">varmt, ovn av</span>` : "",
@@ -1589,7 +1611,7 @@ class EffektstyringPanel extends HTMLElement {
           h.cool_rate ? `<span class="tag" title="Når ovnen er av, faller rommet ${fmt(h.cool_rate, 1)}° i timen (snitt av ${h.cool_n} målinger). Se rangeringen på Læring-fanen.">−${fmt(h.cool_rate, 1)}°/t</span>` : "",
         ].join("");
         const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
-        return `<div class="heater ${on ? "is-on" : ""}" data-action="more" data-entity="${esc(h.entity_id)}">
+        return `<div class="heater ${on ? "is-on" : ""} ${h.vacation ? "on-vac" : ""}" data-action="more" data-entity="${esc(h.entity_id)}">
           <div class="h-name">${modeBtn}<span class="dot ${on ? "on" : ""}"></span><span class="h-label">${esc(h.name)}</span></div>
           <div class="h-tags">${tags}</div>
           ${
@@ -1598,7 +1620,7 @@ class EffektstyringPanel extends HTMLElement {
                   const normal = this._tempPending?.[h.entity_id] ?? h.normal ?? set;
                   return `<div class="h-temp h-edit"><span class="muted">${fmt(temp, 1, "°")}</span><button class="tstep" data-action="tstep" data-entity="${esc(h.entity_id)}" data-delta="-0.5" aria-label="Ned">−</button><b>${fmt(normal, 1, "°")}</b><button class="tstep" data-action="tstep" data-entity="${esc(h.entity_id)}" data-delta="0.5" aria-label="Opp">+</button></div>`;
                 })()
-              : `<div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>`
+              : `<div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${vacOff ? "av" : fmt(set, 1, "°")}</span></div>`
           }
           <div class="h-dev ${devClass}">${dev === null ? "–" : `${dev > 0 ? "+" : ""}${fmt(dev, 1, "°")}`}</div>
           <div class="h-pow"><div class="pbar"><div style="width:${Math.round(share * 100)}%"></div></div><span>${power !== null && power !== undefined ? kw(power) : on ? "på" : "av"}</span></div>
@@ -1613,6 +1635,7 @@ class EffektstyringPanel extends HTMLElement {
     return `<section class="card heaters ${this._tempEdit ? "editing" : ""}">
       <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Ovner</h2><span class="muted">de kaldeste slås på først</span></header>
       ${this._heatGauge(e)}
+      ${this._vacNote(e)}
       <div class="groups"><div class="group active list">
         <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}</span></div>
         ${rows}
@@ -1698,7 +1721,8 @@ class EffektstyringPanel extends HTMLElement {
         // Den faste temperaturen i Effektstyring: den stilles, og vises til vanlig.
         // På ferie vises det termostaten står på, og avviket regnes mot det
         const normal = f.normal ?? now;
-        const set = f.vacation ? now ?? normal : normal;
+        const vacOff = f.vacation?.action === "off";
+        const set = vacOff ? null : f.vacation ? now ?? normal : normal;
         const state = s?.state;
         const off = !state || ["off", "unavailable", "unknown"].includes(state);
         const power = f.power_source ? this._val(f.power_source) : null;
@@ -1707,10 +1731,10 @@ class EffektstyringPanel extends HTMLElement {
         const dev = temp !== null && temp !== undefined && set !== null && set !== undefined ? temp - set : null;
         const alt = e.floor_alt?.floors?.[f.entity_id];
         const tags = [
+          this._vacTag(f.vacation, normal),
           f.waiting || alt?.waiting
             ? `<span class="tag warn" title="${alt?.reason === "peak" ? "Venter til det er plass i timen (timesgrensen)" : "Venter på tur til den andre gulvvarmen er ferdig"}${alt?.waiting_since ? ` (siden ${clock(new Date(alt.waiting_since))})` : ""}, høyst ${alt?.max_wait ?? 30} min. Termostaten står på ${fmt(now, 1, "°")} så lenge, og settes tilbake til ${fmt(normal, 1, "°")}.">${alt?.reason === "peak" ? "venter: effekttopp" : "venter på tur"}</span>`
             : "",
-          f.vacation ? `<span class="tag warn" title="Ferien har senket eller slått av termostaten. Vanlig temperatur er ${fmt(normal, 1, "°")}, og den kommer tilbake til hjemkomst">ferie</span>` : "",
           state === "off" ? `<span class="tag">av</span>` : "",
           state === "unavailable" ? `<span class="tag bad">borte</span>` : "",
           f.power_source ? "" : `<span class="tag" title="Uten effektsensor vises «varmer» fra termostatens egen melding">uten W</span>`,
@@ -1718,13 +1742,13 @@ class EffektstyringPanel extends HTMLElement {
         const max = Math.max(power || 0, 1500);
         const share = power !== null ? Math.min(power / max, 1) : heating ? 0.15 : 0;
         const devClass = dev === null ? "" : dev <= -1 ? "cold" : dev >= 1.5 ? "warm" : "fine";
-        return `<div class="heater ${heating ? "is-on" : ""}" data-action="more" data-entity="${esc(f.entity_id)}">
+        return `<div class="heater ${heating ? "is-on" : ""} ${f.vacation ? "on-vac" : ""}" data-action="more" data-entity="${esc(f.entity_id)}">
           <div class="h-name"><span class="dot ${heating ? "on" : ""}" title="${heating ? "Varmer" : "Varmer ikke"}"></span><span class="h-label">${esc(f.name)}</span></div>
           <div class="h-tags">${tags}</div>
           ${
             this._tempEdit
               ? `<div class="h-temp h-edit"><span class="muted">${fmt(temp, 1, "°")}</span><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="-0.5" aria-label="Ned">−</button><b>${fmt(this._tempPending?.[f.entity_id] ?? normal, 1, "°")}</b><button class="tstep" data-action="tstep" data-entity="${esc(f.entity_id)}" data-delta="0.5" aria-label="Opp">+</button></div>`
-              : `<div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${fmt(set, 1, "°")}</span></div>`
+              : `<div class="h-temp"><b>${fmt(temp, 1, "°")}</b><span class="muted">→ ${vacOff ? "av" : fmt(set, 1, "°")}</span></div>`
           }
           <div class="h-dev ${devClass}">${dev === null ? "–" : `${dev > 0 ? "+" : ""}${fmt(dev, 1, "°")}`}</div>
           <div class="h-pow"><div class="pbar"><div style="width:${Math.round(share * 100)}%"></div></div><span>${power !== null ? kw(power) : heating ? "varmer" : off ? "av" : "hviler"}</span></div>
@@ -2312,6 +2336,12 @@ class EffektstyringPanel extends HTMLElement {
       ${row("Avstand hjem", "Avstandssensorer fra Proximity. Er dere innenfor 35 km og har kommet minst 10 km nærmere på 20 minutter, varmes huset opp, og dere får et varsel. Ferien avsluttes når dere er fremme. Snur dere, senkes varmen igjen.", pick("vacation_proximity", c.proximity, ["sensor"]))}
       ${notify ? row("Varsel på vei hjem", "Telefoner og biler som får varselet, med knappen «Avslutt ferien». Lagres med en gang. Ingen valgt: de som får info-varsler.", receivers) : ""}
     </section>`;
+  }
+
+  // «17:21» i dag, ellers med dato
+  _sinceWhen(iso) {
+    const d = new Date(iso);
+    return d.toDateString() === new Date().toDateString() ? clock(d) : this._vacWhen(iso);
   }
 
   _vacWhen(iso) {
@@ -3057,7 +3087,7 @@ class EffektstyringPanel extends HTMLElement {
     if (!v) return "";
     const num = (x, d, u) => (x === null || x === undefined ? "–" : fmt(x, d, u));
     const state = v.applied
-      ? `<span class="tag warn">bortemodus${v.applied_since ? ` siden ${clock(new Date(v.applied_since))}` : ""}</span>`
+      ? `${v.vacation ? `<span class="tag vac" title="Ferien holder viften på ${esc(v.away_option || "borte-trinnet")} til den er over"><ha-icon icon="mdi:island"></ha-icon>ferie${v.home_option ? ` · vanlig ${esc(v.home_option)}` : ""}</span>` : ""}<span class="tag warn">bortemodus${v.applied_since ? ` siden ${this._sinceWhen(v.applied_since)}` : ""}</span>`
       : v.away_since && v.enabled
         ? `<span class="tag" title="Settes ned etter ${fmt(v.delay, 0)} min">alle ute · venter</span>`
         : v.home_signals?.length
@@ -3129,31 +3159,36 @@ class EffektstyringPanel extends HTMLElement {
         ? `Lært: natt ${learned("night")} · før kl. 06 ${learned("morning")} · av ${fmt(w.evening_off, 1)} t før kl. 22 på hverdager · sjekkes om dagen`
         : `Lært: natt ${learned("night")} · dag ${w.learned?.day ? dur(w.needs.day) : "sjekkes"} (klar kl. ${fmt(w.day_end, 0)})`;
     return `<div class="wplan">${blocks || `<span class="muted">Ingen plan ennå</span>`}</div>
-      <div class="muted small">${info}${w.last_full ? ` · sist full ${hm(w.last_full)}` : ""}</div>`;
+      <div class="muted small">${info}${w.last_full ? ` · sist full ${this._sinceWhen(w.last_full)}` : ""}</div>`;
   }
 
   _cardComfort(e) {
     const c = e.comfort;
     if (!c) return "";
+    const onOff = (id, label) => (c.vacation && this._str(id) === "on" ? `${label} venter (ferie)` : this._onOff(id, label));
     const entity = e.sources.comfort;
     const s = this._state(entity);
     const now = new Date();
     const minutes = now.getHours() * 60 + now.getMinutes();
     const points = (c.points || []).map((p) => ({ ...p, m: Number(p.time.slice(0, 2)) * 60 + Number(p.time.slice(3, 5)) }));
+    // Ferien holder pumpen: planen og nattsenk rører den ikke før den slippes
+    const vac = c.vacation;
+    const back = vac?.up ? this._vacWhen(vac.up) : "hjemkomst";
     let current = points.length ? points[points.length - 1] : null;
     for (const p of points) if (minutes >= p.m) current = p;
     const timeline = points
-      .map((p) => `<div class="tl-point ${current === p ? "now" : ""}" style="left:${(p.m / 1440) * 100}%"><span>${esc(p.time)}</span><b>${fmt(num(p.temp), 1, "°")}</b></div>`)
+      .map((p) => `<div class="tl-point ${current === p && !vac ? "now" : ""}" style="left:${(p.m / 1440) * 100}%"><span>${esc(p.time)}</span><b>${fmt(num(p.temp), 1, "°")}</b></div>`)
       .join("");
     return `<section class="card">
-      <header><ha-icon icon="mdi:home-thermometer"></ha-icon><h2>Komfort</h2>${c.setback_active ? `<span class="chip warn">Nattsenk</span>` : ""}</header>
+      <header><ha-icon icon="mdi:home-thermometer"></ha-icon><h2>Komfort</h2>${vac ? `<span class="chip vac">Ferie</span>` : ""}${c.setback_active ? `<span class="chip warn">Nattsenk</span>` : ""}</header>
       ${
         s
-          ? `<div class="stats"><div data-action="more" data-entity="${esc(entity)}"><span>${esc(s.attributes.friendly_name || entity)}</span><b>${fmt(num(s.attributes.current_temperature), 1, "°")}</b><small>settpunkt ${fmt(num(s.attributes.temperature), 1, "°")}</small></div></div>`
+          ? `<div class="stats"><div data-action="more" data-entity="${esc(entity)}"><span>${esc(s.attributes.friendly_name || entity)}</span><b>${fmt(num(s.attributes.current_temperature), 1, "°")}</b><small>${vac?.action === "off" ? "holdes av" : `settpunkt ${fmt(num(s.attributes.temperature), 1, "°")}`}</small></div></div>`
           : ""
       }
-      ${points.length ? `<div class="timeline"><div class="tl-now" style="left:${(minutes / 1440) * 100}%"></div>${timeline}</div>` : ""}
-      <div class="muted small top-gap">${this._onOff(e.entities.comfort, "Komfortplan")}${e.entities.setback ? ` · ${this._onOff(e.entities.setback, "nattsenk")}` : ""}</div>
+      ${vac ? `<div class="vac-note"><ha-icon icon="mdi:island"></ha-icon><span><b>Ferien ${vac.action === "off" ? "holder den av" : `holder den på ${fmt(num(s?.attributes.temperature) ?? vac.target, 1, "°")}`} til ${back}</b>${points.length && this._str(e.entities.comfort) === "on" ? ". Komfortplanen under venter, og endrer ikke temperaturen før det" : ""}.</span></div>` : ""}
+      ${points.length ? `<div class="timeline ${vac ? "paused" : ""}"><div class="tl-now" style="left:${(minutes / 1440) * 100}%"></div>${timeline}</div>` : ""}
+      <div class="muted small top-gap">${onOff(e.entities.comfort, "Komfortplan")}${e.entities.setback ? ` · ${onOff(e.entities.setback, "nattsenk")}` : ""}</div>
     </section>`;
   }
 
@@ -3712,7 +3747,9 @@ class EffektstyringPanel extends HTMLElement {
     }
     if (which === "heat") {
       if (!e.heaters.length && !e.water) return "";
+      const held = [...e.heaters, ...(e.floors || [])].filter((x) => x.vacation).length + (e.comfort?.vacation ? 1 : 0);
       const devs = e.heaters
+        .filter((h) => h.vacation?.action !== "off")
         .map((h) => ({ h, dev: this._val(e.entities[`${h.entity_id}_deviation`]) ?? h.deviation }))
         .filter((x) => x.dev !== null && x.dev !== undefined);
       const behind = devs.filter((x) => x.h.alarm || x.dev <= -1);
@@ -3720,6 +3757,7 @@ class EffektstyringPanel extends HTMLElement {
       const allowed = e.heaters.filter((h) => !["off", "unavailable", "unknown", null].includes(this._str(h.entity_id))).length;
       const drawing = e.heaters.filter((h) => h.power_source && (this._val(h.power_source) ?? 0) > 20).length;
       const lines = [];
+      if (held) lines.push(`Ferie: ${held} termostater er senket eller holdes av`);
       if (e.heaters.length) lines.push(`${allowed} av ${e.heaters.length} ovner tillatt · ${drawing} varmer nå`);
       if (worst && worst.dev < -0.3) lines.push(`${esc(worst.h.name)} ${fmt(Math.abs(worst.dev), 1)}° under settpunkt`);
       if (e.water) {
@@ -3736,7 +3774,7 @@ class EffektstyringPanel extends HTMLElement {
       const total = g ? ["heaters", "floors", "water"].reduce((s, k) => s + (g.now[k] || 0), 0) : null;
       const max = g ? ["heaters", "floors", "water"].reduce((s, k) => s + Math.max(g.max[k] || 0, g.now[k] || 0), 0) : 0;
       return `<section class="card theme clickable" data-action="tab" data-view="heat" title="Åpne Varme">
-        <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Varme</h2>${behind.length ? chip(`${behind.length} avvik`, "warn") : chip("I orden", "ok")}<span class="spacer"></span>${out !== null && out !== undefined ? `<span class="theme-out" title="Utetemperatur"><ha-icon icon="mdi:thermometer"></ha-icon>ute ${fmt(out, 1, "°C")}</span>` : ""}<ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></header>
+        <header><ha-icon icon="mdi:radiator"></ha-icon><h2>Varme</h2>${behind.length ? chip(`${behind.length} avvik`, "warn") : chip("I orden", "ok")}${held ? chip("Ferie", "vac") : ""}<span class="spacer"></span>${out !== null && out !== undefined ? `<span class="theme-out" title="Utetemperatur"><ha-icon icon="mdi:thermometer"></ha-icon>ute ${fmt(out, 1, "°C")}</span>` : ""}<ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></header>
         ${max > 0 ? `<div class="theme-big">${kw(total)} <small>varmer nå, av ${kw(max)} mulig</small></div>${this._heatGauge(e, { top: false })}` : ""}
         <div class="muted small theme-lines">${lines.join("<br>")}</div>
         ${autoOff && e.entities.all_on ? `<div class="controls" data-action="noop">${this._button(e.entities.all_on, "Slå på alle ovner", "mdi:radiator")}</div>` : ""}
@@ -4752,6 +4790,7 @@ const CSS = `
   --es-b: #e8743b;
   --es-water: #14a8a0;
   --es-ok: var(--success-color, #43a047);
+  --es-vac: #0097a7;
   --es-warn: var(--warning-color, #f4a100);
   --es-bad: var(--error-color, #db4437);
   --es-radius: var(--ha-card-border-radius, 12px);
@@ -5154,6 +5193,14 @@ input[type=time] { border: 1px solid var(--es-line); border-radius: 8px; backgro
 .tag.ok { color: var(--es-ok); background: color-mix(in srgb, var(--es-ok) 14%, transparent); }
 .tag.warn { color: color-mix(in srgb, var(--es-warn) 80%, var(--primary-text-color)); background: color-mix(in srgb, var(--es-warn) 18%, transparent); }
 .tag.bad { color: var(--es-bad); background: color-mix(in srgb, var(--es-bad) 14%, transparent); }
+.tag.vac, .chip.vac { color: color-mix(in srgb, var(--es-vac) 75%, var(--primary-text-color)); background: color-mix(in srgb, var(--es-vac) 18%, transparent); }
+.tag.vac { display: inline-flex; align-items: center; gap: 3px; font-weight: 500; }
+.tag.vac ha-icon { --mdc-icon-size: 13px; }
+.heater.on-vac { box-shadow: inset 3px 0 0 var(--es-vac); padding-left: 12px; }
+.vac-note { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0; padding: 8px 12px; border-radius: 8px; font-size: 13px; background: color-mix(in srgb, var(--es-vac) 12%, transparent); }
+.vac-note ha-icon { --mdc-icon-size: 18px; color: var(--es-vac); flex: none; }
+.timeline.paused { border-top-style: dashed; }
+.timeline.paused .tl-point { opacity: .45; }
 .timeline { position: relative; height: 54px; margin: 18px 6px 4px; border-top: 2px solid var(--es-line); }
 .tl-point { position: absolute; top: -7px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; font-size: 12px; }
 .tl-point::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--es-card); border: 2px solid var(--es-muted); }

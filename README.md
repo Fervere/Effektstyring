@@ -443,6 +443,8 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
   varmes helt opp hver 7. dag mot legionella. «Bare billige timer» lar den gå i den billige perioden (natt, også i
   helgene) med Norgespris eller fastpris, og i de billigste timene i døgnet (standard 5) med spotavtale. Er tanken
   ikke blitt full det siste døgnet, fylles den likevel før hjemkomst. «Som vanlig» lar den være.
+- **Merket «ferie»** står på ovner, gulvvarme, varmepumpe og ventilasjon som ferien har endret, med det som er vanlig.
+  Ovner som holdes av, vises uten avvik. Komfortplanen vises som ventende til ferien slipper varmepumpen.
 - **Borte nå:** knappen på fanen, eller `switch.effektstyring_ferie`, for turer som ikke er planlagt.
 - **Sparing:** forbruket per døgn mot det huset vanligvis bruker de samme timene, i kWh og kroner, også mens dere er
   borte, og hvilke forbrukere sparingen kommer fra. «Vanlig» er døgnene før avreise, og er ikke justert for vær.

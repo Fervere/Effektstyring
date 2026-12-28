@@ -558,6 +558,20 @@ class Vacation:
         ]
         return min([own, *starts])
 
+    def held(self, entity_id: str, now: datetime) -> dict[str, Any] | None:
+        """Hva ferien har gjort med termostaten nå, til merket på siden."""
+        memory = self.applied.get(entity_id)
+        if memory is None:
+            return None
+        trip = self.active(now)
+        up = self.up_at(entity_id, trip) if trip else None
+        return {
+            "action": memory.get("action"),
+            "normal": memory.get("setpoint"),
+            "target": memory.get("target"),
+            "up": up.isoformat() if up else None,
+        }
+
     def plan(self, now: datetime) -> list[dict[str, Any]]:
         """Når hver termostat går ned og opp for turen som pågår eller kommer."""
         trip = self.active(now) or next(iter(self.upcoming(now)), None)

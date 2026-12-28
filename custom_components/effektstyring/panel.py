@@ -833,6 +833,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         if item.unique_id.startswith(prefix) and not item.disabled
     }
     blocked = load.blocked_entities
+    now = dt_util.utcnow()
     heaters = []
     for heater in c.heaters.values():
         state = hass.states.get(heater.entity_id)
@@ -844,6 +845,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "max_power": heater.max_power,
                 "blocked": heater.entity_id in blocked,
                 "alarm": heater.alarm,
+                "vacation": c.vacation.held(heater.entity_id, now),
                 "deviation": heater.deviation,
                 "warm_off": heater.deviation is not None
                 and heater.deviation >= float(c.option(OPT_WARM_LIMIT))
@@ -897,7 +899,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 "temperature": attrs.get("current_temperature"),
                 "setpoint": attrs.get("temperature"),
                 "action": attrs.get("hvac_action"),
-                "vacation": entity_id in c.vacation.applied,
+                "vacation": c.vacation.held(entity_id, now),
                 # Den faste temperaturen (også mens den venter, senket 2 grader)
                 "normal": c.floor_alt.normal(entity_id),
                 "waiting": c.floor_alt.waiting(entity_id),
@@ -1137,6 +1139,9 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "points": comfort_points,
             "setback_active": load.comfort.active,
             "lowered": load.comfort.lowered,
+            "vacation": c.vacation.held(load.comfort.entity, now)
+            if load.comfort.entity
+            else None,
         }
         if load.comfort.configured
         else None,
