@@ -163,7 +163,7 @@ class CostTracker:
                 continue
             bucket["kwh"] = max(0.0, bucket["kwh"] + kwh)
             bucket["norges"] += norges
-            bucket["actual"] = bucket.get("actual", 0.0) + paid
+            bucket["actual"] = max(0.0, bucket.get("actual", 0.0) + paid)
             if spot is not None:
                 bucket["spot"] += spot
                 bucket["norges_s"] += norges
@@ -220,11 +220,14 @@ class CostTracker:
         has_spot = bucket["spot"] > 0
         raw_kwh = bucket.get("raw_kwh", 0.0)
         has_raw = raw_kwh > 0 and bucket.get("raw", 0.0) > 0
+        actual = (
+            bucket["norges"] if bucket.get("actual") is None else bucket["actual"]
+        )
         return {
             "kwh": round(bucket["kwh"], 3),
             "norges": round(bucket["norges"], 2),
             # Lagret før «actual» fantes: Norgespris var avtalen
-            "actual": round(bucket.get("actual") or bucket["norges"], 2),
+            "actual": round(actual, 2),
             "spot": round(bucket["spot"], 2) if has_spot else None,
             "saved": round(bucket["spot"] - bucket["norges_s"], 2)
             if has_spot

@@ -125,6 +125,8 @@ class ComfortController:
             "start_kwh": self.start_kwh,
             "done_night": self.done_night,
             "expected": self.expected,
+            "cold_warned": self._cold_warned,
+            "lowest": self._lowest,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -135,6 +137,8 @@ class ComfortController:
         self.start_kwh = data.get("start_kwh", 0.0)
         self.done_night = data.get("done_night")
         self.expected = _number(data.get("expected"))
+        self._cold_warned = bool(data.get("cold_warned", False))
+        self._lowest = _number(data.get("lowest"))
 
     # ------------------------------------------------------------------ plan
 
@@ -407,13 +411,15 @@ class ComfortController:
         else:
             self._change_from = before
         if self._own_change(new, after):
+            self._change_from = None
             return
         context = new.context
 
         @callback
         def settled(_now: datetime) -> None:
             self._change_unsub = None
-            self._tell_other(self._change_from, after, context)
+            start, self._change_from = self._change_from, None
+            self._tell_other(start, after, context)
 
         self._change_unsub = async_call_later(self.hass, CHANGE_SETTLE, settled)
 

@@ -166,6 +166,9 @@ class ProblemSensor(RotationEntity, BinarySensorEntity):
             "deviations": [h.entity_id for h in c.alarms],
             "command_failures": c.command_failures,
             "unavailable": c.unavailable_heaters,
+            "hot_rooms": [
+                {"entity_id": e, "temperature": t} for e, t in c.hot_rooms()
+            ],
         }
 
 

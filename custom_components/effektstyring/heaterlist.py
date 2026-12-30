@@ -266,6 +266,9 @@ class HeaterList:
             "pct": self.learned_pct,
             "cold_s": round(self.cold_s),
             "window_s": round(self.window_s),
+            "window_start": self._window_start.isoformat()
+            if self._window_start
+            else None,
             "day": self._learn_day,
         }
 
@@ -277,6 +280,8 @@ class HeaterList:
         self.cold_s = float(data.get("cold_s") or 0)
         self._learn_day = data.get("day")
         self.window_s = float(data.get("window_s") or 0)
+        ws = dt_util.parse_datetime(str(data.get("window_start") or ""))
+        self._window_start = dt_util.as_utc(ws) if ws else None
 
     def _update_budget(self) -> None:
         """Automatisk grense og boost, med litt treghet så det ikke flimrer."""
@@ -514,7 +519,10 @@ class HeaterList:
     async def step(self) -> None:
         """Ett steg: ta ut ferdige, hold grensen, bytt, legg til én."""
         r = self.rotation
-        if r._lock.locked() or r._stopping.is_set():
+        if r._stopping.is_set():
+            return
+        urgent = r.fire or any(h.hot for h in r.heaters.values())
+        if r._lock.locked() and not urgent:
             return
         now = dt_util.utcnow()
         if r.fire:
@@ -523,7 +531,8 @@ class HeaterList:
             if burning:
                 await self._set(burning, False, now, "brannalarm", hard=True)
             return
-        # Brannfare i et rom: ovnen der av, også når automatikken er av
+        # Brannfare i et rom: ovnen der av, også når automatikken er av.
+        # En ovn som ikke lar seg slå av skal ikke stoppe resten av huset.
         hot = [
             h.entity_id
             for h in r.heaters.values()
@@ -531,10 +540,11 @@ class HeaterList:
         ]
         if hot:
             await self._set(hot, False, now, "brannfare", hard=True)
-            return
         if not r.auto("heaters"):
             return
         blocked = r.load.blocked_entities if r.load is not None else set()
+        if hot:
+            blocked = blocked | set(hot)
         heaters = r.heaters
         on = [heaters[e] for e in self.on if e not in blocked]
 
@@ -573,7 +583,8 @@ class HeaterList:
         ]
         if wrong_on:
             await self._set(wrong_on, True, now, "alltid på")
-            return
+            if any(self.is_on(e) for e in wrong_on):
+                return
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
         if not r.cooking.active:

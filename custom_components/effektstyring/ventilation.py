@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -228,10 +228,28 @@ class Ventilation:
         self.applied_since = None
 
     def _check_filter(self, today: str) -> None:
-        if not self.filter or self._filter_day == today:
+        if not self.filter:
             return
         state = self.hass.states.get(self.filter)
         if state is None or state.state != STATE_ON:
+            if (
+                self._filter_day is not None
+                and state is not None
+                and state.state == STATE_OFF
+            ):
+                self._filter_day = None
+                if self.rotation.load is not None:
+                    self.rotation.load._send(
+                        "✅ Filteralarm avsluttet",
+                        "Filteralarmen på ventilasjonen er nullstilt.",
+                        priority="info",
+                        kind="sensor",
+                        group="vent_filter",
+                        resolves=True,
+                        speak=False,
+                    )
+            return
+        if self._filter_day == today:
             return
         self._filter_day = today
         load = self.rotation.load
@@ -239,6 +257,7 @@ class Ventilation:
             load._send(
                 "🌀 Filteralarm på ventilasjonen",
                 "Aggregatet melder at filteret bør byttes.",
+                priority="advarsel",
                 kind="sensor",
                 group="vent_filter",
             )
