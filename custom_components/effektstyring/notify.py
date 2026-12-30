@@ -69,7 +69,7 @@ def rank(priority: str) -> int:
 
 
 def priority_of(title: str) -> str:
-    """Prioritet ut fra hva som har skjedd."""
+    """Prioritet ut fra hva som har skjedd (beholdt for bakoverkompatibilitet)."""
     if title.startswith("🚨") or "uten måling" in title:
         return "alarm"
     if title.startswith(("⚠️", "🔥", "📈")):
@@ -201,7 +201,7 @@ class Notifier:
             return None
         try:
             return max(float(value), 0.0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     # ------------------------------------------------------------------ sending
@@ -231,7 +231,7 @@ class Notifier:
         buttons: egne knapper på telefonen, foran «Åpne Effektstyring».
         receivers: andre mottakere enn de som er valgt for prioriteten.
         """
-        priority = priority or priority_of(title)
+        priority = priority if priority in PRIORITIES else "info"
         entry = {
             "id": self._next_id,
             "time": dt_util.utcnow().isoformat(),
@@ -336,8 +336,7 @@ class Notifier:
                 data["gjenta_hvert"] = repeat
             if (longest := self._minutes(option(OPT_NOTIFY_MAX))) is not None:
                 data["maks_varighet"] = longest
-        if not speak and tts_fire_sensors(self.hass):
-            # TTS-soner 0.17 og nyere (har brannalarm): ingen høyttaler, heller ikke ekstra
+        if not speak:
             data["tale"] = False
         speakers = str(option(OPT_NOTIFY_ALARM_SPEAKERS) or "standard")
         if priority == "alarm" and speakers != "standard":

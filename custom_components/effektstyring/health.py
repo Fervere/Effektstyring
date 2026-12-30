@@ -10,6 +10,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.util import dt as dt_util
 
 from .const import OPT_STALE_CHECK
+from .notify import tts_watch_on
 
 if TYPE_CHECKING:
     from .load import LoadController
@@ -145,8 +146,13 @@ class SensorHealth:
                     "Dør eller vindu",
                     "Åpen dør ved denne ovnen merkes ikke.",
                 )
-        for smoke in rot.smoke_sensors:
-            add(smoke, "Røykvarsler", "Brannalarm fra denne røykvarsleren virker ikke.")
+        if not tts_watch_on(self.load.hass):
+            for smoke in rot.smoke_sensors:
+                add(
+                    smoke,
+                    "Røykvarsler",
+                    "Røykvarsleren mangler kontakt: automatisk strømkutt ved røyk virker ikke.",
+                )
         vent = rot.ventilation
         if vent.configured:
             add(
@@ -209,8 +215,8 @@ class SensorHealth:
                 self._since[source.entity_id] = quiet
             since = self._since.setdefault(source.entity_id, now)
             grace = GRACE_METER if source.meter else GRACE_OTHER
-            # Etter oppstart får alt litt tid til å laste
-            start = max(since, self._started) if quiet is None else since
+            # Etter oppstart får alt litt tid til å laste (også stale-sjekk)
+            start = max(since, self._started)
             if (
                 now - start
             ).total_seconds() >= grace and source.entity_id not in self.active:
@@ -223,10 +229,45 @@ class SensorHealth:
                 missing = Missing(source.entity_id, role, source.consequence, since)
                 self.active[source.entity_id] = missing
                 new.append(missing)
-        back = [e for e in self.active if e not in self._since or e not in seen]
+        # Fjernet fra oppsettet (eller overvåkes nå av TTS-soner): rydd uten «tilbake»-varsel
+        removed = [e for e in self.active if e not in seen]
+        for entity_id in removed:
+            self.active.pop(entity_id, None)
+            self._since.pop(entity_id, None)
+        back = [e for e in self.active if e not in self._since]
         for entity_id in back:
             self.active.pop(entity_id, None)
         return new, back
+
+    def as_store(self) -> dict[str, dict[str, str]]:
+        """Til lagring, så varsler og siden-tid overlever omstart."""
+        return {
+            entity_id: {
+                "role": m.role,
+                "consequence": m.consequence,
+                "since": m.since.isoformat(),
+            }
+            for entity_id, m in self.active.items()
+        }
+
+    def restore(self, data: dict[str, Any] | None) -> None:
+        """Gjenopprett manglende kilder etter omstart."""
+        self.active.clear()
+        self._since.clear()
+        for entity_id, item in (data or {}).items():
+            if not isinstance(item, dict):
+                continue
+            since = dt_util.parse_datetime(str(item.get("since") or ""))
+            if since is None:
+                continue
+            utc_since = dt_util.as_utc(since)
+            self.active[entity_id] = Missing(
+                entity_id,
+                str(item.get("role") or ""),
+                str(item.get("consequence") or ""),
+                utc_since,
+            )
+            self._since[entity_id] = utc_since
 
     def as_list(self) -> list[dict[str, Any]]:
         """For entiteter og siden."""

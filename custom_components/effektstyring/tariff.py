@@ -174,12 +174,14 @@ def evaluate(
     )
 
 
-def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:
-    """Høyeste time per døgn fra timesstatistikk for effekt (snitt i W).
+def peaks_with_hours_from_statistics(
+    rows: list[dict], month: str
+) -> dict[str, tuple[float, int]]:
+    """Høyeste time (kWh, lokal klokketime) per døgn fra timesstatistikk for effekt.
 
     Snittet av effekten i en time er det samme som kWh den timen (W / 1000).
     """
-    peaks: dict[str, float] = {}
+    peaks: dict[str, tuple[float, int]] = {}
     for row in rows:
         mean = row.get("mean")
         start = row.get("start")
@@ -190,9 +192,20 @@ def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:
             if isinstance(start, (int, float))
             else start
         )
-        day = dt_util.as_local(when).date().isoformat()
+        local = dt_util.as_local(when)
+        day = local.date().isoformat()
         if not day.startswith(month):
             continue
-        kwh = max(float(mean), 0.0) / 1000
-        peaks[day] = round(max(peaks.get(day, 0.0), kwh), 3)
+        kwh = round(max(float(mean), 0.0) / 1000, 3)
+        prev = peaks.get(day)
+        if prev is None or kwh > prev[0]:
+            peaks[day] = (kwh, local.hour)
     return peaks
+
+
+def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:
+    """Høyeste time per døgn fra timesstatistikk for effekt (snitt i W)."""
+    return {
+        day: kwh
+        for day, (kwh, _hour) in peaks_with_hours_from_statistics(rows, month).items()
+    }
