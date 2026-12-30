@@ -69,7 +69,7 @@ def rank(priority: str) -> int:
 
 
 def priority_of(title: str) -> str:
-    """Prioritet ut fra hva som har skjedd (beholdt for bakoverkompatibilitet)."""
+    """Prioritet ut fra hva som har skjedd (fallback når prioritet ikke oppgis)."""
     if title.startswith("🚨") or "uten måling" in title:
         return "alarm"
     if title.startswith(("⚠️", "🔥", "📈")):
@@ -201,7 +201,7 @@ class Notifier:
             return None
         try:
             return max(float(value), 0.0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return None
 
     # ------------------------------------------------------------------ sending
@@ -231,7 +231,7 @@ class Notifier:
         buttons: egne knapper på telefonen, foran «Åpne Effektstyring».
         receivers: andre mottakere enn de som er valgt for prioriteten.
         """
-        priority = priority if priority in PRIORITIES else "info"
+        priority = priority if priority in PRIORITIES else priority_of(title)
         entry = {
             "id": self._next_id,
             "time": dt_util.utcnow().isoformat(),

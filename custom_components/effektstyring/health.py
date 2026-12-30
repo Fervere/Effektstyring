@@ -10,7 +10,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.util import dt as dt_util
 
 from .const import OPT_STALE_CHECK
-from .notify import tts_watch_on
+from .notify import tts_fire_sensors, tts_watch_on
 
 if TYPE_CHECKING:
     from .load import LoadController
@@ -146,13 +146,21 @@ class SensorHealth:
                     "Dør eller vindu",
                     "Åpen dør ved denne ovnen merkes ikke.",
                 )
-        if not tts_watch_on(self.load.hass):
-            for smoke in rot.smoke_sensors:
-                add(
-                    smoke,
-                    "Røykvarsler",
-                    "Røykvarsleren mangler kontakt: automatisk strømkutt ved røyk virker ikke.",
-                )
+        # Røykvarslere som overvåkes av både brannalarmen og enhetsvakten i TTS-soner
+        # meldes derfra: unngå gjentatt sensoralarm her, mens strømkuttet fortsatt gjelder.
+        tts_smoke = (
+            set(tts_fire_sensors(self.load.hass))
+            if tts_watch_on(self.load.hass)
+            else set()
+        )
+        for smoke in rot.smoke_sensors:
+            if smoke in tts_smoke:
+                continue
+            add(
+                smoke,
+                "Røykvarsler",
+                "Røykvarsleren mangler kontakt: automatisk strømkutt ved røyk virker ikke.",
+            )
         vent = rot.ventilation
         if vent.configured:
             add(

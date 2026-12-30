@@ -124,7 +124,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if key in options and options[key] not in (None, ""):
                 try:
                     options[key] = round(float(options[key]) * 100, 4)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     options.pop(key)
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
     if entry.version == 2 and entry.minor_version < 3:
@@ -214,19 +214,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: RotationConfigEntry) ->
         water_shed = load.water_level is not None and load.level >= load.water_level
         if (
             water.configured
-            and entry.disabled_by is not None
             and not hass.is_stopping
             and not water.is_on
             and not controller.fire
             and not controller.vacation.away_now(now)
             and not water_shed
         ):
-            # Deaktivert: berederen på, så termostaten holder vannet varmt.
-            # Ved ren reload, omstart, brann, ferie eller utkobling står releet som det er.
+            # Slått av eller fjernet: berederen på, så termostaten holder vannet
+            # varmt. Ved omstart, brann, ferie eller utkobling står releet som det er.
             await water.async_set(True, now)
         controller._stopping.set()
+        if not hass.is_stopping:
+            await load.comfort.async_cancel()
         await controller.heater_list.async_stop()
-        await load.comfort.async_cancel()
         await controller.async_stop()
         await load.async_stop()
         async_remove_panel_if_unused(hass)
