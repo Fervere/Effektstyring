@@ -251,7 +251,7 @@ class Vacation:
             return None
         try:
             return float(state.attributes.get("current_temperature"))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     def _reported(self, entity_id: str) -> float | None:
@@ -262,7 +262,7 @@ class Vacation:
         for attr in ("temperature", "target_temp_low"):
             try:
                 return float(state.attributes.get(attr))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
         return None
 
@@ -294,7 +294,7 @@ class Vacation:
         state = self.rotation.hass.states.get(entity_id)
         try:
             return max(temp, float(state.attributes["min_temp"]))
-        except AttributeError, KeyError, TypeError, ValueError:
+        except (AttributeError, KeyError, TypeError, ValueError):
             return temp
 
     def away_setpoint(self, entity_id: str, reported: float) -> float:
@@ -906,6 +906,7 @@ class Vacation:
             self.rotation.load._send(
                 "🏠 Hjemme",
                 f"{trip.name}: noen er hjemme, ferien er avsluttet og varmen satt tilbake.",
+                priority="info",
                 group="homeward",
                 receivers=self.option(OPT_VAC_NOTIFY),
             )
@@ -986,6 +987,7 @@ class Vacation:
             "🏠 På vei hjem?",
             f"{trip.name}: dere er {km:.0f} km unna og nærmer dere, så varmen skrus på. "
             "Snur dere, senkes den igjen.",
+            priority="info",
             group="homeward",
             receivers=self.option(OPT_VAC_NOTIFY),
             speak=False,

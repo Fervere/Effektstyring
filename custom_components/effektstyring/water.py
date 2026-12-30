@@ -1295,6 +1295,10 @@ class WaterHeater:
         await self._set(False, now)
         return True
 
+    async def async_set(self, on: bool, now: datetime) -> None:
+        """Slå berederen på eller av."""
+        await self._set(on, now)
+
     async def _set(self, on: bool, now: datetime) -> None:
         self._last_switch = now
         self.load._save()

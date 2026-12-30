@@ -213,7 +213,7 @@ class FloorAlternator:
             return None
         try:
             return float(state.attributes.get(attr) if attr else state.state)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     def _cold(self, f: Floor) -> bool:

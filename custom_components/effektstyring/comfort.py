@@ -299,6 +299,7 @@ class ComfortController:
             "🌙 Nattsenk",
             f"Bilen lader. Temperaturen er senket {deg:g}° til bilen har fått "
             f"{float(self.option(OPT_SETBACK_KWH)):g} kWh.",
+            priority="info",
             kind="comfort",
         )
 
@@ -374,7 +375,11 @@ class ComfortController:
         if state is not None and state.state == "off":
             text += " Den er slått av i Home Assistant."
         self.load._send(
-            f"🌡️ {name} satt til {_deg(temp)}", text, kind="setpoint", speak=False
+            f"🌡️ {name} satt til {_deg(temp)}",
+            text,
+            priority="info",
+            kind="setpoint",
+            speak=False,
         )
 
     def _own_change(self, state: State, temp: float) -> bool:
@@ -431,6 +436,7 @@ class ComfortController:
         self.load._send(
             f"🌡️ {self.load.name(self.entity)} endret utenom Effektstyring",
             text,
+            priority="info",
             kind="setpoint",
             speak=False,
         )
@@ -467,6 +473,7 @@ class ComfortController:
                 self.load._send(
                     f"✅ {self.load.name(self.entity)} varmer igjen",
                     f"Det er {_deg(room)} i rommet, og settpunktet er {_deg(target)}.",
+                    priority="info",
                     kind="noheat",
                     resolves=True,
                     speak=False,
@@ -492,6 +499,7 @@ class ComfortController:
             f"Settpunktet er {_deg(target)}, men det er {_deg(room)} i rommet. "
             "Sjekk om varmepumpen er av. Styres den med IR, kan den være av selv om "
             "Home Assistant viser at den varmer.",
+            priority="advarsel",
             kind="noheat",
             speak=False,
         )
