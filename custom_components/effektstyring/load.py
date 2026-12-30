@@ -120,7 +120,7 @@ from .tariff import (
     TariffStatus,
     evaluate,
     parse_numbers,
-    peaks_from_statistics,
+    peaks_with_hours_from_statistics,
     tier_of,
 )
 from .timeline import Timeline
@@ -451,6 +451,7 @@ class LoadController:
             self._tier_month = stored.get("tier_month")
             self.comfort.restore(stored.get("comfort", {}))
             self.notifier.restore(stored.get("notifications", []))
+            self.health.restore(stored.get("health"))
             self.timeline.restore(stored.get("timeline", []))
             self.charge_stats.restore(stored.get("charge_stats"))
             car = stored.get("car_learn") or {}
@@ -557,10 +558,15 @@ class LoadController:
     def merge_history(self, rows: list[dict], now: datetime) -> int:
         """Slå sammen statistikk med egne målinger. Gir antall døgn lagt til."""
         month = dt_util.as_local(now).strftime("%Y-%m")
-        found = peaks_from_statistics(rows, month)
+        found = peaks_with_hours_from_statistics(rows, month)
         before = {d for d in self.daily_peaks if d.startswith(month)}
-        for day, value in found.items():
-            self.daily_peaks[day] = round(max(self.daily_peaks.get(day, 0.0), value), 3)
+        for day, (value, hour) in found.items():
+            prev = self.daily_peaks.get(day, 0.0)
+            if value > prev:
+                self.daily_peaks[day] = round(value, 3)
+                self.peak_hours[day] = hour
+            elif value == prev and day not in self.peak_hours:
+                self.peak_hours[day] = hour
         added = len(set(found) - before)
         if found:
             _LOGGER.debug("Hentet %s døgn fra historikken (%s nye)", len(found), added)
@@ -616,6 +622,7 @@ class LoadController:
             "tier_month": self._tier_month,
             "comfort": self.comfort.as_dict(),
             "notifications": self.notifier.as_store(),
+            "health": self.health.as_store(),
             "timeline": self.timeline.as_list(),
             "charge_stats": self.charge_stats.as_store(),
             "tuning": self.tuner.as_store(),
@@ -847,7 +854,7 @@ class LoadController:
         if line := cooking_line(cooking):
             text += f"\n{line}"
         self._event("summary", **self.stats.current)
-        self._send("📊 Ukesoppsummering", text, kind="week")
+        self._send("📊 Ukesoppsummering", text, priority="info", kind="week")
 
     @callback
     def request(self) -> None:
@@ -1008,6 +1015,7 @@ class LoadController:
                     self._send(
                         "⚠️ Effektstyring uten måling",
                         "Strømmåleren svarer ikke. Billadingen er stoppet.",
+                        priority="alarm",
                         kind="meter",
                     )
                 if self.rotation.auto("charger"):
@@ -1036,6 +1044,7 @@ class LoadController:
                     self._send(
                         "⚠️ Ovner koblet inn uten måling",
                         "Måleren har vært borte i 30 minutter. Billading er fortsatt stoppet.",
+                        priority="advarsel",
                         kind="meter",
                     )
             self._notify()
@@ -1048,6 +1057,7 @@ class LoadController:
             self._send(
                 "✅ Måling tilbake",
                 "Effektstyringen styrer igjen.",
+                priority="info",
                 kind="meter",
                 resolves=True,
             )
@@ -1202,6 +1212,7 @@ class LoadController:
                     self._send(
                         "✅ Normal last",
                         f"Trinn {level} koblet inn igjen.",
+                        priority="info",
                         kind="shed",
                         resolves=self.level == 0,
                     )
@@ -1238,7 +1249,7 @@ class LoadController:
         self._save()
 
     async def _fire_stop(self, now: datetime) -> None:
-        """Brannalarm: bilen stopper, alle trinn (også berederen) ut til gjenoppretting."""
+        """Brannalarm: bilen stopper, alle trinn, gulvvarme, varmepumpe og bereder ut."""
         self._hour_disturbed = True
         self._over_since = self._under_since = self._room_since = None
         if self.charger:
@@ -1247,6 +1258,15 @@ class LoadController:
         while self.level < self.max_level:
             await self._shed_next(now, self.base or 0.0)
         await self._enforce(now)
+        extra_off = sorted(
+            {
+                e
+                for e in (*self.rotation.floors, self.comfort.entity)
+                if e and self._is_on(e)
+            }
+        )
+        if extra_off:
+            await self._switch(SERVICE_TURN_OFF, extra_off)
         if self.water.configured and self.water.is_on:
             await self.water._set(False, now)
             self.water.reason = "shed"
@@ -1289,6 +1309,7 @@ class LoadController:
                 "🚨 Sikring truet",
                 f"{why} Billading stoppet og alle prioriterte laster koblet ut."
                 + (f" Størst akkurat nå: {top}." if top else ""),
+                priority="alarm",
                 kind="fuse",
                 # Fast og kort: rask å lage på mange høyttalere, og kan mellomlagres
                 spoken=FUSE_SPOKEN,
@@ -2487,6 +2508,7 @@ class LoadController:
                 self._send(
                     "⚠️ Laderen svarer ikke",
                     f"Fikk ikke satt ladestrømmen til {amps} A. Prøver igjen.",
+                    priority="advarsel",
                     kind="charger",
                 )
             self.request()
@@ -2506,7 +2528,17 @@ class LoadController:
                 self.request()
             return
         self._last_fail = None
-        self.charger_failed = False
+        if self.charger_failed:
+            self.charger_failed = False
+            self._send(
+                "✅ Laderen svarer igjen",
+                "Kontakten med billaderen er tilbake.",
+                priority="info",
+                kind="charger",
+                group="charger",
+                resolves=True,
+                speak=False,
+            )
         self.charger_paused_until = None
         if amps > (current or 0):
             self._last_raise = now
@@ -2874,7 +2906,10 @@ class LoadController:
                 "Tips: " + " ".join(f"{t['title']}: {t['text']}" for t in tips)
             )
         self._send(
-            f"🗓️ Månedsrapport {month[5:7]}.{month[:4]}", " ".join(lines), kind="month"
+            f"🗓️ Månedsrapport {month[5:7]}.{month[:4]}",
+            " ".join(lines),
+            priority="info",
+            kind="month",
         )
 
     @property
@@ -2984,7 +3019,12 @@ class LoadController:
     def _tier_changed(self, status: TariffStatus) -> None:
         self.stats.add("tier_changes")
         self._event("tier", tier=status.label, reason=status.reason)
-        self._send("📈 Nytt kapasitetstrinn", status.reason, kind="tier")
+        self._send(
+            "📈 Nytt kapasitetstrinn",
+            status.reason,
+            priority="advarsel",
+            kind="tier",
+        )
 
     def _check_tariff(self, now: datetime) -> None:
         """Varsle ved nytt trinn og når timen ligger an til å gi nytt trinn."""
@@ -3023,6 +3063,7 @@ class LoadController:
                 "⚠️ Timen gir nytt trinn",
                 f"Timen ligger an til {projected:.1f} kWh, {over:.1f} kWh over det "
                 f"den tåler. {status.reason}",
+                priority="advarsel",
                 kind="tier",
                 group="tier_hour",
             )
@@ -3043,27 +3084,29 @@ class LoadController:
         # Røykvarslere uten kontakt melder enhetsvakten i TTS-soner selv
         # (som sikkerhetsutstyr): da vises de bare her, så det ikke kommer to varsler.
         safety = self.rotation.smoke_sensors if tts_watch_on(self.hass) else []
-        for quiet in (False, True):
-            part = [m for m in new if (m.entity_id in safety) is quiet]
-            if part:
-                lines = "\n".join(
-                    f"{m.role} ({m.entity_id}): {m.consequence}" for m in part
-                )
-                self._send("⚠️ Sensor mangler", lines, kind="sensor", quiet=quiet)
+        for missing in new:
+            self._send(
+                "⚠️ Sensor mangler",
+                f"{missing.role} ({missing.entity_id}): {missing.consequence}",
+                priority="advarsel",
+                kind="sensor",
+                group=f"sensor_{missing.entity_id}",
+                quiet=missing.entity_id in safety,
+            )
         for entity_id in back:
             self._event("sensor_back", entity_id=entity_id)
-        for quiet in (False, True):
-            part = [e for e in back if (e in safety) is quiet]
-            if part:
-                self._send(
-                    "✅ Sensor tilbake",
-                    ", ".join(part),
-                    kind="sensor",
-                    resolves=not self.health.as_list(),
-                    quiet=quiet,
-                )
+            self._send(
+                "✅ Sensor tilbake",
+                entity_id,
+                priority="info",
+                kind="sensor",
+                group=f"sensor_{entity_id}",
+                resolves=True,
+                quiet=entity_id in safety,
+            )
         if new or back:
             self._notify()
+            self._save(urgent=True)
 
     def _count(self, now: datetime, car_w: float) -> None:
         """Energi til bilen, driftstid og ovner som sliter."""
