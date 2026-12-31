@@ -8,6 +8,7 @@ og mindre hvis månedens topper gjør at snittet ellers ville gått over.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 from homeassistant.util import dt as dt_util
 
@@ -56,9 +57,9 @@ def _top3_average(peaks: list[float]) -> float:
 
 
 def tier_of(value: float, tiers: list[float]) -> int:
-    """Trinnindeks for et snitt."""
+    """Trinnindeks for et snitt. Grensen selv hører til trinnet over («fra og med»)."""
     for index, limit in enumerate(tiers):
-        if value <= limit:
+        if value < limit:
             return index
     return len(tiers)
 
@@ -119,17 +120,17 @@ def evaluate(
         limit = tiers[target]
 
         def fits(hour: float) -> bool:
-            return _top3_average([*others, max(current, hour)]) <= limit
+            return _top3_average([*others, max(current, hour)]) < limit
 
         low, high = 0.0, limit
         if not fits(high):
             for _ in range(40):
                 mid = (low + high) / 2
                 low, high = (mid, high) if fits(mid) else (low, mid)
-            allows = low
+            # Nedover: avrundet opp ville timen havnet på grensen, altså i neste trinn
+            allows = math.floor(low * 100) / 100
         else:
             allows = high  # aldri over grensen for én time
-    allows = round(allows, 2)
 
     known = [*others, current] if current > 0 else others
     likely_avg = sum(known) / len(known) if 0 < len(known) < 3 else average

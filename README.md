@@ -119,7 +119,7 @@ merkeeffekten deres når **Effektgrense for ovnene** (W). En ovn slås på når 
 | Til settpunktet er nådd | En ovn står på til den er 0,2° over settpunktet, så får den med størst avvik plassen |
 | Bytt til den med størst avvik | Som over, men en ovn byttes også ut når en annen har minst «Bytt ved avvik større enn» grader mer avvik |
 
-Hver ovn står minst 5 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Går ovnene over
+Hver ovn står minst 10 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Går ovnene over
 grensen, slås de varmeste av først. Merkeeffekten læres fra hver ovns effektsensor og huskes ved omstart, eller
 settes per ovn under Innstillinger → Ovner. Effektsensoren hentes fra samme enhet som ovnen, eller velges i
 oppsettet. Laststyringen og sikringsvernet ligger over listen og kan koble ut alt.
@@ -360,7 +360,7 @@ brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Va
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
 
 **Dør eller vindu åpent?** For rom uten dørsensor: faller rommet minst 2,5 ganger så fort som ventet (og
-minst 1,5°/t mer, og minst 1° på et kvarter), kommer et varsel (type «dør»). Ventet fall regnes fra
+minst 1,5°/t mer, og minst 1,5° på en halvtime), kommer et varsel (type «dør»). Ventet fall regnes fra
 utetemperaturen når varmetapet er lært, ellers fra snittet. Den målingen læres ikke. Termostaten i ovnen blir
 varmet av ovnen og viser for høyt en stund etter at den slår seg av. Etter en kort oppvarming (under 3 timer)
 måles fallet derfor fra temperaturen rommet hadde før ovnen startet, så en termostat som bare kjøles ned igjen
@@ -628,7 +628,7 @@ Varsler for varmepumpen i komfortplanen (velges under *Hva som varsles*, bare pu
   endrer settpunktet i Home Assistant (manuelt eller en automasjon). Endringer med fjernkontrollen til en IR-styrt
   varmepumpe ser ikke Home Assistant.
 - **Varmepumpen varmer ikke** (advarsel): rommet er minst 0,5° under settpunktet og har steget under 0,4° på
-  20 minutter etter at planen stilte den, eller har vært så kaldt i 45 minutter. Nyttig for IR-styrte varmepumper, som
+  30 minutter etter at planen stilte den, eller har vært så kaldt i 45 minutter. Nyttig for IR-styrte varmepumper, som
   kan være av selv om Home Assistant viser at de varmer. Du får beskjed når rommet blir varmere igjen.
 
 **Nattsenk under lading:** Begynner bilen å lade etter kl. 22, senkes de valgte enhetene 2°. Temperaturen settes
@@ -650,8 +650,8 @@ Velg helst bare varmepumpen. Noen panelovner slår seg på når temperaturen end
 | Ingen måling i 30 min | Utkoblede ovner slås på igjen. Billadingen er fortsatt stoppet. |
 
 Korte topper rett over sikringen (et ovnselement som slår inn) gir ikke nødstopp: en automatsikring tåler
-1,13 × merkestrømmen i minst en time. Når strømmen går over sikringen, kommer en advarsel uten høyttaler (høyst
-hvert 10. minutt), og bare nødstoppen gir alarm. Hver periode over sikringen telles i ukestatistikken (antall,
+1,13 × merkestrømmen i minst en time. Er strømmen over sikringen i 10 sekunder, kommer en advarsel uten høyttaler (høyst
+hvert 10. minutt) og beskjed når den er under igjen. Bare nødstoppen gir alarm. Hver periode over sikringen telles i ukestatistikken (antall,
 tid til sammen, lengste og høyeste strøm) og vises på kortet **Nå**: rød ramme og tid over sikringen mens det
 pågår, ellers ukens perioder med de siste fem.
 

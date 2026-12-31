@@ -201,7 +201,7 @@ class Notifier:
             return None
         try:
             return max(float(value), 0.0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     # ------------------------------------------------------------------ sending

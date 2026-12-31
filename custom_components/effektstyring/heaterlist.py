@@ -76,8 +76,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-MIN_ON = 300  # s minst på før den kan slås av for en annen
-MIN_OFF = 300  # s minst av før den slås på igjen
+MIN_ON = 600  # s minst på før den kan slås av for en annen
+MIN_OFF = 600  # s minst av før den slås på igjen
 ADD_EVERY = 60  # s mellom hver ovn som slås på
 WARM_ABOVE = 0.2  # ° over settpunkt: ferdig
 RELEASE_AT = 0.0  # ° avvik: gir fra seg plassen når en kald ovn venter
@@ -107,6 +107,7 @@ class HeaterList:
         self._auto_w: float | None = None
         self.boosting = False
         self._reserved: str | None = None  # byttet inn, slås på neste steg
+        self._again = False  # nytt steg med en gang (ovn byttet ut)
         self.learned_pct: float | None = None  # Lært: andel nå
         self.cold_s = 0.0  # sekunder i døgnet med mange kalde ovner
         self._learn_day: str | None = None
@@ -505,6 +506,11 @@ class HeaterList:
             return
         self._task = r.entry.async_create_task(r.hass, self._run(), f"{DOMAIN} liste")
 
+    @property
+    def swapping(self) -> bool:
+        """En ovn er byttet ut, og den som får plassen er ikke slått på ennå."""
+        return self._reserved is not None
+
     async def async_stop(self) -> None:
         """Vent på pågående vurdering."""
         if self._task is not None and not self._task.done():
@@ -513,6 +519,10 @@ class HeaterList:
     async def _run(self) -> None:
         try:
             await self.step()
+            if self._again:
+                # request() herfra ville ikke gjort noe: denne oppgaven kjører ennå
+                self._again = False
+                await self.step()
         except Exception:
             _LOGGER.exception("Listestyringen av ovnene feilet")
 
@@ -769,6 +779,9 @@ class HeaterList:
                     f"byttet med {r.load.name(cold.entity_id) if r.load else cold.entity_id}",
                 )
                 self.last_action = "swap"
+                # Plassen er ledig: neste ovn på nå, ikke ved neste minutt-tikk.
+                # Melder termostaten «av» først senere, tar controlleren det da.
+                self._again = not self.is_on(heater.entity_id)
                 return
 
     async def _set(

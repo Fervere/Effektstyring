@@ -610,7 +610,8 @@ class Vacation:
 
     async def async_step(self, now: datetime) -> None:
         """Hvert minutt."""
-        if self._busy or not self.configured:
+        # Under brannalarm slås ingenting på: turen følges opp etter gjenoppretting
+        if self._busy or not self.configured or self.rotation.fire:
             return
         self._busy = True
         try:

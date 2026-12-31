@@ -205,7 +205,7 @@ async def test_cold_room_is_heated_and_stays_on(hass, full_entry, freezer):  # n
     await run(hass, freezer, 7, HIGH)
     assert state(hass, STUE) == "off"
     set_heater(hass, STUE, "off", current=18.8)  # 2,2° under
-    await run(hass, freezer, 3, HIGH)
+    await run(hass, freezer, 6, HIGH)  # minst 10 min av først
     assert state(hass, STUE) == "heat"
     # Litt varmere: ikke av og på mens komfyren er på
     set_heater(hass, STUE, "heat", current=19.5)

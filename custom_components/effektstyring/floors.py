@@ -223,6 +223,8 @@ class FloorAlternator:
     async def _send(self, f: Floor, value: float, now: datetime) -> bool:
         """Alle endringer går hit: vi husker hva vi sendte."""
         await self.pacer.wait()
+        if self.pacer.rush:
+            return False  # brannalarm mens vi ventet på tur
         f.sent, f.sent_at, f.echo = value, now, None
         try:
             await self.hass.services.async_call(

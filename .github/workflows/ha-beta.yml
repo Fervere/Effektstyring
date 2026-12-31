@@ -1,0 +1,36 @@
+name: Home Assistant beta
+
+# Tidlig varsel: importerer integrasjonen mot neste Home Assistant og feiler på
+# utfasingsvarsler. Kjører for seg selv, så den aldri stopper en PR eller utgivelse.
+on:
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # «0.dev0» slipper gjennom forhåndsversjoner av Home Assistant, men ikke
+          # av avhengighetene (det ville «--pre» gjort)
+          - channel: beta
+            package: "homeassistant>=0.dev0"
+          - channel: dev
+            package: "homeassistant @ git+https://github.com/home-assistant/core.git@dev"
+    name: ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install "$PACKAGE"
+        env:
+          PACKAGE: ${{ matrix.package }}
+      - run: python .github/scripts/import_check.py

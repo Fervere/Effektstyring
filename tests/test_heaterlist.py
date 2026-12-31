@@ -72,7 +72,7 @@ async def test_coldest_first_up_to_budget(hass, calls, freezer):
     assert on(hass) == ["climate.gang", "climate.stue"]
     # Gangen når settpunktet: av etter minste tid, kjøkkenet får plassen
     set_heater(hass, "climate.gang", "heat", current=21.3, target=21.0)
-    await step(hass, freezer, entry, seconds=300)
+    await step(hass, freezer, entry, seconds=600)
     assert on(hass) == ["climate.stue"]
     await step(hass, freezer, entry)
     assert on(hass) == ["climate.kjokken", "climate.stue"]
@@ -98,9 +98,8 @@ async def test_swap_on_deviation(hass, calls, freezer):
     # Kjøkkenet blir mye kaldere enn stua
     set_heater(hass, "climate.kjokken", "off", current=17.0, target=21.0)
     set_heater(hass, "climate.stue", "heat", current=20.6, target=21.0)
-    await step(hass, freezer, entry, seconds=300)
-    assert on(hass) == ["climate.gang"]  # stua ut
-    await step(hass, freezer, entry, seconds=61)
+    await step(hass, freezer, entry, seconds=600)
+    # Stua ut og kjøkkenet inn i samme runde, uten å vente på neste minutt
     assert on(hass) == ["climate.gang", "climate.kjokken"]
 
 
@@ -110,7 +109,7 @@ async def test_setpoint_mode_does_not_swap(hass, calls, freezer):
     await step(hass, freezer, entry)
     set_heater(hass, "climate.kjokken", "off", current=17.0, target=21.0)
     set_heater(hass, "climate.stue", "heat", current=20.6, target=21.0)
-    await step(hass, freezer, entry, seconds=300)
+    await step(hass, freezer, entry, seconds=600)
     assert on(hass) == ["climate.gang", "climate.stue"]
 
 
@@ -230,7 +229,7 @@ async def test_min_time_survives_restart(hass, calls, freezer):
     await step(hass, freezer, entry)
     assert entry.runtime_data.heater_list._changed["climate.gang"] == changed
     assert "climate.gang" in on(hass)
-    await step(hass, freezer, entry, seconds=300)
+    await step(hass, freezer, entry, seconds=600)
     assert "climate.gang" not in on(hass)
 
 
@@ -564,7 +563,7 @@ async def test_door_survives_restart_and_unavailable_sensor(hass, calls, freezer
     # Dørsensoren blir utilgjengelig: regnes som lukket, ovnen styres igjen
     hass.states.async_set("binary_sensor.dor", "unavailable")
     await hass.async_block_till_done()
-    for _ in range(6):
+    for _ in range(9):  # minst 10 min av først
         await step(hass, freezer, entry)
     assert not gang.paused
     assert "climate.gang" in on(hass)
@@ -758,8 +757,8 @@ async def test_open_window_after_short_heating_and_not_repeated(hass, calls, fre
     # Faller godt under temperaturen fra før ovnen startet: varsle, men bare én gang på 6 timer
     entry, c, h, sent = await _open_setup(hass, calls)
     falling = [19.0] * 10 + [
-        round(18.0 - 0.1 * m, 1) for m in range(1, 21)
-    ]  # 18,0 → 16,0
+        round(18.0 - 0.1 * m, 1) for m in range(1, 32)
+    ]  # 18,0 → 14,9 på en halvtime
     await _heat_then_cool(hass, freezer, entry, 18.0, 19.0, falling)
     doors = [a for a, k in sent if k.get("kind") == "door"]
     assert h.open_suspect is not None
@@ -783,7 +782,7 @@ async def test_heater_at_setpoint_gives_room_to_cold_one(hass, calls, freezer):
     # Gangen står på settpunktet (termostaten regulerer), kjøkkenet venter
     set_heater(hass, "climate.gang", "heat", current=21.0, target=21.0)
     set_heater(hass, "climate.kjokken", "off", current=20.0, target=21.0)
-    await step(hass, freezer, entry, seconds=300)
+    await step(hass, freezer, entry, seconds=600)
     assert on(hass) == ["climate.stue"]
     load = entry.runtime_data.load
     assert any("gir plass" in i["text"] for i in load.timeline.as_list())
@@ -797,7 +796,7 @@ async def test_at_setpoint_stays_when_nobody_waits(hass, calls, freezer):
     await step(hass, freezer, entry)
     set_heater(hass, "climate.gang", "heat", current=21.0, target=21.0)
     set_heater(hass, "climate.kjokken", "off", current=20.9, target=21.0)
-    await step(hass, freezer, entry, seconds=300)
+    await step(hass, freezer, entry, seconds=600)
     assert on(hass) == ["climate.gang", "climate.stue"]
 
 
@@ -814,9 +813,7 @@ async def test_swap_tries_every_warm_heater(hass, calls, freezer):
     set_heater(hass, "climate.gang", "heat", current=20.5, target=21.0)
     set_heater(hass, "climate.stue", "heat", current=20.0, target=21.0)
     set_heater(hass, "climate.kjokken", "off", current=18.0, target=21.0)
-    await step(hass, freezer, entry, seconds=300)
-    assert on(hass) == ["climate.gang"]
-    await step(hass, freezer, entry)
+    await step(hass, freezer, entry, seconds=600)
     assert on(hass) == ["climate.gang", "climate.kjokken"]
 
 
@@ -886,14 +883,13 @@ async def test_bedroom_first_while_someone_sleeps(hass, calls, freezer):
     assert on(hass) == ["climate.gang", "climate.stue"]
     # Noen sover: kjøkkenet (-0,5°) byttes inn selv om stua er kaldere
     hass.states.async_set("input_boolean.baby_sover", "on")
-    await step(hass, freezer, entry, seconds=300)
+    await step(hass, freezer, entry, seconds=600)
     assert entry.runtime_data.heater_list.sleeping
-    assert len(on(hass)) == 1
-    await step(hass, freezer, entry)
+    assert len(on(hass)) == 2
     assert "climate.kjokken" in on(hass)
     # Soverommet gir ikke fra seg plassen ved settpunktet
     set_heater(hass, "climate.kjokken", "heat", current=21.0, target=21.0)
-    await step(hass, freezer, entry, seconds=300)
+    await step(hass, freezer, entry, seconds=600)
     assert "climate.kjokken" in on(hass)
 
 

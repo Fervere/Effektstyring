@@ -67,7 +67,7 @@ CHANGE_SETTLE = 10  # s ro før en endring meldes (flere trykk blir ett varsel)
 # Varmer pumpen? Normal oppvarming 20 -> 23° tar rundt en halvtime
 COLD_GAP = 0.5  # så mye under settpunktet er for kaldt
 MIN_RISE = 0.4  # så mye skal rommet stige når pumpen varmer
-RAISE_CHECK = timedelta(minutes=20)  # etter at planen har stilt pumpen
+RAISE_CHECK = timedelta(minutes=30)  # etter at planen har stilt pumpen
 COLD_CHECK = timedelta(minutes=45)  # ellers
 HEAT_STATES = ("heat", "heat_cool", "auto")
 

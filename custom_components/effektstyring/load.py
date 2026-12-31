@@ -113,7 +113,7 @@ from .cooking_stats import summary_line as cooking_line
 from .cost import CostTracker
 from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
-from .notify import Notifier, tts_watch_on
+from .notify import Notifier
 from .plan_log import PlanLog
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import (
@@ -161,6 +161,7 @@ FUSE_EMERGENCY_HOLD = 300  # s sammenhengende over sikringen: nødstopp
 FUSE_SPOKEN = "Sikring truet. Billading stoppet."
 SHED_SPOKEN = "Høyt strømforbruk. Noe varme er slått av."
 FUSE_GAP = 10  # s under sikringen før en periode over den regnes som slutt
+FUSE_WARN_AFTER = 10  # s over sikringen før advarselen: korte topper varsles ikke
 FUSE_WARN_EVERY = 600  # s mellom advarslene om at strømmen er over sikringen
 FUSE_LOG_SIZE = 50  # perioder over sikringen som huskes
 TICK = 10  # sekunder mellom kontroller uten nye målinger
@@ -291,6 +292,8 @@ class LoadController:
         self.shed_w: dict[str, float] = {}  # anslått effekt per utkoblet last
         self._last_restore: datetime | None = None
         self.drop: dict[int, float] = {}  # målt effekt frigjort per trinn (W)
+        # Gulvvarme og varmepumpe slått av ved brannalarm: på igjen ved gjenoppretting
+        self.fire_off: list[str] = []
         self.charger_amps: int | None = None  # siste kommando, None = ukjent
         self.charger_wanted = 0
         self.charger_failed = False
@@ -433,6 +436,7 @@ class LoadController:
                 if isinstance(v, int | float)
             }
             self.drop = {int(k): v for k, v in stored.get("drop", {}).items()}
+            self.fire_off = [str(e) for e in stored.get("fire_off") or []]
             self.daily_peaks = stored.get("daily_peaks", {})
             self.peak_hours = {
                 d: int(h)
@@ -464,7 +468,7 @@ class LoadController:
                     max(float(car.get("ratio", 1.0)), RATIO_MIN), RATIO_MAX
                 )
                 self.car_ratio_n = int(car.get("ratio_n", 0))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 pass
             self.tuner.restore(stored.get("tuning"))
             self.last_month = stored.get("last_month")
@@ -607,6 +611,7 @@ class LoadController:
             "shed": {str(k): v for k, v in self.shed.items()},
             "shed_w": self.shed_w,
             "drop": {str(k): v for k, v in self.drop.items()},
+            "fire_off": self.fire_off,
             "daily_peaks": self.daily_peaks,
             "peak_hours": self.peak_hours,
             "hour_log": self.hour_log,
@@ -723,6 +728,17 @@ class LoadController:
                 resolves=True,
                 speak=False,
             )
+        elif over.get("warned"):
+            # Uten advarsel (kort topp) er det ikke noe å løse
+            self._send(
+                "✅ Under sikringen igjen",
+                f"Høyest {over['peak_a']:.1f} A i {_duration(seconds)}.",
+                priority="info",
+                kind="fuse",
+                group="fuse_over",
+                resolves=True,
+                speak=False,
+            )
 
     def _warn_fuse(self, now: datetime, amps: float) -> None:
         """Advarsel uten høyttaler: over sikringen, men ikke nødstopp (ennå)."""
@@ -732,6 +748,8 @@ class LoadController:
         ):
             return
         self._fuse_warned_at = now
+        if self.fuse_over is not None:
+            self.fuse_over["warned"] = True
         minutes = FUSE_EMERGENCY_HOLD // 60
         self._send(
             "⚠️ Over sikringen",
@@ -1091,7 +1109,7 @@ class LoadController:
             return
         # Over sikringen: bilen ned straks og ingen ventetid før neste trinn
         over_fuse = amps > self.fuse
-        if over_for is not None and over_for == 0.0:
+        if over_for is not None and over_for >= FUSE_WARN_AFTER:
             self._warn_fuse(now, amps)
 
         self._update_order()
@@ -1266,11 +1284,28 @@ class LoadController:
             }
         )
         if extra_off:
+            # Huskes før kallet, også over en omstart, så de kan slås på igjen
+            self.fire_off = sorted({*self.fire_off, *extra_off})
+            self._save(urgent=True)
             await self._switch(SERVICE_TURN_OFF, extra_off)
         if self.water.configured and self.water.is_on:
-            await self.water._set(False, now)
+            await self.water.async_set(False, now)
             self.water.reason = "shed"
         await self._set_charger(0, force=True)
+
+    async def async_fire_restore(self) -> None:
+        """Etter brannalarmen: gulvvarmen og varmepumpen den slo av, på igjen."""
+        hot = {e for e, _temp in self.rotation.hot_rooms()}
+        entities = [
+            e
+            for e in self.fire_off
+            if e not in hot and e not in self.blocked_entities and not self._is_on(e)
+        ]
+        self.fire_off = []
+        self._save(urgent=True)
+        if entities:
+            await self._switch(SERVICE_TURN_ON, entities)
+            self.note_switch_on()
 
     async def _emergency(
         self,
@@ -1343,6 +1378,11 @@ class LoadController:
         self._drop_check = None
         if level <= self.level and self.allowed is not None:
             released = max(before - base, 0.0) + earlier
+            out = [e for e in self.level_shed(level) if e in self.shed_w]
+            if out and all(self._has_power_sensor(e) for e in out):
+                # Målte laster kan ikke ha frigjort mer enn de trakk: resten er
+                # noe annet i huset som slo seg av samtidig
+                released = min(released, sum(self.shed_w[e] for e in out))
             self.drop[level] = round(min(released, self.allowed * DROP_CAP))
             self.rotation.learn.track(
                 "shed",
@@ -1438,6 +1478,13 @@ class LoadController:
         if level in self.shed:
             return self.shed[level]
         return self.label_entities(level)
+
+    def _has_power_sensor(self, entity_id: str) -> bool:
+        """Har lasten egen effektsensor?"""
+        if self.water.configured and entity_id == self.water.entity_id:
+            return self.water.power_source is not None
+        heater = self.rotation.heaters.get(entity_id)
+        return heater is not None and heater.power_source is not None
 
     def _estimate(self, entity_id: str) -> float:
         """Anslått effekt for en last (W)."""
@@ -3004,7 +3051,7 @@ class LoadController:
         value = self.option(OPT_MAX_TIER)
         try:
             return None if value in (None, "", "auto") else int(value)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     @property
@@ -3013,7 +3060,7 @@ class LoadController:
         value = self.option(OPT_AUTO_MAX_TIER)
         try:
             return None if value in (None, "", "none") else int(value)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     def _tier_changed(self, status: TariffStatus) -> None:
@@ -3081,9 +3128,8 @@ class LoadController:
                 role=missing.role,
                 consequence=missing.consequence,
             )
-        # Røykvarslere uten kontakt melder enhetsvakten i TTS-soner selv
-        # (som sikkerhetsutstyr): da vises de bare her, så det ikke kommer to varsler.
-        safety = self.rotation.smoke_sensors if tts_watch_on(self.hass) else []
+        # Røykvarslere TTS-soner selv melder, er alt utelatt i health.py. De andre
+        # (ikke valgt i TTS-soner) må varsles herfra: ingen andre sier fra.
         for missing in new:
             self._send(
                 "⚠️ Sensor mangler",
@@ -3091,7 +3137,6 @@ class LoadController:
                 priority="advarsel",
                 kind="sensor",
                 group=f"sensor_{missing.entity_id}",
-                quiet=missing.entity_id in safety,
             )
         for entity_id in back:
             self._event("sensor_back", entity_id=entity_id)
@@ -3102,7 +3147,6 @@ class LoadController:
                 kind="sensor",
                 group=f"sensor_{entity_id}",
                 resolves=True,
-                quiet=entity_id in safety,
             )
         if new or back:
             self._notify()

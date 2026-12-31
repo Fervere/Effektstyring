@@ -120,7 +120,7 @@ def spot_prices(attributes: dict[str, Any]) -> list[tuple[datetime, datetime, fl
                 start = dt_util.parse_datetime(str(item["start"]))
                 end = dt_util.parse_datetime(str(item["end"]))
                 value = float(item["value"])
-            except KeyError, TypeError, ValueError:
+            except (KeyError, TypeError, ValueError):
                 continue
             if start and end:
                 out.append((dt_util.as_utc(start), dt_util.as_utc(end), value))

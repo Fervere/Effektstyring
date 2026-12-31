@@ -124,7 +124,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if key in options and options[key] not in (None, ""):
                 try:
                     options[key] = round(float(options[key]) * 100, 4)
-                except TypeError, ValueError:
+                except (TypeError, ValueError):
                     options.pop(key)
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
     if entry.version == 2 and entry.minor_version < 3:

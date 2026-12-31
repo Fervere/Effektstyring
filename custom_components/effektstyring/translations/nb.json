@@ -317,7 +317,7 @@
               "list_fixed_counts": "Av: ovner satt til «alltid på» tar ikke plass fra de andre.",
               "list_budget_w": "Ovnene slås på til summen av merkeeffekten deres når denne. Merkeeffekten læres fra effektsensoren.",
               "list_swap": "Til settpunktet: en ovn står på til den når settpunktet. Etter avvik: byttes også ut hvis en annen har mye større avvik.",
-              "list_swap_diff": "Grader mer avvik enn den varmeste som er på før den byttes ut. Minst 5 minutter på og av.",
+              "list_swap_diff": "Grader mer avvik enn den varmeste som er på før den byttes ut. Minst 10 minutter på og av.",
               "need_heat": "Grader under settpunkt før en ovn slås på.",
               "cold_limit": "Grader under settpunkt. 0 slår av varselet.",
               "warm_limit": "Grader over settpunkt. 0 slår av varselet.",
@@ -341,7 +341,7 @@
               "sleep_start": "Starten på nattvinduet.",
               "sleep_end": "Slutten på nattvinduet."
             },
-            "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 5 minutter på og av skåner termostatene."
+            "description": "Ovnene står i én liste. De med størst avvik under settpunktet slås på først, én om gangen, til grensen (effekt, antall eller begge) er nådd. Ovner over settpunktet slås av. Minst 10 minutter på og av skåner termostatene."
           },
           "limits": {
             "name": "Grenser og laststyring",

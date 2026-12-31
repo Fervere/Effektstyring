@@ -141,10 +141,10 @@ LOSS_MIN_DIFF = 3.0
 LOSS_MIN_N = 5
 # Åpen dør eller vindu (rom uten dørsensor): faller rommet mye raskere enn
 # ventet ut fra utetemperaturen (eller snittet), varsles det én gang per gang.
-OPEN_AFTER = 900  # s med nedkjøling før det vurderes
+OPEN_AFTER = 1800  # s med nedkjøling før det vurderes
 OPEN_FACTOR = 2.5  # minst så mange ganger raskere enn ventet
 OPEN_EXTRA = 1.5  # og minst så mange grader i timen mer
-OPEN_MIN_DROP = 1.0  # og falt minst så mange grader (to steg på en 0,5°-føler)
+OPEN_MIN_DROP = 1.5  # og falt minst så mange grader (tre steg på en 0,5°-føler)
 # Termostaten i ovnen blir varm når ovnen står på, og viser for høyt en stund etter.
 # Etter en kort oppvarming måles fallet fra temperaturen før ovnen startet.
 OPEN_PREHEAT_MAX = 3 * 3600  # s: oppvarming kortere enn dette regnes som kort
@@ -182,7 +182,7 @@ def find_power_sensor(hass: HomeAssistant, heater: str) -> str | None:
 def _number(value: Any) -> float | None:
     try:
         result = float(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     return result if result == result and abs(result) != float("inf") else None
 
@@ -764,6 +764,15 @@ class RotationController:
             heater.on_today += 1
             if heater.door_related(dt_util.utcnow()):
                 heater.door_on_today += 1
+        if (
+            heater is not None
+            and new is not None
+            and new.state == STATE_OFF
+            and (old is None or old.state != STATE_OFF)
+            and self.heater_list.swapping
+        ):
+            # Byttet ut, og termostaten meldte «av» først nå: neste ovn slipper å vente
+            self.heater_list.request()
 
     @callback
     def _handle_tick(self, now: datetime) -> None:
@@ -1636,7 +1645,7 @@ class RotationController:
         }
 
     def _schedule_floors(self, now: datetime) -> None:
-        if not self.floor_alt.floors:
+        if self.fire or not self.floor_alt.floors:
             return
         skip = set(self.vacation.applied)
         if self.vacation.configured and self.vacation.away_now(now):
@@ -1657,6 +1666,8 @@ class RotationController:
         self._schedule_floors(dt_util.utcnow())
 
     async def _floor_step(self, now: datetime, enabled: bool, skip: set[str]) -> None:
+        if self.fire:
+            return  # brannalarmen slo dem av: et nytt settpunkt kan slå dem på
         self.floor_alt.cold = float(self.option(OPT_FLOOR_MAX_DROP))
 
         def snap() -> list[tuple[bool, float | None]]:
@@ -2176,8 +2187,8 @@ class RotationController:
                 continue
             info.setdefault("cool_since", now.isoformat())
             cool = dt_util.parse_datetime(info["cool_since"]) or now
-            if (now - cool).total_seconds() < HOT_RESUME:
-                continue
+            if (now - cool).total_seconds() < HOT_RESUME or self.fire:
+                continue  # under brannalarm slås ingenting på
             self._hot.pop(entity_id, None)
             if heater is not None:
                 heater.hot = False
@@ -2230,6 +2241,7 @@ class RotationController:
                 speak=not self.tts_fire_alarm,
             )
             await self.load.async_restore_all()
+            await self.load.async_fire_restore()
         self.heater_list.request()
         self._save()
         self.refresh()
