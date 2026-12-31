@@ -10,7 +10,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.effektstyring.const import DOMAIN
 from custom_components.effektstyring.health import Missing, SensorHealth
 from custom_components.effektstyring.sensor import _load_level_attrs
 
