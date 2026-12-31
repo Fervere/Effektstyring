@@ -613,7 +613,7 @@
               "new_support_threshold": "Support: threshold"
             },
             "data_description": {
-              "new_rates_from": "From midnight on this date. Empty: no change.",
+              "new_rates_from": "From midnight on this date, for the grid rates and anything you enter yourself. The known government rates for 2027 apply from January 1 regardless. Empty: no change to the grid rates.",
               "new_tier_prices": "NOK per month, one more than the limits. With or without VAT as under the grid company. Empty: no change.",
               "new_grid_day": "Øre/kWh, with or without VAT as under the grid company. Empty: no change.",
               "new_grid_night": "Øre/kWh, with or without VAT as under the grid company. Empty: no change.",
@@ -637,6 +637,9 @@
           "new_rates": "New rates"
         }
       }
+    },
+    "error": {
+      "tier_prices": "The tier prices do not match the tier limits. Enter numbers separated by commas, one more price than limits."
     }
   },
   "selector": {

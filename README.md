@@ -257,7 +257,8 @@ nettselskap skriver du inn beløpene **med mva**, slik de står på nettsiden (k
 
 **Nye priser** tar over av seg selv ved midnatt den datoen og flyttes til de vanlige feltene. Forrige måned regnes
 fortsatt med de gamle. Tomme felt endrer ingenting. Satsene for 2027 er kjent på forhånd og trenger ikke fylles inn;
-nettleien bare når nettselskapet heter L-nett.
+nettleien bare når nettselskapet heter L-nett. Datoen gjelder nettleien og det du fyller inn selv: satsene fra staten
+gjelder fra 1. januar 2027 uansett, også når nettleien endres en annen dag eller datoen er tom.
 
 Spotpris-sensoren skal være den rå Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på
 **Spotpris-sensoren er totalpris**. En valgfri **Norgespris totalpris**-sensor går foran utregningen. Norgespris over

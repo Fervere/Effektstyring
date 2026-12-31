@@ -163,3 +163,158 @@ async def test_untouched_fields_are_not_stored(hass, entry):
     assert {k for k in entry.options if k in NEW_KEYS} == {"new_grid_night"}
     assert rate(entry.options, "grid_night", JAN) == 21.0
     assert rate(entry.options, "grid_day", JAN) == 34.5
+
+
+STATE_2027 = {
+    "norgespris_ex": 45.0,
+    "consumption_tax": 7.32,
+    "support_threshold": 79.0,
+}
+
+
+@pytest.mark.parametrize("name", ["Elvia", "L-nett"])
+@pytest.mark.parametrize("start", ["2027-02-01", ""])
+def test_government_rates_ignore_own_date(name, start):
+    """Egen dato for nettleien flytter eller stopper ikke satsene fra staten."""
+    options = {
+        **STORED,
+        "grid_name": name,
+        "new_rates_from": start,
+        "new_grid_day": 40.0,
+    }
+    mid = date(2027, 1, 15)
+    for key, value in STATE_2027.items():
+        assert rate(options, key, DEC) == STORED[key]
+        assert rate(options, key, mid) == value
+    assert rate(options, "grid_day", mid) == 32.0
+
+
+def test_two_changes_on_different_dates():
+    """Først staten, så nettleien. Alt er likt før og etter at feltene flyttes."""
+    options = {**STORED, "new_rates_from": "2027-02-01", "new_grid_day": 40.0}
+    jan, feb = date(2027, 1, 15), date(2027, 2, 1)
+
+    first = take_over(options, JAN)
+    assert {k: first[k] for k in STATE_2027} == STATE_2027
+    assert first["grid_day"] == 32.0
+    # L-netts satser som sto i skjemaet, blir ikke borte
+    assert shown(first)["new_grid_night"] == 19.5
+    assert shown(first)["new_rates_from"] == "2027-02-01"
+    assert take_over(first, date(2027, 1, 31)) is None
+
+    second = take_over(first, feb)
+    assert (second["grid_day"], second["grid_night"]) == (40.0, 19.5)
+    assert all(v == "" for v in shown(second).values())
+    assert take_over(second, date(2027, 6, 1)) is None
+
+    # Var Home Assistant av hele januar, gir det samme resultat
+    assert take_over(options, feb) == second
+    for state in (options, first, second):
+        for key in RATES_2027:
+            assert rate(state, key, DEC) == STORED[key]
+        assert rate(state, "norgespris_ex", jan) == 45.0
+        assert rate(state, "grid_day", jan) == 32.0
+        assert rate(state, "grid_day", feb) == 40.0
+
+
+def test_history_keeps_two_changes_in_one_month():
+    after = take_over(STORED, JAN)
+    after = take_over(
+        {**after, "new_rates_from": "2027-01-15", "new_grid_day": 50.0},
+        date(2027, 1, 15),
+    )
+    assert rate(after, "grid_day", DEC) == 32.0
+    assert rate(after, "grid_day", date(2027, 1, 10)) == 34.5
+    assert rate(after, "grid_day", date(2027, 1, 15)) == 50.0
+    assert rate(after, "norgespris_ex", DEC) == 40.0
+    for month in range(2, 9):
+        day = date(2027, month, 1)
+        after = take_over(
+            {**after, "new_rates_from": day.isoformat(), "new_grid_day": 50.0 + month},
+            day,
+        )
+    assert str(after["rates_before"]).count("'from'") == 3  # vokser ikke
+
+
+def test_own_government_rate_wins():
+    options = {**STORED, "new_norgespris_ex": 46.0}
+    assert rate(options, "norgespris_ex", JAN) == 46.0
+    options["new_rates_from"] = "2027-02-01"
+    assert rate(options, "norgespris_ex", JAN) == 45.0
+    assert rate(options, "norgespris_ex", date(2027, 2, 1)) == 46.0
+    options["new_rates_from"] = "2026-12-15"
+    assert rate(options, "norgespris_ex", DEC) == 46.0
+    assert rate(options, "norgespris_ex", JAN) == 46.0
+
+
+async def test_tier_prices_are_checked(hass, full_entry, hass_ws_client):  # noqa: F811
+    """Feil antall eller ugyldige trinnpriser stoppes før de lagres."""
+    client = await hass_ws_client(hass)
+
+    async def set_option(key, value):
+        await client.send_json_auto_id(
+            {
+                "type": "effektstyring/set_option",
+                "entry_id": full_entry.entry_id,
+                "key": key,
+                "value": value,
+            }
+        )
+        return (await client.receive_json())["success"]
+
+    for key in ("tier_prices", "new_tier_prices"):
+        assert not await set_option(key, "165,275,440")
+        assert not await set_option(key, "165,275,440,715,990,tull")
+        assert not await set_option(key, "165,275,440,715,990,-1")
+        assert await set_option(key, "165, 275, 440, 715, 990, 1265")
+    # Nye grenser først, så prisene
+    assert await set_option("tiers", "5,10")
+    assert await set_option("tier_prices", "100,200,300")
+
+
+async def test_tier_prices_are_checked_in_dialog(hass, entry):
+    current = {**DEFAULTS, **entry.options, **shown(entry.options)}
+
+    def values(**changed):
+        return {
+            name: {
+                str(k): v
+                for k in fields
+                if (v := {**current, **changed}.get(str(k))) not in (None, "")
+            }
+            for name, fields in OPTION_SECTIONS.items()
+        }
+
+    before = dict(entry.options)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], values(new_tier_prices="1,2")
+    )
+    assert result["errors"] == {"base": "tier_prices"}
+    assert dict(entry.options) == before
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], values(new_tier_prices="1,2,3,4,5,6")
+    )
+    assert result["type"] == "create_entry"
+    assert entry.options["new_tier_prices"] == "1,2,3,4,5,6"
+
+
+async def test_old_mismatch_does_not_block_dialog(hass, entry):
+    """Gammelt avvik i trinnprisene stopper ikke andre endringer."""
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "tier_prices": "1,2"}
+    )
+    current = {**DEFAULTS, **entry.options, **shown(entry.options)}
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            name: {
+                str(k): current[str(k)]
+                for k in fields
+                if current.get(str(k)) not in (None, "")
+            }
+            for name, fields in OPTION_SECTIONS.items()
+        },
+    )
+    assert result["type"] == "create_entry"

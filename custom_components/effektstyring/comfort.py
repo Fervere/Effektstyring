@@ -103,6 +103,7 @@ class ComfortController:
         self._raise: tuple[datetime, float] | None = None  # når, romtemperatur
         self._cold_since: datetime | None = None
         self._cold_warned = False
+        self._missed = False  # et tidspunkt falt under brannalarmen
         self._lowest: float | None = None  # laveste romtemperatur etter advarselen
 
     @property
@@ -127,6 +128,7 @@ class ComfortController:
             "expected": self.expected,
             "cold_warned": self._cold_warned,
             "lowest": self._lowest,
+            "missed": self._missed,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -139,6 +141,7 @@ class ComfortController:
         self.expected = _number(data.get("expected"))
         self._cold_warned = bool(data.get("cold_warned", False))
         self._lowest = _number(data.get("lowest"))
+        self._missed = bool(data.get("missed", False))
 
     # ------------------------------------------------------------------ plan
 
@@ -204,16 +207,33 @@ class ComfortController:
         async with self.load._lock:
             await self._apply_point(index)
 
+    async def async_fire_restore(self) -> None:
+        """Etter brannalarmen: temperaturen fra et tidspunkt som falt under den."""
+        if not self._missed or self.load.rotation.fire:
+            return
+        self._missed = False
+        hot = {e for e, _temp in self.load.rotation.hot_rooms()}
+        temp = self.scheduled_temp()
+        if temp is not None and self.entity not in hot:
+            await self._apply_temp(temp)
+
     async def _apply_point(self, index: int) -> None:
+        await self._apply_temp(float(self.option(OPT_COMFORT_TEMPS[index])))
+
+    async def _apply_temp(self, temp: float) -> None:
         if not self.entity or not self.option(OPT_COMFORT):
             return
-        temp = float(self.option(OPT_COMFORT_TEMPS[index]))
         away = self.load.rotation.vacation.applied.get(self.entity)
         if away is not None:
             # Ferien har senket den: dette gjelder når dere kommer hjem
             away["setpoint"] = temp
             self.expected = temp
             self.load.rotation._save()
+            return
+        if self.load.rotation.fire:
+            # Et nytt settpunkt kan starte pumpen igjen: vent til alarmen er over
+            self._missed = True
+            self.load._save(urgent=True)
             return
         if self.entity in self.lowered:
             deg = float(self.option(OPT_SETBACK_DEG))
@@ -319,7 +339,9 @@ class ComfortController:
         Enheter som er av eller utilgjengelige (settpunktet skjules) prøves igjen
         senere. De slippes først når verdien er kjent og noen andre har endret den.
         """
-        restored = []
+        restored: list[str] = []
+        if self.load.rotation.fire:
+            return restored  # står som senket, og settes tilbake etter alarmen
         for entity_id, lowered in list(self.lowered.items()):
             current = self._current(entity_id)
             if current is None:
@@ -455,6 +477,9 @@ class ComfortController:
     @callback
     def _check_heating(self, _now: datetime) -> None:
         """Advarsel når rommet er for kaldt og ikke blir varmere."""
+        if self.load.rotation.fire:
+            self._raise = self._cold_since = None  # slått av med vilje
+            return
         now = dt_util.utcnow()
         state = self.hass.states.get(self.entity) if self.entity else None
         room = self._room()

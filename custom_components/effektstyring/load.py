@@ -1314,6 +1314,8 @@ class LoadController:
         if entities:
             await self._switch(SERVICE_TURN_ON, entities)
             self.note_switch_on()
+        async with self._lock:
+            await self.comfort.async_fire_restore()
 
     async def _emergency(
         self,

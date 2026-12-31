@@ -613,7 +613,7 @@
               "new_support_threshold": "Strømstøtte: terskel"
             },
             "data_description": {
-              "new_rates_from": "Fra midnatt denne datoen. Tomt: ingen endring.",
+              "new_rates_from": "Fra midnatt denne datoen, for nettleien og det du selv fyller inn. De kjente satsene fra staten for 2027 gjelder fra 1. januar uansett. Tomt: ingen endring av nettleien.",
               "new_tier_prices": "Kr per måned, én mer enn trinngrensene. Med eller uten mva som under Nettselskap. Tomt: ingen endring.",
               "new_grid_day": "Øre/kWh, med eller uten mva som under Nettselskap. Tomt: ingen endring.",
               "new_grid_night": "Øre/kWh, med eller uten mva som under Nettselskap. Tomt: ingen endring.",
@@ -637,6 +637,9 @@
           "new_rates": "Nye priser"
         }
       }
+    },
+    "error": {
+      "tier_prices": "Trinnprisene passer ikke med trinngrensene. Skriv tall med komma mellom, én pris mer enn grensene."
     }
   },
   "selector": {
