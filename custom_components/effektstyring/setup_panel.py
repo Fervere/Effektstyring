@@ -175,16 +175,24 @@ def _devices(hass: HomeAssistant, config: dict[str, Any]) -> list[tuple[str, str
     """Enhetene feltet kan velge: fra en integrasjon, eller med effektsensor."""
     registry = dr.async_get(hass)
     if integration := config.get("integration"):
-        wanted = {e.entry_id for e in hass.config_entries.async_entries(integration)}
-        found = [d for d in registry.devices.values() if d.config_entries & wanted]
+        seen: dict[str, dr.DeviceEntry] = {}
+        for entry in hass.config_entries.async_entries(integration):
+            for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+                seen[device.id] = device
+        found = list(seen.values())
     else:
         ids = {
             e.device_id
             for e in er.async_get(hass).entities.values()
-            if e.domain == "sensor"
+            if e.device_id
+            and e.domain == "sensor"
             and "power" in (e.device_class, e.original_device_class)
         }
-        found = [d for d in registry.devices.values() if d.id in ids]
+        found = [
+            d
+            for device_id in ids
+            if (d := registry.async_get(device_id)) is not None
+        ]
     return [
         (d.id, d.name_by_user or d.name or d.id)
         for d in found

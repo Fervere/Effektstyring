@@ -85,7 +85,6 @@ from .const import (
     OPT_MARKUP,
     OPT_NORGES_CAP,
     OPT_NORGES_EX,
-    OPT_NORGESPRIS,
     OPT_SPOT_INCL_VAT,
     OPT_SPOT_TOTAL,
     OPT_SUPPLIER_MONTHLY,
@@ -118,6 +117,7 @@ from .night_temp import PHASE_NIGHT, night_plan, wanted_phase
 from .notify import tts_fire_sensors
 from .pacer import Pacer
 from .prices import Price, PriceSettings, PricesNow, price, prices_now, support
+from .rates import local_day, rate, take_over
 from .tariff import parse_numbers
 from .vacation import Vacation, is_heat_pump
 from .ventilation import Ventilation
@@ -141,10 +141,10 @@ LOSS_MIN_DIFF = 3.0
 LOSS_MIN_N = 5
 # Åpen dør eller vindu (rom uten dørsensor): faller rommet mye raskere enn
 # ventet ut fra utetemperaturen (eller snittet), varsles det én gang per gang.
-OPEN_AFTER = 900  # s med nedkjøling før det vurderes
+OPEN_AFTER = 1800  # s med nedkjøling før det vurderes
 OPEN_FACTOR = 2.5  # minst så mange ganger raskere enn ventet
 OPEN_EXTRA = 1.5  # og minst så mange grader i timen mer
-OPEN_MIN_DROP = 1.0  # og falt minst så mange grader (to steg på en 0,5°-føler)
+OPEN_MIN_DROP = 1.5  # og falt minst så mange grader (tre steg på en 0,5°-føler)
 # Termostaten i ovnen blir varm når ovnen står på, og viser for høyt en stund etter.
 # Etter en kort oppvarming måles fallet fra temperaturen før ovnen startet.
 OPEN_PREHEAT_MAX = 3 * 3600  # s: oppvarming kortere enn dette regnes som kort
@@ -182,7 +182,7 @@ def find_power_sensor(hass: HomeAssistant, heater: str) -> str | None:
 def _number(value: Any) -> float | None:
     try:
         result = float(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     return result if result == result and abs(result) != float("inf") else None
 
@@ -540,10 +540,11 @@ class RotationController:
         if self._smoke_unsub is not None:
             self._smoke_unsub()
             self._smoke_unsub = None
-        try:
-            await self.floor_alt.async_restore_all()
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("Kunne ikke sette gulvvarmen tilbake ved stopp")
+        if not self.fire and not self.hass.is_stopping:
+            try:
+                await self.floor_alt.async_restore_all()
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Kunne ikke sette gulvvarmen tilbake ved stopp")
         await self._store.async_save(self._as_dict())
 
     def _restore(self, data: dict[str, Any]) -> None:
@@ -596,6 +597,9 @@ class RotationController:
         for entity_id in data.get("paused") or []:
             if entity_id in self.heaters and self.heaters[entity_id].openings:
                 self.heaters[entity_id].paused = True
+        for entity_id in data.get("open_warned") or []:
+            if entity_id in self.heaters and self.heaters[entity_id].openings:
+                self.heaters[entity_id].open_warned = True
         for entity_id, since in (data.get("open_since") or {}).items():
             heater = self.heaters.get(entity_id)
             parsed = dt_util.parse_datetime(str(since))
@@ -678,6 +682,9 @@ class RotationController:
                 h.entity_id: h.mode for h in self.heaters.values() if h.mode != "auto"
             },
             "paused": [h.entity_id for h in self.heaters.values() if h.paused],
+            "open_warned": [
+                h.entity_id for h in self.heaters.values() if h.open_warned
+            ],
             "open_since": {
                 h.entity_id: h.open_since.isoformat()
                 for h in self.heaters.values()
@@ -757,10 +764,20 @@ class RotationController:
             heater.on_today += 1
             if heater.door_related(dt_util.utcnow()):
                 heater.door_on_today += 1
+        if (
+            heater is not None
+            and new is not None
+            and new.state == STATE_OFF
+            and (old is None or old.state != STATE_OFF)
+            and self.heater_list.swapping
+        ):
+            # Byttet ut, og termostaten meldte «av» først nå: neste ovn slipper å vente
+            self.heater_list.request()
 
     @callback
     def _handle_tick(self, now: datetime) -> None:
         self._watch_smoke()
+        self._take_over_rates(now)
         self.refresh()
         if self.vacation.configured:
             self.entry.async_create_background_task(
@@ -775,7 +792,7 @@ class RotationController:
             self.entry.async_create_background_task(
                 self.hass, self.ventilation.async_step(now), f"{DOMAIN} ventilasjon"
             )
-        if self._workdays_at is None or now - self._workdays_at > timedelta(hours=6):
+        if self._workdays_at is None or now - self._workdays_at > timedelta(hours=24):
             self._workdays_at = now
             self.entry.async_create_background_task(
                 self.hass, self.async_refresh_workdays(), f"{DOMAIN} arbeidsdager"
@@ -784,6 +801,21 @@ class RotationController:
         # Sjelden nok til å skåne SD-kort
         if now.minute % 5 == 0:
             self._save()
+
+    @callback
+    def _take_over_rates(self, now: datetime) -> None:
+        """Nye satser gjelder fra i dag: flytt dem til de vanlige innstillingene.
+
+        Prisene følger datoen uansett. Dette er for at feltene skal vise det som
+        gjelder, og kunne endres igjen.
+        """
+        options = take_over(self.entry.options, local_day(now))
+        if options is None:
+            return
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
+        self._forecast = None
+        if self.load is not None:
+            self.load.rates_changed()
 
     @callback
     def _schedule_night(self, now: datetime) -> None:
@@ -1103,15 +1135,13 @@ class RotationController:
         """Spotprisen nå i kr/kWh."""
         return self._price(self.data.get(CONF_SPOT))
 
-    def price_settings(self) -> PriceSettings:
-        """Satsene fra innstillingene."""
-        o = self.option
+    def price_settings(self, now: datetime | None = None) -> PriceSettings:
+        """Satsene fra innstillingene, slik de gjelder på tidspunktet."""
         options = self.entry.options
-        if OPT_NORGES_EX not in options and OPT_NORGESPRIS in options:
-            # Eldre innstilling var med mva
-            norges = float(options[OPT_NORGESPRIS]) / (1 + float(o(OPT_VAT)) / 100)
-        else:
-            norges = float(o(OPT_NORGES_EX)) / 100
+        day = local_day(now)
+
+        def o(key: str) -> Any:
+            return rate(options, key, day)
 
         def kr(key: str) -> float:
             # Innstillingene er i øre per kWh
@@ -1123,7 +1153,7 @@ class RotationController:
         grid = vat if o(OPT_GRID_VAT) else 1.0
         return PriceSettings(
             agreement=str(o(OPT_AGREEMENT)),
-            norgespris=norges,
+            norgespris=kr(OPT_NORGES_EX),
             fixed=kr(OPT_FIXED_PRICE) / sup,
             markup=kr(OPT_MARKUP) / sup,
             grid_day=kr(OPT_GRID_DAY) / grid,
@@ -1140,7 +1170,7 @@ class RotationController:
     def prices(self, now: datetime | None = None) -> PricesNow:
         """Prisene nå, alt inkludert. Valgte sensorer går foran utregningen."""
         now = now or dt_util.utcnow()
-        settings = self.price_settings()
+        settings = self.price_settings(now)
         raw = self.spot_price
         total_spot = bool(self.option(OPT_SPOT_TOTAL))
         spot_ex = None
@@ -1179,9 +1209,10 @@ class RotationController:
         energipris, så det er nettleien (dag/natt) som skiller.
         agreement: regn med en annen avtale enn den valgte (berederens spotmodus).
         """
-        settings = self.price_settings()
+        settings = self.price_settings(start)
         if agreement is not None:
             settings.agreement = agreement
+        day = local_day(start)
         spot: list[tuple[datetime, datetime, float]] = []
         scale = 1.0
         if settings.agreement == "spot":
@@ -1204,6 +1235,12 @@ class RotationController:
             boundary = moment.replace(second=0, microsecond=0) + timedelta(
                 minutes=15 - moment.minute % 15
             )
+            if local_day(moment) != day:
+                # Nye satser kan gjelde fra midnatt
+                day = local_day(moment)
+                settings = self.price_settings(moment)
+                if agreement is not None:
+                    settings.agreement = agreement
             night = self.load.is_cheap_hour(moment) if self.load is not None else False
             if settings.agreement == "spot":
                 while i < len(spot) and spot[i][1] <= moment:
@@ -1629,7 +1666,7 @@ class RotationController:
         }
 
     def _schedule_floors(self, now: datetime) -> None:
-        if not self.floor_alt.floors:
+        if self.fire or not self.floor_alt.floors:
             return
         skip = set(self.vacation.applied)
         if self.vacation.configured and self.vacation.away_now(now):
@@ -1650,6 +1687,8 @@ class RotationController:
         self._schedule_floors(dt_util.utcnow())
 
     async def _floor_step(self, now: datetime, enabled: bool, skip: set[str]) -> None:
+        if self.fire:
+            return  # brannalarmen slo dem av: et nytt settpunkt kan slå dem på
         self.floor_alt.cold = float(self.option(OPT_FLOOR_MAX_DROP))
 
         def snap() -> list[tuple[bool, float | None]]:
@@ -1695,7 +1734,7 @@ class RotationController:
         """God tid for å bruke strøm nå: billig nettleie og plass i timen."""
         now = now or dt_util.utcnow()
         p = self.prices(now)
-        settings = self.price_settings()
+        settings = self.price_settings(now)
         cheap_grid = p.night and settings.grid_night < settings.grid_day
         load = self.load
         status = load.tariff_status(now) if load is not None else None
@@ -1813,6 +1852,7 @@ class RotationController:
                     "⚠️ Effekt og måler er uenige",
                     f"{current}: effektsensoren ga {est:.1f} kWh, måleren {met:.1f} kWh "
                     f"({share * 100:.0f} % avvik). Sjekk husets effektsensor.",
+                    priority="advarsel",
                     kind="sensor",
                     group="meter_deviation",
                 )
@@ -1836,6 +1876,7 @@ class RotationController:
                 f"Målerens kWh-teller har ikke endret seg siden "
                 f"{dt_util.as_local(self.energy.meter_at):%H:%M}. Kapasitetsleddet bruker "
                 "estimater til den er tilbake.",
+                priority="advarsel",
                 kind="sensor",
                 group="meter_counter",
             )
@@ -1843,6 +1884,7 @@ class RotationController:
             self.load._send(
                 "✅ Måleren er tilbake",
                 "Målerens kWh-teller oppdaterer seg igjen.",
+                priority="info",
                 kind="sensor",
                 group="meter_counter",
                 resolves=True,
@@ -1966,9 +2008,11 @@ class RotationController:
                         "🚪 Dør eller vindu åpent",
                         f"{', '.join(self._where(e) for e in opened)} har stått åpent i "
                         f"{seconds / 60:.0f} minutter ({name}).",
+                        priority="info",
                         kind="door",
                         group=f"door_{heater.entity_id}",
                     )
+                    self._save()
                 return
             if not heater.paused and seconds >= OPEN_PAUSE:
                 heater.paused = True
@@ -1991,9 +2035,11 @@ class RotationController:
                     "🚪 Dør eller vindu åpent",
                     f"{', '.join(self._where(e) for e in opened)} har stått åpent i "
                     f"{seconds / 60:.0f} minutter. {name} står av til det lukkes.",
+                    priority="info",
                     kind="door",
                     group=f"door_{heater.entity_id}",
                 )
+                self._save()
             return
         if heater.open_since is not None:
             heater.last_closed = now
@@ -2004,10 +2050,12 @@ class RotationController:
                 self.load._send(
                     "✅ Lukket",
                     f"Døren ved {name} er lukket.",
+                    priority="info",
                     kind="door",
                     group=f"door_{heater.entity_id}",
                     resolves=True,
                 )
+            self._save()
         if heater.paused:
             heater.closed_since = heater.closed_since or now
             if (now - heater.closed_since).total_seconds() >= CLOSED_RESUME:
@@ -2017,6 +2065,7 @@ class RotationController:
                     self.load._send(
                         "✅ Lukket",
                         f"{name} styres som vanlig igjen.",
+                        priority="info",
                         kind="door",
                         group=f"door_{heater.entity_id}",
                         resolves=True,
@@ -2026,6 +2075,7 @@ class RotationController:
                     heater.entity_id, True, f"{name}: lukket, styres igjen", "heater_on"
                 )
                 self.heater_list.request()
+                self._save()
 
     # ------------------------------------------------------------------ brann
 
@@ -2132,12 +2182,12 @@ class RotationController:
                     heater.hot = True
                     self.heater_list.request()
                 else:
-                    await self.hass.services.async_call(
-                        "climate",
-                        "turn_off",
-                        {ATTR_ENTITY_ID: entity_id},
-                        blocking=False,
-                    )
+                    try:
+                        await self._climate(entity_id, "turn_off", urgent=True)
+                    except Exception as err:  # noqa: BLE001 - tredjeparts integrasjoner
+                        _LOGGER.warning(
+                            "Kunne ikke slå av %s ved brannfare: %s", entity_id, err
+                        )
                 if self.load is not None:
                     self.load._event("hot", entity_id=entity_id, temp=temp)
                     self.load._send(
@@ -2158,16 +2208,19 @@ class RotationController:
                 continue
             info.setdefault("cool_since", now.isoformat())
             cool = dt_util.parse_datetime(info["cool_since"]) or now
-            if (now - cool).total_seconds() < HOT_RESUME:
-                continue
+            if (now - cool).total_seconds() < HOT_RESUME or self.fire:
+                continue  # under brannalarm slås ingenting på
             self._hot.pop(entity_id, None)
             if heater is not None:
                 heater.hot = False
                 self.heater_list.request()
             else:
-                await self.hass.services.async_call(
-                    "climate", "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=False
-                )
+                try:
+                    await self._climate(entity_id, "turn_on")
+                except Exception as err:  # noqa: BLE001 - tredjeparts integrasjoner
+                    _LOGGER.warning(
+                        "Kunne ikke slå på %s etter brannfare: %s", entity_id, err
+                    )
             if self.load is not None:
                 self.load._send(
                     "✅ Normal temperatur",
@@ -2209,6 +2262,7 @@ class RotationController:
                 speak=not self.tts_fire_alarm,
             )
             await self.load.async_restore_all()
+            await self.load.async_fire_restore()
         self.heater_list.request()
         self._save()
         self.refresh()
@@ -2554,6 +2608,7 @@ class RotationController:
             f"🚪 {name}: dør eller vindu åpent?",
             f"{name} har falt {num(drop)}° på {round(seconds / 60)} min "
             f"({num(rate)}°/t). Vanlig er {num(expected)}°/t{out}.",
+            priority="info",
             kind="door",
             group=f"open_suspect:{heater.entity_id}",
         )
@@ -2746,7 +2801,17 @@ class RotationController:
                         heater.lowered = True
                     else:
                         await self._climate(entity_id, "turn_off", hard)
-                        await self._set_temp(heater, heater.normal, hard)
+                        if not (hard and self.fire):
+                            try:
+                                await self._set_temp(heater, heater.normal, hard)
+                            except Exception as err:  # noqa: BLE001
+                                if not hard:
+                                    raise
+                                _LOGGER.debug(
+                                    "Settpunkt på %s etter av feilet: %s",
+                                    entity_id,
+                                    err,
+                                )
                         heater.lowered = False
                     return None
                 await self.pacer.wait(hard)

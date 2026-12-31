@@ -8,6 +8,7 @@ og mindre hvis månedens topper gjør at snittet ellers ville gått over.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 from homeassistant.util import dt as dt_util
 
@@ -56,9 +57,9 @@ def _top3_average(peaks: list[float]) -> float:
 
 
 def tier_of(value: float, tiers: list[float]) -> int:
-    """Trinnindeks for et snitt."""
+    """Trinnindeks for et snitt. Grensen selv hører til trinnet over («fra og med»)."""
     for index, limit in enumerate(tiers):
-        if value <= limit:
+        if value < limit:
             return index
     return len(tiers)
 
@@ -119,17 +120,17 @@ def evaluate(
         limit = tiers[target]
 
         def fits(hour: float) -> bool:
-            return _top3_average([*others, max(current, hour)]) <= limit
+            return _top3_average([*others, max(current, hour)]) < limit
 
         low, high = 0.0, limit
         if not fits(high):
             for _ in range(40):
                 mid = (low + high) / 2
                 low, high = (mid, high) if fits(mid) else (low, mid)
-            allows = low
+            # Nedover: avrundet opp ville timen havnet på grensen, altså i neste trinn
+            allows = math.floor(low * 100) / 100
         else:
             allows = high  # aldri over grensen for én time
-    allows = round(allows, 2)
 
     known = [*others, current] if current > 0 else others
     likely_avg = sum(known) / len(known) if 0 < len(known) < 3 else average
@@ -174,12 +175,14 @@ def evaluate(
     )
 
 
-def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:
-    """Høyeste time per døgn fra timesstatistikk for effekt (snitt i W).
+def peaks_with_hours_from_statistics(
+    rows: list[dict], month: str
+) -> dict[str, tuple[float, int]]:
+    """Høyeste time (kWh, lokal klokketime) per døgn fra timesstatistikk for effekt.
 
     Snittet av effekten i en time er det samme som kWh den timen (W / 1000).
     """
-    peaks: dict[str, float] = {}
+    peaks: dict[str, tuple[float, int]] = {}
     for row in rows:
         mean = row.get("mean")
         start = row.get("start")
@@ -190,9 +193,20 @@ def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:
             if isinstance(start, (int, float))
             else start
         )
-        day = dt_util.as_local(when).date().isoformat()
+        local = dt_util.as_local(when)
+        day = local.date().isoformat()
         if not day.startswith(month):
             continue
-        kwh = max(float(mean), 0.0) / 1000
-        peaks[day] = round(max(peaks.get(day, 0.0), kwh), 3)
+        kwh = round(max(float(mean), 0.0) / 1000, 3)
+        prev = peaks.get(day)
+        if prev is None or kwh > prev[0]:
+            peaks[day] = (kwh, local.hour)
     return peaks
+
+
+def peaks_from_statistics(rows: list[dict], month: str) -> dict[str, float]:
+    """Høyeste time per døgn fra timesstatistikk for effekt (snitt i W)."""
+    return {
+        day: kwh
+        for day, (kwh, _hour) in peaks_with_hours_from_statistics(rows, month).items()
+    }

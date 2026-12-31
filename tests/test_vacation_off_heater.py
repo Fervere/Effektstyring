@@ -62,7 +62,8 @@ async def test_off_heater_gets_normal_temperature_back(
 ):
     """Av ved hjemkomst: den vanlige temperaturen gjelder, og sendes når den slås på."""
     freezer.move_to(START)
-    entry = await setup_list(hass, calls)
+    # Plass til alle: ellers tar de andre plassen mens badet står av i minst 10 min
+    entry = await setup_list(hass, calls, list_budget_w=4000)
     c = entry.runtime_data
     set_heater(hass, "climate.bad", "heat", current=22.0, target=21.0)
     c.vacation.start_now()
@@ -74,7 +75,7 @@ async def test_off_heater_gets_normal_temperature_back(
     assert "climate.bad" not in c.vacation.applied
     assert c.heaters["climate.bad"].setpoint == 21.0
     set_heater(hass, "climate.bad", "off", current=16.0, target=16.0)
-    await run(hass, freezer, entry, 5)
+    await run(hass, freezer, entry, 10)
     assert hass.states.get("climate.bad").state != "off"
     assert target(hass, "climate.bad") == 21.0
 

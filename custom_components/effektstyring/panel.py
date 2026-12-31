@@ -69,6 +69,7 @@ from .load import EMERGENCY_FACTOR, FUSE_EMERGENCY_HOLD
 from .night_temp import parse_clock
 from .notify import receiver_name, tts_available, tts_receivers
 from .prices import as_info
+from .rates import shown as new_rates
 from .setup_panel import apply as apply_setup
 from .setup_panel import describe as describe_setup
 from .tariff import parse_numbers
@@ -194,6 +195,8 @@ def _field(key: str, field: Any, entry: Any = None) -> dict[str, Any]:
         return {"key": key, "type": "boolean"}
     if isinstance(field, selector.TimeSelector):
         return {"key": key, "type": "time"}
+    if isinstance(field, selector.DateSelector):
+        return {"key": key, "type": "date"}
     if key == OPT_SLEEP_HEATERS and entry is not None:
         c = entry.runtime_data
         heaters = list(c.heaters)
@@ -242,6 +245,7 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "tariff": bool(c.house_source),
         "price": bool(c.house_source),
         "supplier": bool(c.house_source),
+        "new_rates": bool(c.house_source),
         "car": bool(load.charger),
         "water": load.water.configured,
         "comfort": load.comfort.configured,
@@ -264,7 +268,7 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
                 continue
             items.append(_field(key, field, entry))
         sections.append({"name": name, "fields": items})
-    current = {**DEFAULTS, **entry.options}
+    current = {**DEFAULTS, **entry.options, **new_rates(entry.options)}
     values = {f["key"]: current.get(f["key"]) for s in sections for f in s["fields"]}
     chosen = [n for k in NOTIFY_LISTS for n in _notify_list(values.get(k))]
     receivers = [*tts_receivers(hass), *(n for n in chosen if n)]
@@ -1482,18 +1486,16 @@ def ws_heater_control(
             entry.runtime_data.async_set_day(entity_id, msg["day"]),
             f"{DOMAIN} dagtemperatur",
         )
-        if len(msg) <= 5:
-            connection.send_result(msg["id"], {})
-            return
     if "normal" in msg:
         entry.async_create_background_task(
             hass,
             entry.runtime_data.async_set_normal(entity_id, msg["normal"]),
             f"{DOMAIN} settpunkt",
         )
-        if len(msg) <= 5:  # bare temperaturen: ingen endring i styringen
-            connection.send_result(msg["id"], {})
-            return
+    if not msg.keys() - {"id", "type", "entry_id", "entity_id", "day", "normal"}:
+        # Bare temperaturer: ingen endring i styringen
+        connection.send_result(msg["id"], {})
+        return
     sensor = msg.get("sensor", ...)
     if sensor not in (..., None, "") and hass.states.get(sensor) is None:
         connection.send_error(msg["id"], "not_found", "Fant ikke sensoren")

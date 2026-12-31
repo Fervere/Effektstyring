@@ -251,7 +251,7 @@ class Vacation:
             return None
         try:
             return float(state.attributes.get("current_temperature"))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     def _reported(self, entity_id: str) -> float | None:
@@ -262,7 +262,7 @@ class Vacation:
         for attr in ("temperature", "target_temp_low"):
             try:
                 return float(state.attributes.get(attr))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
         return None
 
@@ -294,7 +294,7 @@ class Vacation:
         state = self.rotation.hass.states.get(entity_id)
         try:
             return max(temp, float(state.attributes["min_temp"]))
-        except AttributeError, KeyError, TypeError, ValueError:
+        except (AttributeError, KeyError, TypeError, ValueError):
             return temp
 
     def away_setpoint(self, entity_id: str, reported: float) -> float:
@@ -434,7 +434,7 @@ class Vacation:
                 continue
             uid = f"{summary}|{event.get('start')}"
             found[uid] = (summary, *span)
-        changed = False
+        changed = self._follow_renamed(found)
         keep: list[Trip] = []
         for trip in self.trips:
             if trip.source != "calendar" or trip.done:
@@ -463,6 +463,37 @@ class Vacation:
         self.trips = sorted(keep, key=lambda t: t.start)
         if changed:
             self.rotation._save()
+
+    def _follow_renamed(
+        self, found: dict[str, tuple[str, datetime, datetime]]
+    ) -> bool:
+        """Hendelser som har fått nytt navn: samme tur, ikke en ny.
+
+        Navnet er en del av uid-en, så uten dette ga et nytt navn på en
+        pågående hendelse en tur til. Gjenkjennes på starten, og bare når det
+        er én tur og én hendelse å velge mellom.
+        """
+        known = {t.uid for t in self.trips if t.uid}
+        lost = [
+            t
+            for t in self.trips
+            if t.source == "calendar" and t.uid and t.uid not in found
+        ]
+        changed = False
+        for uid in [u for u in found if u not in known]:
+            name = found[uid][0]
+            start = uid.rpartition("|")[2]
+            # Også avsluttede turer: et nytt navn skal ikke senke varmen på nytt
+            same = [t for t in lost if (t.uid or "").rpartition("|")[2] == start]
+            rivals = [
+                u for u in found if u not in known and u.rpartition("|")[2] == start
+            ]
+            if len(same) != 1 or len(rivals) != 1:
+                continue
+            same[0].uid, same[0].name = uid, name
+            lost.remove(same[0])
+            changed = True
+        return changed
 
     def _event_span(self, event: dict[str, Any]) -> tuple[datetime, datetime] | None:
         start_raw, end_raw = str(event.get("start") or ""), str(event.get("end") or "")
@@ -610,7 +641,8 @@ class Vacation:
 
     async def async_step(self, now: datetime) -> None:
         """Hvert minutt."""
-        if self._busy or not self.configured:
+        # Under brannalarm slås ingenting på: turen følges opp etter gjenoppretting
+        if self._busy or not self.configured or self.rotation.fire:
             return
         self._busy = True
         try:
@@ -906,6 +938,7 @@ class Vacation:
             self.rotation.load._send(
                 "🏠 Hjemme",
                 f"{trip.name}: noen er hjemme, ferien er avsluttet og varmen satt tilbake.",
+                priority="info",
                 group="homeward",
                 receivers=self.option(OPT_VAC_NOTIFY),
             )
@@ -986,6 +1019,7 @@ class Vacation:
             "🏠 På vei hjem?",
             f"{trip.name}: dere er {km:.0f} km unna og nærmer dere, så varmen skrus på. "
             "Snur dere, senkes den igjen.",
+            priority="info",
             group="homeward",
             receivers=self.option(OPT_VAC_NOTIFY),
             speak=False,

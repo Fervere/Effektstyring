@@ -48,6 +48,23 @@ def _tariff_attrs(load: LoadController) -> dict[str, Any]:
     }
 
 
+def _load_level_attrs(load: LoadController) -> dict[str, Any]:
+    by_kind = {
+        kind: load.label_entities(idx)
+        for idx, kind in enumerate(load.order, start=1)
+    }
+    return {
+        "blocked": sorted(load.blocked_entities),
+        "order": list(load.order),
+        "water": by_kind.get("water", []),
+        "low": by_kind.get("low", []),
+        "medium": by_kind.get("medium", []),
+        "released_w": dict(load.drop),
+        "shed_w": dict(load.shed_w),
+        "next_out": load.shed_queue()[:8],
+    }
+
+
 @dataclass(frozen=True, kw_only=True)
 class RotationSensorDescription(SensorEntityDescription):
     """Beskrivelse med verdifunksjon."""
@@ -503,14 +520,7 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
             translation_key="load_level",
             state_class=SensorStateClass.MEASUREMENT,
             value=lambda load: load.level,
-            attributes=lambda load: {
-                "blocked": sorted(load.blocked_entities),
-                "low": load.label_entities(1),
-                "medium": load.label_entities(2),
-                "released_w": dict(load.drop),
-                "shed_w": dict(load.shed_w),
-                "next_out": load.shed_queue()[:8],
-            },
+            attributes=_load_level_attrs,
         ),
     ]
     if load.rotation.house_source:
@@ -543,7 +553,8 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 key="capacity_cost",
                 object_id="kapasitetsledd_kostnad",
                 translation_key="capacity_cost",
-                native_unit_of_measurement="kr",
+                device_class=SensorDeviceClass.MONETARY,
+                native_unit_of_measurement="NOK",
                 value=lambda load: (s := load.tariff_status()) and s.cost,
             ),
             LoadSensorDescription(
@@ -692,7 +703,8 @@ def _load_descriptions(load: LoadController) -> list[LoadSensorDescription]:
                 key="charge_cost",
                 object_id="lading_kostnad",
                 translation_key="charge_cost",
-                native_unit_of_measurement="kr",
+                device_class=SensorDeviceClass.MONETARY,
+                native_unit_of_measurement="NOK",
                 suggested_display_precision=0,
                 value=lambda load: load.charge_cost,
                 attributes=lambda load: {"price": load.price},

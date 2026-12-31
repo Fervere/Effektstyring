@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON, STATE_OFF, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
@@ -14,6 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_HEATERS,
+    CONF_WATER_HEATER,
     DOMAIN,
     LEGACY_DATA,
     LEGACY_NOTIFY_OPTIONS,
@@ -36,6 +39,8 @@ from .panel import (
     async_setup_websocket,
 )
 from .repairs import async_check_heater_power, async_remove_issues
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -70,8 +75,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except Exception:
         # Ikke la styringen gå videre uten entiteter
-        await controller.load.async_stop()
         await controller.async_stop()
+        await controller.load.async_stop()
         raise
     _remove_stale_entities(hass, entry)
     async_check_heater_power(hass, entry)
@@ -119,7 +124,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if key in options and options[key] not in (None, ""):
                 try:
                     options[key] = round(float(options[key]) * 100, 4)
-                except TypeError, ValueError:
+                except (TypeError, ValueError):
                     options.pop(key)
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
     if entry.version == 2 and entry.minor_version < 3:
@@ -202,21 +207,48 @@ async def _async_updated(hass: HomeAssistant, entry: RotationConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> bool:
     """Stopp styringen."""
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        water = entry.runtime_data.load.water
-        if water.configured and not hass.is_stopping and not water.is_on:
+        controller = entry.runtime_data
+        load = controller.load
+        water = load.water
+        now = dt_util.utcnow()
+        water_shed = load.water_level is not None and load.level >= load.water_level
+        if (
+            water.configured
+            and not hass.is_stopping
+            and not water.is_on
+            and not controller.fire
+            and not controller.vacation.away_now(now)
+            and not water_shed
+        ):
             # Slått av eller fjernet: berederen på, så termostaten holder vannet
-            # varmt. Ved omstart av HA står releet som det er.
-            await water._set(True, dt_util.utcnow())
-        await entry.runtime_data.load.comfort.async_cancel()
-        await entry.runtime_data.heater_list.async_stop()
-        await entry.runtime_data.load.async_stop()
-        await entry.runtime_data.async_stop()
+            # varmt. Ved omstart, brann, ferie eller utkobling står releet som det er.
+            await water.async_set(True, now)
+        controller._stopping.set()
+        if not hass.is_stopping:
+            await load.comfort.async_cancel()
+        await controller.heater_list.async_stop()
+        await controller.async_stop()
+        await load.async_stop()
         async_remove_panel_if_unused(hass)
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> None:
     """Rydd opp lagrede data."""
+    if (entity_id := entry.data.get(CONF_WATER_HEATER)) and not hass.is_stopping:
+        state = hass.states.get(entity_id)
+        if state is not None and state.state == STATE_OFF:
+            try:
+                await hass.services.async_call(
+                    entity_id.split(".", 1)[0],
+                    SERVICE_TURN_ON,
+                    {ATTR_ENTITY_ID: entity_id},
+                    blocking=True,
+                )
+            except Exception as err:  # noqa: BLE001 - tredjeparts integrasjoner
+                _LOGGER.warning(
+                    "Kunne ikke slå på bereder %s ved fjerning: %s", entity_id, err
+                )
     async_remove_issues(hass, entry.entry_id)
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.load").async_remove()

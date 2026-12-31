@@ -119,7 +119,7 @@ merkeeffekten deres når **Effektgrense for ovnene** (W). En ovn slås på når 
 | Til settpunktet er nådd | En ovn står på til den er 0,2° over settpunktet, så får den med størst avvik plassen |
 | Bytt til den med størst avvik | Som over, men en ovn byttes også ut når en annen har minst «Bytt ved avvik større enn» grader mer avvik |
 
-Hver ovn står minst 5 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Går ovnene over
+Hver ovn står minst 10 minutter på og av før den byttes, og ovner over settpunktet slås ikke på. Går ovnene over
 grensen, slås de varmeste av først. Merkeeffekten læres fra hver ovns effektsensor og huskes ved omstart, eller
 settes per ovn under Innstillinger → Ovner. Effektsensoren hentes fra samme enhet som ovnen, eller velges i
 oppsettet. Laststyringen og sikringsvernet ligger over listen og kan koble ut alt.
@@ -245,14 +245,19 @@ Integrasjonen regner ut hele prisen per kWh, som på regningen:
 
     pris = energi + påslag + energiledd + forbruksavgift + Enova − strømstøtte (alt med mva)
 
-Satsene ligger i tre seksjoner under ⚙, så de er lette å oppdatere når et selskap endrer priser. Hos strømselskap og
+Satsene ligger i egne seksjoner under ⚙, så de er lette å oppdatere når et selskap endrer priser. Hos strømselskap og
 nettselskap skriver du inn beløpene **med mva**, slik de står på nettsiden (kan slås av per seksjon). Beløp per kWh skrives i **øre** (32, ikke 0,32), månedsbeløp i kr. Ved oppdatering fra 3.14 regnes tallene du har lagt inn om automatisk.
 
 | Seksjon | Innstillinger | Standard (eksempel, endre til ditt) |
 |---|---|---|
 | **Strømselskap** | navn, avtale (Norgespris / Spotpris / Fastpris), påslag, fast beløp per måned, fastpris | Lyse: 5,90 øre/kWh og 55 kr/mnd |
 | **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2026: 32 / 17 øre/kWh, trinn 150 / 250 / 400 / 650 / 900 / 1150 kr |
-| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 40 øre/kWh og 5000 kWh; 7,13 og 1,0 øre/kWh uten mva; 25 %; 90 % over 77 øre/kWh, 5000 kWh |
+| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 2026: 40 øre/kWh og 5000 kWh; 7,13 og 1,0 øre/kWh uten mva; 25 %; 90 % over 77 øre/kWh, 5000 kWh |
+| **Nye priser** | datoen de gjelder fra, trinnpriser, energiledd, Norgespris, forbruksavgift og terskel for strømstøtte | 1. januar 2027: L-nett 34,5 / 19,5 øre/kWh og trinn 165 / 275 / 440 / 715 / 990 / 1265 kr; 45, 7,32 og 79 øre/kWh uten mva |
+
+**Nye priser** tar over av seg selv ved midnatt den datoen og flyttes til de vanlige feltene. Forrige måned regnes
+fortsatt med de gamle. Tomme felt endrer ingenting. Satsene for 2027 er kjent på forhånd og trenger ikke fylles inn;
+nettleien bare når nettselskapet heter L-nett.
 
 Spotpris-sensoren skal være den rå Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på
 **Spotpris-sensoren er totalpris**. En valgfri **Norgespris totalpris**-sensor går foran utregningen. Norgespris over
@@ -271,9 +276,8 @@ riktige. Strøm-fanen viser i dag, denne og forrige måned, hva du har spart (el
 
 | Innstilling (⚙ → Kapasitetsledd) | Standard |
 |---|---|
-| Norgespris | 0,50 kr/kWh med mva (40 øre + mva i 2025–2026) |
+| Norgespris | 0,5625 kr/kWh med mva (45 øre + mva i 2027) |
 | Tak for Norgespris per måned | 5000 kWh. Forbruk over taket koster spotpris i begge regnestykkene |
-| Legg til mva på spotprisen | Av. Slå på hvis sensoren viser pris uten mva |
 
 Med bare spotpris og fast Norgespris sammenlignes selve strømprisen. Vil du ha hele prisen, velg sensorer med alt
 inkludert (nettleiens energiledd, avgifter, påslag og strømstøtte) både for **Spotpris** og **Norgespris (valgfritt)**
@@ -360,7 +364,7 @@ brannalarm teller ikke. Ovner-kortet viser tallet (f.eks. «−0,8°/t»), og Va
 vindu, ventil eller tetting. Tallene avhenger av utetemperaturen, så sammenlign rommene med hverandre.
 
 **Dør eller vindu åpent?** For rom uten dørsensor: faller rommet minst 2,5 ganger så fort som ventet (og
-minst 1,5°/t mer, og minst 1° på et kvarter), kommer et varsel (type «dør»). Ventet fall regnes fra
+minst 1,5°/t mer, og minst 1,5° på en halvtime), kommer et varsel (type «dør»). Ventet fall regnes fra
 utetemperaturen når varmetapet er lært, ellers fra snittet. Den målingen læres ikke. Termostaten i ovnen blir
 varmet av ovnen og viser for høyt en stund etter at den slår seg av. Etter en kort oppvarming (under 3 timer)
 måles fallet derfor fra temperaturen rommet hadde før ovnen startet, så en termostat som bare kjøles ned igjen
@@ -628,7 +632,7 @@ Varsler for varmepumpen i komfortplanen (velges under *Hva som varsles*, bare pu
   endrer settpunktet i Home Assistant (manuelt eller en automasjon). Endringer med fjernkontrollen til en IR-styrt
   varmepumpe ser ikke Home Assistant.
 - **Varmepumpen varmer ikke** (advarsel): rommet er minst 0,5° under settpunktet og har steget under 0,4° på
-  20 minutter etter at planen stilte den, eller har vært så kaldt i 45 minutter. Nyttig for IR-styrte varmepumper, som
+  30 minutter etter at planen stilte den, eller har vært så kaldt i 45 minutter. Nyttig for IR-styrte varmepumper, som
   kan være av selv om Home Assistant viser at de varmer. Du får beskjed når rommet blir varmere igjen.
 
 **Nattsenk under lading:** Begynner bilen å lade etter kl. 22, senkes de valgte enhetene 2°. Temperaturen settes
@@ -650,8 +654,8 @@ Velg helst bare varmepumpen. Noen panelovner slår seg på når temperaturen end
 | Ingen måling i 30 min | Utkoblede ovner slås på igjen. Billadingen er fortsatt stoppet. |
 
 Korte topper rett over sikringen (et ovnselement som slår inn) gir ikke nødstopp: en automatsikring tåler
-1,13 × merkestrømmen i minst en time. Når strømmen går over sikringen, kommer en advarsel uten høyttaler (høyst
-hvert 10. minutt), og bare nødstoppen gir alarm. Hver periode over sikringen telles i ukestatistikken (antall,
+1,13 × merkestrømmen i minst en time. Er strømmen over sikringen i 10 sekunder, kommer en advarsel uten høyttaler (høyst
+hvert 10. minutt) og beskjed når den er under igjen. Bare nødstoppen gir alarm. Hver periode over sikringen telles i ukestatistikken (antall,
 tid til sammen, lengste og høyeste strøm) og vises på kortet **Nå**: rød ramme og tid over sikringen mens det
 pågår, ellers ukens perioder med de siste fem.
 

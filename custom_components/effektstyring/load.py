@@ -113,14 +113,15 @@ from .cooking_stats import summary_line as cooking_line
 from .cost import CostTracker
 from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
-from .notify import Notifier, tts_watch_on
+from .notify import Notifier
 from .plan_log import PlanLog
+from .rates import local_day, rate
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import (
     TariffStatus,
     evaluate,
     parse_numbers,
-    peaks_from_statistics,
+    peaks_with_hours_from_statistics,
     tier_of,
 )
 from .timeline import Timeline
@@ -161,6 +162,7 @@ FUSE_EMERGENCY_HOLD = 300  # s sammenhengende over sikringen: nødstopp
 FUSE_SPOKEN = "Sikring truet. Billading stoppet."
 SHED_SPOKEN = "Høyt strømforbruk. Noe varme er slått av."
 FUSE_GAP = 10  # s under sikringen før en periode over den regnes som slutt
+FUSE_WARN_AFTER = 10  # s over sikringen før advarselen: korte topper varsles ikke
 FUSE_WARN_EVERY = 600  # s mellom advarslene om at strømmen er over sikringen
 FUSE_LOG_SIZE = 50  # perioder over sikringen som huskes
 TICK = 10  # sekunder mellom kontroller uten nye målinger
@@ -182,6 +184,7 @@ SETTLE_MAX = 90  # s: deretter brukes målingene uansett
 START_SETTLE_MAX = 180  # s: lengste vindu der en ny start regnes med før den måles
 RAMP_DEFAULT = 60.0  # s fra start til bilen trekker det den fikk (før den har lært)
 RAMP_FOLLOW = 0.8  # andel av det forventede før bilen regnes som i gang
+RATIO_MIN_N = 5  # målinger før den lærte andelen brukes
 RATIO_MIN, RATIO_MAX = 0.3, 1.1  # andel av grensen bilen trekker
 # Bilens egen grense (satt i bilen): trekker fast minst CAP_GAP A under det den
 # har fått, i CAP_HOLD s. Over CAP_SOC % kan det være at bilen trapper ned selv.
@@ -240,6 +243,12 @@ def _straight_price(slots: list[Slot], need_kwh: float) -> float | None:
     return round(cost / energy, 3) if energy > 0 else None
 
 
+def _last_day(month: str) -> date:
+    """Siste dag i måneden («2026-12»)."""
+    first = date.fromisoformat(f"{month}-01")
+    return (first + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+
+
 def _duration(seconds: float) -> str:
     """`95` -> `1 min 35 s`, `40` -> `40 s`."""
     minutes, rest = divmod(max(int(seconds), 0), 60)
@@ -291,6 +300,8 @@ class LoadController:
         self.shed_w: dict[str, float] = {}  # anslått effekt per utkoblet last
         self._last_restore: datetime | None = None
         self.drop: dict[int, float] = {}  # målt effekt frigjort per trinn (W)
+        # Gulvvarme og varmepumpe slått av ved brannalarm: på igjen ved gjenoppretting
+        self.fire_off: list[str] = []
         self.charger_amps: int | None = None  # siste kommando, None = ukjent
         self.charger_wanted = 0
         self.charger_failed = False
@@ -433,6 +444,7 @@ class LoadController:
                 if isinstance(v, int | float)
             }
             self.drop = {int(k): v for k, v in stored.get("drop", {}).items()}
+            self.fire_off = [str(e) for e in stored.get("fire_off") or []]
             self.daily_peaks = stored.get("daily_peaks", {})
             self.peak_hours = {
                 d: int(h)
@@ -451,6 +463,7 @@ class LoadController:
             self._tier_month = stored.get("tier_month")
             self.comfort.restore(stored.get("comfort", {}))
             self.notifier.restore(stored.get("notifications", []))
+            self.health.restore(stored.get("health"))
             self.timeline.restore(stored.get("timeline", []))
             self.charge_stats.restore(stored.get("charge_stats"))
             car = stored.get("car_learn") or {}
@@ -463,7 +476,7 @@ class LoadController:
                     max(float(car.get("ratio", 1.0)), RATIO_MIN), RATIO_MAX
                 )
                 self.car_ratio_n = int(car.get("ratio_n", 0))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 pass
             self.tuner.restore(stored.get("tuning"))
             self.last_month = stored.get("last_month")
@@ -557,10 +570,15 @@ class LoadController:
     def merge_history(self, rows: list[dict], now: datetime) -> int:
         """Slå sammen statistikk med egne målinger. Gir antall døgn lagt til."""
         month = dt_util.as_local(now).strftime("%Y-%m")
-        found = peaks_from_statistics(rows, month)
+        found = peaks_with_hours_from_statistics(rows, month)
         before = {d for d in self.daily_peaks if d.startswith(month)}
-        for day, value in found.items():
-            self.daily_peaks[day] = round(max(self.daily_peaks.get(day, 0.0), value), 3)
+        for day, (value, hour) in found.items():
+            prev = self.daily_peaks.get(day, 0.0)
+            if value > prev:
+                self.daily_peaks[day] = round(value, 3)
+                self.peak_hours[day] = hour
+            elif value == prev and day not in self.peak_hours:
+                self.peak_hours[day] = hour
         added = len(set(found) - before)
         if found:
             _LOGGER.debug("Hentet %s døgn fra historikken (%s nye)", len(found), added)
@@ -601,6 +619,7 @@ class LoadController:
             "shed": {str(k): v for k, v in self.shed.items()},
             "shed_w": self.shed_w,
             "drop": {str(k): v for k, v in self.drop.items()},
+            "fire_off": self.fire_off,
             "daily_peaks": self.daily_peaks,
             "peak_hours": self.peak_hours,
             "hour_log": self.hour_log,
@@ -616,6 +635,7 @@ class LoadController:
             "tier_month": self._tier_month,
             "comfort": self.comfort.as_dict(),
             "notifications": self.notifier.as_store(),
+            "health": self.health.as_store(),
             "timeline": self.timeline.as_list(),
             "charge_stats": self.charge_stats.as_store(),
             "tuning": self.tuner.as_store(),
@@ -716,6 +736,17 @@ class LoadController:
                 resolves=True,
                 speak=False,
             )
+        elif over.get("warned"):
+            # Uten advarsel (kort topp) er det ikke noe å løse
+            self._send(
+                "✅ Under sikringen igjen",
+                f"Høyest {over['peak_a']:.1f} A i {_duration(seconds)}.",
+                priority="info",
+                kind="fuse",
+                group="fuse_over",
+                resolves=True,
+                speak=False,
+            )
 
     def _warn_fuse(self, now: datetime, amps: float) -> None:
         """Advarsel uten høyttaler: over sikringen, men ikke nødstopp (ennå)."""
@@ -725,6 +756,8 @@ class LoadController:
         ):
             return
         self._fuse_warned_at = now
+        if self.fuse_over is not None:
+            self.fuse_over["warned"] = True
         minutes = FUSE_EMERGENCY_HOLD // 60
         self._send(
             "⚠️ Over sikringen",
@@ -847,7 +880,7 @@ class LoadController:
         if line := cooking_line(cooking):
             text += f"\n{line}"
         self._event("summary", **self.stats.current)
-        self._send("📊 Ukesoppsummering", text, kind="week")
+        self._send("📊 Ukesoppsummering", text, priority="info", kind="week")
 
     @callback
     def request(self) -> None:
@@ -1008,6 +1041,7 @@ class LoadController:
                     self._send(
                         "⚠️ Effektstyring uten måling",
                         "Strømmåleren svarer ikke. Billadingen er stoppet.",
+                        priority="alarm",
                         kind="meter",
                     )
                 if self.rotation.auto("charger"):
@@ -1036,6 +1070,7 @@ class LoadController:
                     self._send(
                         "⚠️ Ovner koblet inn uten måling",
                         "Måleren har vært borte i 30 minutter. Billading er fortsatt stoppet.",
+                        priority="advarsel",
                         kind="meter",
                     )
             self._notify()
@@ -1048,6 +1083,7 @@ class LoadController:
             self._send(
                 "✅ Måling tilbake",
                 "Effektstyringen styrer igjen.",
+                priority="info",
                 kind="meter",
                 resolves=True,
             )
@@ -1081,7 +1117,7 @@ class LoadController:
             return
         # Over sikringen: bilen ned straks og ingen ventetid før neste trinn
         over_fuse = amps > self.fuse
-        if over_for is not None and over_for == 0.0:
+        if over_for is not None and over_for >= FUSE_WARN_AFTER:
             self._warn_fuse(now, amps)
 
         self._update_order()
@@ -1202,6 +1238,7 @@ class LoadController:
                     self._send(
                         "✅ Normal last",
                         f"Trinn {level} koblet inn igjen.",
+                        priority="info",
                         kind="shed",
                         resolves=self.level == 0,
                     )
@@ -1238,7 +1275,7 @@ class LoadController:
         self._save()
 
     async def _fire_stop(self, now: datetime) -> None:
-        """Brannalarm: bilen stopper, alle trinn (også berederen) ut til gjenoppretting."""
+        """Brannalarm: bilen stopper, alle trinn, gulvvarme, varmepumpe og bereder ut."""
         self._hour_disturbed = True
         self._over_since = self._under_since = self._room_since = None
         if self.charger:
@@ -1247,10 +1284,36 @@ class LoadController:
         while self.level < self.max_level:
             await self._shed_next(now, self.base or 0.0)
         await self._enforce(now)
+        extra_off = sorted(
+            {
+                e
+                for e in (*self.rotation.floors, self.comfort.entity)
+                if e and self._is_on(e)
+            }
+        )
+        if extra_off:
+            # Huskes før kallet, også over en omstart, så de kan slås på igjen
+            self.fire_off = sorted({*self.fire_off, *extra_off})
+            self._save(urgent=True)
+            await self._switch(SERVICE_TURN_OFF, extra_off)
         if self.water.configured and self.water.is_on:
-            await self.water._set(False, now)
+            await self.water.async_set(False, now)
             self.water.reason = "shed"
         await self._set_charger(0, force=True)
+
+    async def async_fire_restore(self) -> None:
+        """Etter brannalarmen: gulvvarmen og varmepumpen den slo av, på igjen."""
+        hot = {e for e, _temp in self.rotation.hot_rooms()}
+        entities = [
+            e
+            for e in self.fire_off
+            if e not in hot and e not in self.blocked_entities and not self._is_on(e)
+        ]
+        self.fire_off = []
+        self._save(urgent=True)
+        if entities:
+            await self._switch(SERVICE_TURN_ON, entities)
+            self.note_switch_on()
 
     async def _emergency(
         self,
@@ -1289,6 +1352,7 @@ class LoadController:
                 "🚨 Sikring truet",
                 f"{why} Billading stoppet og alle prioriterte laster koblet ut."
                 + (f" Størst akkurat nå: {top}." if top else ""),
+                priority="alarm",
                 kind="fuse",
                 # Fast og kort: rask å lage på mange høyttalere, og kan mellomlagres
                 spoken=FUSE_SPOKEN,
@@ -1322,6 +1386,11 @@ class LoadController:
         self._drop_check = None
         if level <= self.level and self.allowed is not None:
             released = max(before - base, 0.0) + earlier
+            out = [e for e in self.level_shed(level) if e in self.shed_w]
+            if out and all(self._has_power_sensor(e) for e in out):
+                # Målte laster kan ikke ha frigjort mer enn de trakk: resten er
+                # noe annet i huset som slo seg av samtidig
+                released = min(released, sum(self.shed_w[e] for e in out))
             self.drop[level] = round(min(released, self.allowed * DROP_CAP))
             self.rotation.learn.track(
                 "shed",
@@ -1417,6 +1486,13 @@ class LoadController:
         if level in self.shed:
             return self.shed[level]
         return self.label_entities(level)
+
+    def _has_power_sensor(self, entity_id: str) -> bool:
+        """Har lasten egen effektsensor?"""
+        if self.water.configured and entity_id == self.water.entity_id:
+            return self.water.power_source is not None
+        heater = self.rotation.heaters.get(entity_id)
+        return heater is not None and heater.power_source is not None
 
     def _estimate(self, entity_id: str) -> float:
         """Anslått effekt for en last (W)."""
@@ -2053,7 +2129,7 @@ class LoadController:
                 max(car_w / (amps * (self.voltage or NOMINAL_VOLTAGE)), RATIO_MIN),
                 RATIO_MAX,
             )
-            weight = 0.3 if self.car_ratio_n < 5 else 0.05
+            weight = 0.3 if self.car_ratio_n < RATIO_MIN_N else 0.05
             self.car_ratio += weight * (sample - self.car_ratio)
             self.car_ratio_n += 1
             self.rotation.learn.track(
@@ -2076,7 +2152,7 @@ class LoadController:
         drawn = car_w / (voltage * self.car_ratio)
         soc = self.soc
         limited = (
-            self.car_ratio_n >= 5
+            self.car_ratio_n >= RATIO_MIN_N
             and amps - drawn >= CAP_GAP
             and drawn < CAP_SHARE * amps
             and (soc is None or soc < CAP_SOC)
@@ -2173,6 +2249,17 @@ class LoadController:
             self.charge_stats.hold(now, "settle")
         return base
 
+    def _draw_ratio(self, current: int, voltage: float) -> float:
+        """Andelen av ladestrømmen bilen trekker, til timesregnestykket.
+
+        Lært, men først etter nok målinger. Trekker bilen mer enn det nå,
+        gjelder målingen, så timen aldri anslås for lavt.
+        """
+        ratio = self.car_ratio if self.car_ratio_n >= RATIO_MIN_N else 1.0
+        if current and self.car_w and not self.settling:
+            ratio = max(ratio, min(self.car_w / (current * voltage), RATIO_MAX))
+        return ratio
+
     def _hour_amps(
         self, now: datetime, base: float, voltage: float, reserve: float
     ) -> int | None:
@@ -2194,14 +2281,15 @@ class LoadController:
         if left_h < 1 / 6:
             band /= 2  # siste 10 min: strammere
         house = (self.base_avg_w if self.base_avg_w is not None else base) + reserve
+        current = self.charger_amps or 0
+        per_amp = voltage * self._draw_ratio(current, voltage)  # W bilen trekker per A
 
         def estimate(amps: float) -> float:
-            return used + (house + amps * voltage) * left_h / 1000
+            return used + (house + amps * per_amp) * left_h / 1000
 
         def best(cap: float) -> int:
-            return max(math.floor(((cap - used) * 1000 / left_h - house) / voltage), 0)
+            return max(math.floor(((cap - used) * 1000 / left_h - house) / per_amp), 0)
 
-        current = self.charger_amps or 0
         self.hour_estimate = round(estimate(current), 2)
         if left_h * 3600 < END_HOLD:
             # Siste minuttene hopper regnestykket mye (lite tid igjen å dele
@@ -2487,6 +2575,7 @@ class LoadController:
                 self._send(
                     "⚠️ Laderen svarer ikke",
                     f"Fikk ikke satt ladestrømmen til {amps} A. Prøver igjen.",
+                    priority="advarsel",
                     kind="charger",
                 )
             self.request()
@@ -2506,7 +2595,17 @@ class LoadController:
                 self.request()
             return
         self._last_fail = None
-        self.charger_failed = False
+        if self.charger_failed:
+            self.charger_failed = False
+            self._send(
+                "✅ Laderen svarer igjen",
+                "Kontakten med billaderen er tilbake.",
+                priority="info",
+                kind="charger",
+                group="charger",
+                resolves=True,
+                speak=False,
+            )
         self.charger_paused_until = None
         if amps > (current or 0):
             self._last_raise = now
@@ -2798,6 +2897,19 @@ class LoadController:
             return self.tuner.step
         return int(float(self.option(OPT_CAR_STEP)))
 
+    def rates_changed(self) -> None:
+        """Nye satser er tatt i bruk: vis det i loggen, uten å vekke noen."""
+        day = local_day()
+        self._send(
+            "💡 Nye priser gjelder",
+            f"Satsene fra {day.day}.{day.month}. er tatt i bruk. "
+            "Du finner dem under Strøm og priser.",
+            priority="info",
+            kind="month",
+            speak=False,
+            quiet=True,
+        )
+
     def _close_month(self, month: str) -> None:
         """Ny måned: ta vare på sluttresultatet for den forrige."""
         older = sorted({d[:7] for d in self.daily_peaks if d[:7] < month})
@@ -2810,7 +2922,7 @@ class LoadController:
             0.0,
             f"{last}-99",
             parse_numbers(self.option(OPT_TIERS)),
-            self.tier_prices(),
+            self.tier_prices(_last_day(last)),  # prisene som gjaldt da
         )
         top = sorted(peaks.items(), key=lambda p: p[1], reverse=True)[:3]
         self.last_month = {
@@ -2874,7 +2986,10 @@ class LoadController:
                 "Tips: " + " ".join(f"{t['title']}: {t['text']}" for t in tips)
             )
         self._send(
-            f"🗓️ Månedsrapport {month[5:7]}.{month[:4]}", " ".join(lines), kind="month"
+            f"🗓️ Månedsrapport {month[5:7]}.{month[:4]}",
+            " ".join(lines),
+            priority="info",
+            kind="month",
         )
 
     @property
@@ -2899,9 +3014,11 @@ class LoadController:
         top = self.top_peaks
         return round(sum(v for _, v in top) / len(top), 3) if top else None
 
-    def tier_prices(self) -> list[float]:
-        """Pris per kapasitetstrinn i kr/mnd med mva."""
-        prices = parse_numbers(self.option(OPT_TIER_PRICES))
+    def tier_prices(self, day: date | None = None) -> list[float]:
+        """Pris per kapasitetstrinn i kr/mnd med mva, i dag eller på en dato."""
+        prices = parse_numbers(
+            rate(self.entry.options, OPT_TIER_PRICES, day or local_day())
+        )
         if self.option(OPT_GRID_VAT):
             return prices
         vat = 1 + float(self.option(OPT_VAT)) / 100
@@ -2969,7 +3086,7 @@ class LoadController:
         value = self.option(OPT_MAX_TIER)
         try:
             return None if value in (None, "", "auto") else int(value)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     @property
@@ -2978,13 +3095,18 @@ class LoadController:
         value = self.option(OPT_AUTO_MAX_TIER)
         try:
             return None if value in (None, "", "none") else int(value)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     def _tier_changed(self, status: TariffStatus) -> None:
         self.stats.add("tier_changes")
         self._event("tier", tier=status.label, reason=status.reason)
-        self._send("📈 Nytt kapasitetstrinn", status.reason, kind="tier")
+        self._send(
+            "📈 Nytt kapasitetstrinn",
+            status.reason,
+            priority="advarsel",
+            kind="tier",
+        )
 
     def _check_tariff(self, now: datetime) -> None:
         """Varsle ved nytt trinn og når timen ligger an til å gi nytt trinn."""
@@ -3023,6 +3145,7 @@ class LoadController:
                 "⚠️ Timen gir nytt trinn",
                 f"Timen ligger an til {projected:.1f} kWh, {over:.1f} kWh over det "
                 f"den tåler. {status.reason}",
+                priority="advarsel",
                 kind="tier",
                 group="tier_hour",
             )
@@ -3040,30 +3163,29 @@ class LoadController:
                 role=missing.role,
                 consequence=missing.consequence,
             )
-        # Røykvarslere uten kontakt melder enhetsvakten i TTS-soner selv
-        # (som sikkerhetsutstyr): da vises de bare her, så det ikke kommer to varsler.
-        safety = self.rotation.smoke_sensors if tts_watch_on(self.hass) else []
-        for quiet in (False, True):
-            part = [m for m in new if (m.entity_id in safety) is quiet]
-            if part:
-                lines = "\n".join(
-                    f"{m.role} ({m.entity_id}): {m.consequence}" for m in part
-                )
-                self._send("⚠️ Sensor mangler", lines, kind="sensor", quiet=quiet)
+        # Røykvarslere TTS-soner selv melder, er alt utelatt i health.py. De andre
+        # (ikke valgt i TTS-soner) må varsles herfra: ingen andre sier fra.
+        for missing in new:
+            self._send(
+                "⚠️ Sensor mangler",
+                f"{missing.role} ({missing.entity_id}): {missing.consequence}",
+                priority="advarsel",
+                kind="sensor",
+                group=f"sensor_{missing.entity_id}",
+            )
         for entity_id in back:
             self._event("sensor_back", entity_id=entity_id)
-        for quiet in (False, True):
-            part = [e for e in back if (e in safety) is quiet]
-            if part:
-                self._send(
-                    "✅ Sensor tilbake",
-                    ", ".join(part),
-                    kind="sensor",
-                    resolves=not self.health.as_list(),
-                    quiet=quiet,
-                )
+            self._send(
+                "✅ Sensor tilbake",
+                entity_id,
+                priority="info",
+                kind="sensor",
+                group=f"sensor_{entity_id}",
+                resolves=True,
+            )
         if new or back:
             self._notify()
+            self._save(urgent=True)
 
     def _count(self, now: datetime, car_w: float) -> None:
         """Energi til bilen, driftstid og ovner som sliter."""

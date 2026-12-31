@@ -507,7 +507,7 @@ def analyse(inp: Inputs) -> list[dict[str, Any]]:
             continue
         try:
             out.extend(rule(inp))
-        except KeyError, TypeError, ValueError, ZeroDivisionError:
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
             continue
     if days < MIN_DAYS:
         out.append(

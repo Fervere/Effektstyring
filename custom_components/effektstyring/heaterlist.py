@@ -76,8 +76,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-MIN_ON = 300  # s minst på før den kan slås av for en annen
-MIN_OFF = 300  # s minst av før den slås på igjen
+MIN_ON = 600  # s minst på før den kan slås av for en annen
+MIN_OFF = 600  # s minst av før den slås på igjen
 ADD_EVERY = 60  # s mellom hver ovn som slås på
 WARM_ABOVE = 0.2  # ° over settpunkt: ferdig
 RELEASE_AT = 0.0  # ° avvik: gir fra seg plassen når en kald ovn venter
@@ -107,6 +107,7 @@ class HeaterList:
         self._auto_w: float | None = None
         self.boosting = False
         self._reserved: str | None = None  # byttet inn, slås på neste steg
+        self._again = False  # nytt steg med en gang (ovn byttet ut)
         self.learned_pct: float | None = None  # Lært: andel nå
         self.cold_s = 0.0  # sekunder i døgnet med mange kalde ovner
         self._learn_day: str | None = None
@@ -266,6 +267,9 @@ class HeaterList:
             "pct": self.learned_pct,
             "cold_s": round(self.cold_s),
             "window_s": round(self.window_s),
+            "window_start": self._window_start.isoformat()
+            if self._window_start
+            else None,
             "day": self._learn_day,
         }
 
@@ -277,6 +281,8 @@ class HeaterList:
         self.cold_s = float(data.get("cold_s") or 0)
         self._learn_day = data.get("day")
         self.window_s = float(data.get("window_s") or 0)
+        ws = dt_util.parse_datetime(str(data.get("window_start") or ""))
+        self._window_start = dt_util.as_utc(ws) if ws else None
 
     def _update_budget(self) -> None:
         """Automatisk grense og boost, med litt treghet så det ikke flimrer."""
@@ -500,6 +506,11 @@ class HeaterList:
             return
         self._task = r.entry.async_create_task(r.hass, self._run(), f"{DOMAIN} liste")
 
+    @property
+    def swapping(self) -> bool:
+        """En ovn er byttet ut, og den som får plassen er ikke slått på ennå."""
+        return self._reserved is not None
+
     async def async_stop(self) -> None:
         """Vent på pågående vurdering."""
         if self._task is not None and not self._task.done():
@@ -508,13 +519,20 @@ class HeaterList:
     async def _run(self) -> None:
         try:
             await self.step()
+            if self._again:
+                # request() herfra ville ikke gjort noe: denne oppgaven kjører ennå
+                self._again = False
+                await self.step()
         except Exception:
             _LOGGER.exception("Listestyringen av ovnene feilet")
 
     async def step(self) -> None:
         """Ett steg: ta ut ferdige, hold grensen, bytt, legg til én."""
         r = self.rotation
-        if r._lock.locked() or r._stopping.is_set():
+        if r._stopping.is_set():
+            return
+        urgent = r.fire or any(h.hot for h in r.heaters.values())
+        if r._lock.locked() and not urgent:
             return
         now = dt_util.utcnow()
         if r.fire:
@@ -523,7 +541,8 @@ class HeaterList:
             if burning:
                 await self._set(burning, False, now, "brannalarm", hard=True)
             return
-        # Brannfare i et rom: ovnen der av, også når automatikken er av
+        # Brannfare i et rom: ovnen der av, også når automatikken er av.
+        # En ovn som ikke lar seg slå av skal ikke stoppe resten av huset.
         hot = [
             h.entity_id
             for h in r.heaters.values()
@@ -531,10 +550,11 @@ class HeaterList:
         ]
         if hot:
             await self._set(hot, False, now, "brannfare", hard=True)
-            return
         if not r.auto("heaters"):
             return
         blocked = r.load.blocked_entities if r.load is not None else set()
+        if hot:
+            blocked = blocked | set(hot)
         heaters = r.heaters
         on = [heaters[e] for e in self.on if e not in blocked]
 
@@ -573,7 +593,8 @@ class HeaterList:
         ]
         if wrong_on:
             await self._set(wrong_on, True, now, "alltid på")
-            return
+            if any(self.is_on(e) for e in wrong_on):
+                return
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
         if not r.cooking.active:
@@ -758,6 +779,9 @@ class HeaterList:
                     f"byttet med {r.load.name(cold.entity_id) if r.load else cold.entity_id}",
                 )
                 self.last_action = "swap"
+                # Plassen er ledig: neste ovn på nå, ikke ved neste minutt-tikk.
+                # Melder termostaten «av» først senere, tar controlleren det da.
+                self._again = not self.is_on(heater.entity_id)
                 return
 
     async def _set(

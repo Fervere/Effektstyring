@@ -67,7 +67,7 @@ CHANGE_SETTLE = 10  # s ro før en endring meldes (flere trykk blir ett varsel)
 # Varmer pumpen? Normal oppvarming 20 -> 23° tar rundt en halvtime
 COLD_GAP = 0.5  # så mye under settpunktet er for kaldt
 MIN_RISE = 0.4  # så mye skal rommet stige når pumpen varmer
-RAISE_CHECK = timedelta(minutes=20)  # etter at planen har stilt pumpen
+RAISE_CHECK = timedelta(minutes=30)  # etter at planen har stilt pumpen
 COLD_CHECK = timedelta(minutes=45)  # ellers
 HEAT_STATES = ("heat", "heat_cool", "auto")
 
@@ -125,6 +125,8 @@ class ComfortController:
             "start_kwh": self.start_kwh,
             "done_night": self.done_night,
             "expected": self.expected,
+            "cold_warned": self._cold_warned,
+            "lowest": self._lowest,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -135,6 +137,8 @@ class ComfortController:
         self.start_kwh = data.get("start_kwh", 0.0)
         self.done_night = data.get("done_night")
         self.expected = _number(data.get("expected"))
+        self._cold_warned = bool(data.get("cold_warned", False))
+        self._lowest = _number(data.get("lowest"))
 
     # ------------------------------------------------------------------ plan
 
@@ -299,6 +303,7 @@ class ComfortController:
             "🌙 Nattsenk",
             f"Bilen lader. Temperaturen er senket {deg:g}° til bilen har fått "
             f"{float(self.option(OPT_SETBACK_KWH)):g} kWh.",
+            priority="info",
             kind="comfort",
         )
 
@@ -374,7 +379,11 @@ class ComfortController:
         if state is not None and state.state == "off":
             text += " Den er slått av i Home Assistant."
         self.load._send(
-            f"🌡️ {name} satt til {_deg(temp)}", text, kind="setpoint", speak=False
+            f"🌡️ {name} satt til {_deg(temp)}",
+            text,
+            priority="info",
+            kind="setpoint",
+            speak=False,
         )
 
     def _own_change(self, state: State, temp: float) -> bool:
@@ -402,13 +411,15 @@ class ComfortController:
         else:
             self._change_from = before
         if self._own_change(new, after):
+            self._change_from = None
             return
         context = new.context
 
         @callback
         def settled(_now: datetime) -> None:
             self._change_unsub = None
-            self._tell_other(self._change_from, after, context)
+            start, self._change_from = self._change_from, None
+            self._tell_other(start, after, context)
 
         self._change_unsub = async_call_later(self.hass, CHANGE_SETTLE, settled)
 
@@ -431,6 +442,7 @@ class ComfortController:
         self.load._send(
             f"🌡️ {self.load.name(self.entity)} endret utenom Effektstyring",
             text,
+            priority="info",
             kind="setpoint",
             speak=False,
         )
@@ -467,6 +479,7 @@ class ComfortController:
                 self.load._send(
                     f"✅ {self.load.name(self.entity)} varmer igjen",
                     f"Det er {_deg(room)} i rommet, og settpunktet er {_deg(target)}.",
+                    priority="info",
                     kind="noheat",
                     resolves=True,
                     speak=False,
@@ -492,6 +505,7 @@ class ComfortController:
             f"Settpunktet er {_deg(target)}, men det er {_deg(room)} i rommet. "
             "Sjekk om varmepumpen er av. Styres den med IR, kan den være av selv om "
             "Home Assistant viser at den varmer.",
+            priority="advarsel",
             kind="noheat",
             speak=False,
         )

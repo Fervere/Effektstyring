@@ -396,14 +396,14 @@
             },
             "data_description": {
               "grid_name": "Shown on the Cost tab.",
-              "grid_day": "Øre/kWh weekdays 06–22, from the grid company's price list (L-nett 2026: 32 with VAT).",
-              "grid_night": "Øre/kWh 22–06, weekends and holidays (L-nett 2026: 17 with VAT).",
+              "grid_day": "Øre/kWh weekdays 06–22, from the grid company's price list (L-nett 2027: 34.5 with VAT).",
+              "grid_night": "Øre/kWh 22–06, weekends and holidays (L-nett 2027: 19.5 with VAT).",
               "grid_fixed_fee": "NOK per month, if the grid company has a fixed fee besides the capacity charge.",
-              "tiers": "Comma-separated, from the grid company. L-nett 2026: 2,5,10,15,20.",
-              "tier_prices": "NOK per month, one more than the limits. L-nett 2026: 150,250,400,650,900,1150.",
+              "tiers": "Comma-separated, from the grid company. L-nett 2027: 2,5,10,15,20.",
+              "tier_prices": "NOK per month, one more than the limits. L-nett 2027: 165,275,440,715,990,1265.",
               "grid_incl_vat": "On: energy charge, fixed fee and tier prices include VAT, as the grid company lists them."
             },
-            "description": "Energy charge, fixed fee and capacity charge. The default is an example (L-nett 2026, with VAT); change to your grid company."
+            "description": "Energy charge, fixed fee and capacity charge. The default is an example (L-nett, with VAT); change to your grid company."
           },
           "car": {
             "name": "EV charging",
@@ -526,7 +526,7 @@
           },
           "price": {
             "name": "Government",
-            "description": "Norgespris, fees, VAT and support. The 2026 rates; they change at New Year. Øre without VAT, as the tax authority lists them.",
+            "description": "Norgespris, fees, VAT and support. They change at New Year: enter next year's rates under New rates. Øre without VAT, as the tax authority lists them.",
             "data": {
               "norgespris_ex": "Norgespris",
               "consumption_tax": "Consumption tax",
@@ -540,12 +540,12 @@
               "spot_is_total": "The spot sensor is the total price"
             },
             "data_description": {
-              "norgespris_ex": "Øre/kWh without VAT. 40 in 2025–2026 (50 with VAT).",
-              "consumption_tax": "Øre/kWh without VAT. 7.13 in 2026 (all year).",
+              "norgespris_ex": "Øre/kWh without VAT. 45 in 2027 (56.25 with VAT).",
+              "consumption_tax": "Øre/kWh without VAT. 7.32 in 2027.",
               "enova_tax": "Øre/kWh without VAT. 1.0.",
               "vat_percent": "25 %, or 0 % in the incentive zone in Nord-Troms and Finnmark.",
-              "support_threshold": "Øre/kWh without VAT. Spot price only, per hour. 77 in 2026.",
-              "support_share": "The share of the spot price above the threshold that is covered. 90 % in 2026.",
+              "support_threshold": "Øre/kWh without VAT. Spot price only, per hour. 79 in 2027.",
+              "support_share": "The share of the spot price above the threshold that is covered. 90 % in 2027.",
               "support_cap": "kWh per month with support.",
               "norgespris_cap": "Use above the cap costs the spot price without support. 5000 kWh for homes, 1000 for cabins.",
               "spot_incl_vat": "Nord Pool from HACS usually shows without VAT. Turn on if yours includes VAT.",
@@ -554,7 +554,7 @@
           },
           "supplier": {
             "name": "Electricity supplier",
-            "description": "The agreement and markup. The default is an example (Lyse, Norgespris 2026); change to yours.",
+            "description": "The agreement and markup. The default is an example (Lyse, Norgespris); change to yours.",
             "data": {
               "supplier_name": "Name",
               "price_agreement": "Electricity agreement",
@@ -599,6 +599,28 @@
               "vacation_pump_lead_h": "How long the heat pump starts before the heaters in the rooms it reaches (chosen on the Vacation tab). 0: no head start.",
               "vacation_notify_to": "Phones and cars that get the notification. None chosen: those that get info notifications."
             }
+          },
+          "new_rates": {
+            "name": "New rates",
+            "description": "Rates that apply from a date, e.g. at New Year. They take over by themselves at midnight and move to the fields above. The previous month still uses the old ones. Government rates are filled in when known, and the grid rates too if you have L-nett.",
+            "data": {
+              "new_rates_from": "Apply from",
+              "new_tier_prices": "Tier prices (NOK/month)",
+              "new_grid_day": "Grid energy charge, day",
+              "new_grid_night": "Grid energy charge, night and weekend",
+              "new_norgespris_ex": "Norgespris",
+              "new_consumption_tax": "Consumption tax",
+              "new_support_threshold": "Support: threshold"
+            },
+            "data_description": {
+              "new_rates_from": "From midnight on this date. Empty: no change.",
+              "new_tier_prices": "NOK per month, one more than the limits. With or without VAT as under the grid company. Empty: no change.",
+              "new_grid_day": "Øre/kWh, with or without VAT as under the grid company. Empty: no change.",
+              "new_grid_night": "Øre/kWh, with or without VAT as under the grid company. Empty: no change.",
+              "new_norgespris_ex": "Øre/kWh without VAT. Empty: no change.",
+              "new_consumption_tax": "Øre/kWh without VAT. Empty: no change.",
+              "new_support_threshold": "Øre/kWh without VAT. Empty: no change."
+            }
           }
         },
         "data": {
@@ -611,7 +633,8 @@
           "notify": "Notifications",
           "price": "Government",
           "supplier": "Electricity supplier",
-          "vacation": "Vacation"
+          "vacation": "Vacation",
+          "new_rates": "New rates"
         }
       }
     }

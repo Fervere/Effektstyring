@@ -138,6 +138,33 @@ async def test_no_raise_in_last_minutes_of_hour(hass, load_entry, easee, freezer
     assert at(57, 2.0) == 0  # starter ikke
 
 
+async def test_hour_uses_what_the_car_draws(hass, load_entry, easee, freezer):
+    """Trekker bilen 80 % av grensen, tåler timen høyere ladestrøm."""
+    load = load_entry.runtime_data.load
+    now = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    hour = load.rotation.hour
+    hour.hour_start, hour.energy = now, 0.0
+    load.hour_limit_used, load.base_avg_w = 5.0, 1000.0
+    load.charger_amps, load.settling = 10, False
+    load.car_w = 0.8 * 10 * V
+
+    def amps_now() -> int:
+        return load._hour_amps(now, 1000.0, V, 0.0)
+
+    load.car_ratio, load.car_ratio_n = 0.8, 4
+    plain = amps_now()  # for få målinger: regner med full strøm
+    assert load.hour_estimate == round(1.0 + 10 * V / 1000, 2)
+    load.car_ratio_n = 5
+    assert load._hour_amps(now, 1000.0, V, 0.0) > plain
+    assert load.hour_estimate == round(1.0 + 8 * V / 1000, 2)
+    # Trekker den mer enn lært akkurat nå, gjelder målingen
+    load.car_w = 10 * V
+    assert amps_now() == plain
+    # Etter en endring er målingen ikke til å stole på ennå
+    load.settling = True
+    assert amps_now() > plain
+
+
 async def test_possible_shown_without_plan(hass, load_entry, easee, freezer):
     """«Mulig nå» viser plassen selv når planen ikke vil lade."""
     load = load_entry.runtime_data.load

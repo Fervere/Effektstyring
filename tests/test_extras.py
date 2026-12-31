@@ -30,7 +30,7 @@ def test_parse_numbers():
 
 def test_tariff_free_up_to_third_highest():
     status = evaluate(
-        {"2026-12-01": 6, "2026-12-02": 5, "2026-12-03": 4},
+        {"2026-12-01": 6, "2026-12-02": 5, "2026-12-03": 3.9},
         0,
         "2026-12-04",
         TIERS,
@@ -38,7 +38,7 @@ def test_tariff_free_up_to_third_highest():
     )
     assert status.label == "2–5 kWh"
     assert status.cost == 290
-    assert status.hour_allows == pytest.approx(4, abs=0.01)
+    assert status.hour_allows == 3.99  # 4,00 gir snittet 5,00: neste trinn
     assert "løfter snittet over 5 kWh" in status.reason
 
 
@@ -1583,22 +1583,30 @@ async def test_fire_alarm_comes_from_tts_soner(hass, full_entry, easee, freezer)
     assert "kvittering" not in cut
 
 
+@pytest.mark.parametrize("in_tts", [True, False])
 async def test_smoke_detector_missing_is_left_to_the_device_watch(
-    hass, full_entry, freezer
+    hass, full_entry, freezer, in_tts
 ):
     c = full_entry.runtime_data
     load = c.load
     c.data["smoke_sensors"] = ["binary_sensor.royk"]
-    _tts_entry(hass, ev_pa=True)
+    _tts_entry(
+        hass, ev_pa=True, brann_sensorer=["binary_sensor.royk"] if in_tts else []
+    )
     load.health._started = dt_util.utcnow() - timedelta(hours=1)
     hass.states.async_set("binary_sensor.royk", "unavailable")
     full_entry.messages.clear()
     for _ in range(6):
         await tick(hass, freezer, 60)
-    assert state(hass, f"binary_sensor.{P}_sensoralarm") == "on"
-    # Enhetsvakten i TTS-soner melder den: ingen varsel herfra, men loggen har det
-    assert not any("Sensor mangler" in m["tittel"] for m in full_entry.messages)
-    assert any("Sensor mangler" in i["title"] for i in load.notifier.as_list())
+    told = [m for m in full_entry.messages if "Sensor mangler" in m["tittel"]]
+    if in_tts:
+        # Enhetsvakten i TTS-soner melder den: ingenting herfra
+        assert state(hass, f"binary_sensor.{P}_sensoralarm") == "off"
+        assert not told
+    else:
+        # Ikke valgt i TTS-soner: ingen andre sier fra, så varselet må gå ut
+        assert state(hass, f"binary_sensor.{P}_sensoralarm") == "on"
+        assert len(told) == 1 and "binary_sensor.royk" in told[0]["message"]
 
 
 async def test_speakers_get_only_the_title(hass, full_entry):

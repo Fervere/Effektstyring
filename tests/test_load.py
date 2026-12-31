@@ -157,6 +157,7 @@ def _capture_sends(load) -> list[dict]:
                 "title": title,
                 "priority": priority,
                 "kind": kind,
+                "group": group,
                 "speak": speak,
                 "resolves": resolves,
                 "spoken": spoken,
@@ -181,13 +182,15 @@ def _capture_sends(load) -> list[dict]:
 async def test_short_peak_over_fuse_warns_without_emergency(
     hass, load_entry, easee, freezer
 ):
-    """Bakeovnen slår inn: 50,2 A i noen sekunder er ikke nødstopp."""
+    """Bakeovnen slår inn: 50,2 A i noen sekunder gir advarsel, ikke nødstopp."""
     load = load_entry.runtime_data.load
     events = async_capture_events(hass, "effektstyring_load")
     hass.states.async_set("sensor.lader_status", "disconnected")
     await wait(hass, freezer, 10, 8000)
     sent = _capture_sends(load)
     await wait(hass, freezer, 5, 11554)  # 50,2 A
+    assert not [s for s in sent if s["title"] == "⚠️ Over sikringen"]  # venter 10 s
+    await wait(hass, freezer, 10, 11554)
     assert "emergency" not in [e.data["type"] for e in events]
     assert load.fuse_over is not None
     warn = [s for s in sent if s["title"] == "⚠️ Over sikringen"]
@@ -201,9 +204,25 @@ async def test_short_peak_over_fuse_warns_without_emergency(
     assert load.stats.current["fuse_over_max_a"] == pytest.approx(50.2, abs=0.1)
     assert load.fuse_log[-1]["emergency"] is False
     assert "fuse_over" in [e.data["type"] for e in events]
+    # Løst også uten nødstopp, i samme gruppe som advarselen
+    done = [s for s in sent if s["title"] == "✅ Under sikringen igjen"]
+    assert len(done) == 1 and done[0]["resolves"] is True
+    assert done[0]["group"] == warn[0]["group"] == "fuse_over"
     # Ny topp like etter: ingen ny advarsel (høyst hvert 10. minutt)
-    await wait(hass, freezer, 5, 11554)
+    await wait(hass, freezer, 15, 11554)
     assert len([s for s in sent if s["title"] == "⚠️ Over sikringen"]) == 1
+
+
+async def test_blip_over_fuse_is_silent(hass, load_entry, easee, freezer):
+    """Under 10 s over sikringen: telles, men verken advarsel eller «løst»."""
+    load = load_entry.runtime_data.load
+    hass.states.async_set("sensor.lader_status", "disconnected")
+    await wait(hass, freezer, 10, 8000)
+    sent = _capture_sends(load)
+    await wait(hass, freezer, 5, 11554)
+    await wait(hass, freezer, 20, 8000)
+    assert load.stats.current["fuse_over"] == 1
+    assert not [s for s in sent if "sikringen" in s["title"]]
 
 
 async def test_over_fuse_for_five_minutes_is_emergency(

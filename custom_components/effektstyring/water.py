@@ -213,6 +213,9 @@ class WaterHeater:
             "runtime": self.runtime,
             "day": self.day,
             "last_switch": self._last_switch.isoformat() if self._last_switch else None,
+            "finish_start": self._finish_start.isoformat()
+            if self._finish_start
+            else None,
             "needs": self.needs,
             "full_temp": self.full_temp,
             "plan": self.plan,
@@ -221,6 +224,7 @@ class WaterHeater:
             "history": self.history,
             "check_interval": self.check_interval,
             "next_check": self.next_check.isoformat() if self.next_check else None,
+            "check": self.check,
             "checks": self.checks,
             "last_ok": self.last_ok.isoformat() if self.last_ok else None,
             "quiet_after": self.quiet_after,
@@ -234,6 +238,8 @@ class WaterHeater:
         self.day = data.get("day")
         last = dt_util.parse_datetime(str(data.get("last_switch") or ""))
         self._last_switch = dt_util.as_utc(last) if last else None
+        finish = dt_util.parse_datetime(str(data.get("finish_start") or ""))
+        self._finish_start = dt_util.as_utc(finish) if finish else None
         needs = data.get("needs") or {}
         self.needs = {
             k: _real_needs(list(needs.get(k) or []))
@@ -248,6 +254,9 @@ class WaterHeater:
         self.check_interval = float(data.get("check_interval") or CHECK_START_H)
         nxt = dt_util.parse_datetime(str(data.get("next_check") or ""))
         self.next_check = dt_util.as_utc(nxt) if nxt else None
+        self.check = (
+            dict(data["check"]) if isinstance(data.get("check"), dict) else None
+        )
         self.checks = list(data.get("checks") or [])
         ok = dt_util.parse_datetime(str(data.get("last_ok") or ""))
         self.last_ok = dt_util.as_utc(ok) if ok else None
@@ -1294,6 +1303,10 @@ class WaterHeater:
         self._finish_start = None
         await self._set(False, now)
         return True
+
+    async def async_set(self, on: bool, now: datetime) -> None:
+        """Slå berederen av eller på."""
+        await self._set(on, now)
 
     async def _set(self, on: bool, now: datetime) -> None:
         self._last_switch = now

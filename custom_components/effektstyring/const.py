@@ -354,13 +354,11 @@ METER_MODES = ["hourly", "live"]
 OPT_FIXED_FEE = "grid_fixed_fee"
 OPT_NORGESPRIS = "norgespris"
 OPT_NORGES_CAP = "norgespris_cap"
-OPT_SPOT_VAT = "spot_vat"
 DEFAULTS.update(
     {
         OPT_FIXED_FEE: 0.0,
         OPT_NORGESPRIS: 0.5,
         OPT_NORGES_CAP: 5000.0,
-        OPT_SPOT_VAT: False,
     }
 )
 
@@ -384,6 +382,9 @@ OPT_SUPPLIER_NAME = "supplier_name"
 OPT_GRID_NAME = "grid_name"
 OPT_SUPPLIER_VAT = "supplier_incl_vat"  # beløpene fra strømselskapet er med mva
 OPT_GRID_VAT = "grid_incl_vat"  # beløpene fra nettselskapet er med mva
+# Nye satser fra en dato (se rates.py), og de gamle etter byttet
+OPT_NEW_FROM = "new_rates_from"
+OPT_RATES_BEFORE = "rates_before"
 AGREEMENTS = ["norgespris", "spot", "fixed"]
 # Beløp per kWh oppgis i øre, slik selskapene og Skatteetaten viser dem
 ORE_OPTIONS = (
@@ -414,6 +415,7 @@ DEFAULTS.update(
         OPT_SPOT_INCL_VAT: False,
         OPT_SPOT_TOTAL: False,
         # Eksempel: Lyse (Norgespris) og L-nett 2026, med mva. Endre til dine selskaper.
+        # Satsene for 2027 ligger i rates.py og tar over 1. januar.
         OPT_SUPPLIER_NAME: "Lyse",
         OPT_GRID_NAME: "L-nett",
         OPT_SUPPLIER_VAT: True,
