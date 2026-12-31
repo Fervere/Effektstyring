@@ -403,7 +403,7 @@
               "tier_prices": "Kr per måned, én mer enn grensene. L-nett 2027: 165,275,440,715,990,1265.",
               "grid_incl_vat": "På: energiledd, fastledd og trinnpriser er med mva, slik nettselskapet viser dem."
             },
-            "description": "Energiledd, fastledd og kapasitetsledd. Standard er et eksempel (L-nett 2027, med mva); endre til ditt nettselskap."
+            "description": "Energiledd, fastledd og kapasitetsledd. Standard er et eksempel (L-nett, med mva); endre til ditt nettselskap."
           },
           "car": {
             "name": "Billading",
@@ -526,7 +526,7 @@
           },
           "price": {
             "name": "Staten",
-            "description": "Norgespris, avgifter, mva og strømstøtte. Satsene for 2027; de endres ved nyttår. Øre uten mva, slik Skatteetaten viser dem.",
+            "description": "Norgespris, avgifter, mva og strømstøtte. De endres ved nyttår: fyll inn neste års satser under Nye priser. Øre uten mva, slik Skatteetaten viser dem.",
             "data": {
               "norgespris_ex": "Norgespris",
               "consumption_tax": "Forbruksavgift",
@@ -554,7 +554,7 @@
           },
           "supplier": {
             "name": "Strømselskap",
-            "description": "Avtalen og påslaget. Standard er et eksempel (Lyse, Norgespris 2027); endre til ditt.",
+            "description": "Avtalen og påslaget. Standard er et eksempel (Lyse, Norgespris); endre til ditt.",
             "data": {
               "supplier_name": "Navn",
               "price_agreement": "Strømavtale",
@@ -599,6 +599,28 @@
               "vacation_pump_lead_h": "Så lenge før ovnene starter varmepumpen, i rommene den når (velges på Ferie-fanen). 0: ikke noe forsprang.",
               "vacation_notify_to": "Telefoner og biler som får varselet. Ingen valgt: de som får info-varsler."
             }
+          },
+          "new_rates": {
+            "name": "Nye priser",
+            "description": "Priser som gjelder fra en dato, f.eks. ved nyttår. De tar over av seg selv ved midnatt og flyttes til feltene over. Forrige måned regnes fortsatt med de gamle. Satsene fra staten er fylt inn når de er kjent, og nettleien også hvis du har L-nett.",
+            "data": {
+              "new_rates_from": "Gjelder fra",
+              "new_tier_prices": "Trinnpriser (kr/mnd)",
+              "new_grid_day": "Energiledd dag",
+              "new_grid_night": "Energiledd natt og helg",
+              "new_norgespris_ex": "Norgespris",
+              "new_consumption_tax": "Forbruksavgift",
+              "new_support_threshold": "Strømstøtte: terskel"
+            },
+            "data_description": {
+              "new_rates_from": "Fra midnatt denne datoen. Tomt: ingen endring.",
+              "new_tier_prices": "Kr per måned, én mer enn trinngrensene. Med eller uten mva som under Nettselskap. Tomt: ingen endring.",
+              "new_grid_day": "Øre/kWh, med eller uten mva som under Nettselskap. Tomt: ingen endring.",
+              "new_grid_night": "Øre/kWh, med eller uten mva som under Nettselskap. Tomt: ingen endring.",
+              "new_norgespris_ex": "Øre/kWh uten mva. Tomt: ingen endring.",
+              "new_consumption_tax": "Øre/kWh uten mva. Tomt: ingen endring.",
+              "new_support_threshold": "Øre/kWh uten mva. Tomt: ingen endring."
+            }
           }
         },
         "data": {
@@ -611,7 +633,8 @@
           "notify": "Varsler",
           "price": "Staten",
           "supplier": "Strømselskap",
-          "vacation": "Ferie"
+          "vacation": "Ferie",
+          "new_rates": "Nye priser"
         }
       }
     }

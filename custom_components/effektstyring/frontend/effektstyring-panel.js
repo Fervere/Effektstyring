@@ -65,7 +65,7 @@ const SUBTABS = {
 };
 // Seksjonene med innstillinger under hvert tema
 const SET_TOPICS = {
-  "": ["tariff", "price", "supplier"],
+  "": ["tariff", "price", "supplier", "new_rates"],
   grenser: ["limits"],
   ovner: ["rotation"],
   varmepumpe: ["comfort"],
@@ -1857,6 +1857,9 @@ class EffektstyringPanel extends HTMLElement {
       }
       case "time":
         control = `<input type="time" data-change="opt" data-key="${key}" value="${esc(String(value || "").slice(0, 5))}">`;
+        break;
+      case "date":
+        control = `<input type="date" data-change="opt" data-key="${key}" value="${esc(value || "")}">`;
         break;
       case "multi": {
         stack = true;
@@ -4109,7 +4112,7 @@ class EffektstyringPanel extends HTMLElement {
       }
       return 100;
     };
-    const found = tiers.findIndex((x) => t.average <= x);
+    const found = tiers.findIndex((x) => t.average < x);
     const idx = found === -1 ? tiers.length : found;
     const segs = edges
       .slice(0, -1)

@@ -245,14 +245,19 @@ Integrasjonen regner ut hele prisen per kWh, som på regningen:
 
     pris = energi + påslag + energiledd + forbruksavgift + Enova − strømstøtte (alt med mva)
 
-Satsene ligger i tre seksjoner under ⚙, så de er lette å oppdatere når et selskap endrer priser. Hos strømselskap og
+Satsene ligger i egne seksjoner under ⚙, så de er lette å oppdatere når et selskap endrer priser. Hos strømselskap og
 nettselskap skriver du inn beløpene **med mva**, slik de står på nettsiden (kan slås av per seksjon). Beløp per kWh skrives i **øre** (32, ikke 0,32), månedsbeløp i kr. Ved oppdatering fra 3.14 regnes tallene du har lagt inn om automatisk.
 
 | Seksjon | Innstillinger | Standard (eksempel, endre til ditt) |
 |---|---|---|
 | **Strømselskap** | navn, avtale (Norgespris / Spotpris / Fastpris), påslag, fast beløp per måned, fastpris | Lyse: 5,90 øre/kWh og 55 kr/mnd |
-| **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2027: 34,5 / 19,5 øre/kWh, trinn 165 / 275 / 440 / 715 / 990 / 1265 kr |
-| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 45 øre/kWh og 5000 kWh; 7,32 og 1,0 øre/kWh uten mva; 25 %; 90 % over 79 øre/kWh, 5000 kWh |
+| **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2026: 32 / 17 øre/kWh, trinn 150 / 250 / 400 / 650 / 900 / 1150 kr |
+| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 2026: 40 øre/kWh og 5000 kWh; 7,13 og 1,0 øre/kWh uten mva; 25 %; 90 % over 77 øre/kWh, 5000 kWh |
+| **Nye priser** | datoen de gjelder fra, trinnpriser, energiledd, Norgespris, forbruksavgift og terskel for strømstøtte | 1. januar 2027: L-nett 34,5 / 19,5 øre/kWh og trinn 165 / 275 / 440 / 715 / 990 / 1265 kr; 45, 7,32 og 79 øre/kWh uten mva |
+
+**Nye priser** tar over av seg selv ved midnatt den datoen og flyttes til de vanlige feltene. Forrige måned regnes
+fortsatt med de gamle. Tomme felt endrer ingenting. Satsene for 2027 er kjent på forhånd og trenger ikke fylles inn;
+nettleien bare når nettselskapet heter L-nett.
 
 Spotpris-sensoren skal være den rå Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på
 **Spotpris-sensoren er totalpris**. En valgfri **Norgespris totalpris**-sensor går foran utregningen. Norgespris over

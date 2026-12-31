@@ -403,7 +403,7 @@
               "tier_prices": "NOK per month, one more than the limits. L-nett 2027: 165,275,440,715,990,1265.",
               "grid_incl_vat": "On: energy charge, fixed fee and tier prices include VAT, as the grid company lists them."
             },
-            "description": "Energy charge, fixed fee and capacity charge. The default is an example (L-nett 2027, with VAT); change to your grid company."
+            "description": "Energy charge, fixed fee and capacity charge. The default is an example (L-nett, with VAT); change to your grid company."
           },
           "car": {
             "name": "EV charging",
@@ -526,7 +526,7 @@
           },
           "price": {
             "name": "Government",
-            "description": "Norgespris, fees, VAT and support. The 2027 rates; they change at New Year. Øre without VAT, as the tax authority lists them.",
+            "description": "Norgespris, fees, VAT and support. They change at New Year: enter next year's rates under New rates. Øre without VAT, as the tax authority lists them.",
             "data": {
               "norgespris_ex": "Norgespris",
               "consumption_tax": "Consumption tax",
@@ -554,7 +554,7 @@
           },
           "supplier": {
             "name": "Electricity supplier",
-            "description": "The agreement and markup. The default is an example (Lyse, Norgespris 2027); change to yours.",
+            "description": "The agreement and markup. The default is an example (Lyse, Norgespris); change to yours.",
             "data": {
               "supplier_name": "Name",
               "price_agreement": "Electricity agreement",
@@ -599,6 +599,28 @@
               "vacation_pump_lead_h": "How long the heat pump starts before the heaters in the rooms it reaches (chosen on the Vacation tab). 0: no head start.",
               "vacation_notify_to": "Phones and cars that get the notification. None chosen: those that get info notifications."
             }
+          },
+          "new_rates": {
+            "name": "New rates",
+            "description": "Rates that apply from a date, e.g. at New Year. They take over by themselves at midnight and move to the fields above. The previous month still uses the old ones. Government rates are filled in when known, and the grid rates too if you have L-nett.",
+            "data": {
+              "new_rates_from": "Apply from",
+              "new_tier_prices": "Tier prices (NOK/month)",
+              "new_grid_day": "Grid energy charge, day",
+              "new_grid_night": "Grid energy charge, night and weekend",
+              "new_norgespris_ex": "Norgespris",
+              "new_consumption_tax": "Consumption tax",
+              "new_support_threshold": "Support: threshold"
+            },
+            "data_description": {
+              "new_rates_from": "From midnight on this date. Empty: no change.",
+              "new_tier_prices": "NOK per month, one more than the limits. With or without VAT as under the grid company. Empty: no change.",
+              "new_grid_day": "Øre/kWh, with or without VAT as under the grid company. Empty: no change.",
+              "new_grid_night": "Øre/kWh, with or without VAT as under the grid company. Empty: no change.",
+              "new_norgespris_ex": "Øre/kWh without VAT. Empty: no change.",
+              "new_consumption_tax": "Øre/kWh without VAT. Empty: no change.",
+              "new_support_threshold": "Øre/kWh without VAT. Empty: no change."
+            }
           }
         },
         "data": {
@@ -611,7 +633,8 @@
           "notify": "Notifications",
           "price": "Government",
           "supplier": "Electricity supplier",
-          "vacation": "Vacation"
+          "vacation": "Vacation",
+          "new_rates": "New rates"
         }
       }
     }

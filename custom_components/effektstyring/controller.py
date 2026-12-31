@@ -85,7 +85,6 @@ from .const import (
     OPT_MARKUP,
     OPT_NORGES_CAP,
     OPT_NORGES_EX,
-    OPT_NORGESPRIS,
     OPT_SPOT_INCL_VAT,
     OPT_SPOT_TOTAL,
     OPT_SUPPLIER_MONTHLY,
@@ -118,6 +117,7 @@ from .night_temp import PHASE_NIGHT, night_plan, wanted_phase
 from .notify import tts_fire_sensors
 from .pacer import Pacer
 from .prices import Price, PriceSettings, PricesNow, price, prices_now, support
+from .rates import local_day, rate, take_over
 from .tariff import parse_numbers
 from .vacation import Vacation, is_heat_pump
 from .ventilation import Ventilation
@@ -777,6 +777,7 @@ class RotationController:
     @callback
     def _handle_tick(self, now: datetime) -> None:
         self._watch_smoke()
+        self._take_over_rates(now)
         self.refresh()
         if self.vacation.configured:
             self.entry.async_create_background_task(
@@ -800,6 +801,21 @@ class RotationController:
         # Sjelden nok til å skåne SD-kort
         if now.minute % 5 == 0:
             self._save()
+
+    @callback
+    def _take_over_rates(self, now: datetime) -> None:
+        """Nye satser gjelder fra i dag: flytt dem til de vanlige innstillingene.
+
+        Prisene følger datoen uansett. Dette er for at feltene skal vise det som
+        gjelder, og kunne endres igjen.
+        """
+        options = take_over(self.entry.options, local_day(now))
+        if options is None:
+            return
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
+        self._forecast = None
+        if self.load is not None:
+            self.load.rates_changed()
 
     @callback
     def _schedule_night(self, now: datetime) -> None:
@@ -1119,15 +1135,13 @@ class RotationController:
         """Spotprisen nå i kr/kWh."""
         return self._price(self.data.get(CONF_SPOT))
 
-    def price_settings(self) -> PriceSettings:
-        """Satsene fra innstillingene."""
-        o = self.option
+    def price_settings(self, now: datetime | None = None) -> PriceSettings:
+        """Satsene fra innstillingene, slik de gjelder på tidspunktet."""
         options = self.entry.options
-        if OPT_NORGES_EX not in options and OPT_NORGESPRIS in options:
-            # Eldre innstilling var med mva
-            norges = float(options[OPT_NORGESPRIS]) / (1 + float(o(OPT_VAT)) / 100)
-        else:
-            norges = float(o(OPT_NORGES_EX)) / 100
+        day = local_day(now)
+
+        def o(key: str) -> Any:
+            return rate(options, key, day)
 
         def kr(key: str) -> float:
             # Innstillingene er i øre per kWh
@@ -1139,7 +1153,7 @@ class RotationController:
         grid = vat if o(OPT_GRID_VAT) else 1.0
         return PriceSettings(
             agreement=str(o(OPT_AGREEMENT)),
-            norgespris=norges,
+            norgespris=kr(OPT_NORGES_EX),
             fixed=kr(OPT_FIXED_PRICE) / sup,
             markup=kr(OPT_MARKUP) / sup,
             grid_day=kr(OPT_GRID_DAY) / grid,
@@ -1156,7 +1170,7 @@ class RotationController:
     def prices(self, now: datetime | None = None) -> PricesNow:
         """Prisene nå, alt inkludert. Valgte sensorer går foran utregningen."""
         now = now or dt_util.utcnow()
-        settings = self.price_settings()
+        settings = self.price_settings(now)
         raw = self.spot_price
         total_spot = bool(self.option(OPT_SPOT_TOTAL))
         spot_ex = None
@@ -1195,9 +1209,10 @@ class RotationController:
         energipris, så det er nettleien (dag/natt) som skiller.
         agreement: regn med en annen avtale enn den valgte (berederens spotmodus).
         """
-        settings = self.price_settings()
+        settings = self.price_settings(start)
         if agreement is not None:
             settings.agreement = agreement
+        day = local_day(start)
         spot: list[tuple[datetime, datetime, float]] = []
         scale = 1.0
         if settings.agreement == "spot":
@@ -1220,6 +1235,12 @@ class RotationController:
             boundary = moment.replace(second=0, microsecond=0) + timedelta(
                 minutes=15 - moment.minute % 15
             )
+            if local_day(moment) != day:
+                # Nye satser kan gjelde fra midnatt
+                day = local_day(moment)
+                settings = self.price_settings(moment)
+                if agreement is not None:
+                    settings.agreement = agreement
             night = self.load.is_cheap_hour(moment) if self.load is not None else False
             if settings.agreement == "spot":
                 while i < len(spot) and spot[i][1] <= moment:
@@ -1713,7 +1734,7 @@ class RotationController:
         """God tid for å bruke strøm nå: billig nettleie og plass i timen."""
         now = now or dt_util.utcnow()
         p = self.prices(now)
-        settings = self.price_settings()
+        settings = self.price_settings(now)
         cheap_grid = p.night and settings.grid_night < settings.grid_day
         load = self.load
         status = load.tariff_status(now) if load is not None else None

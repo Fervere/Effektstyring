@@ -131,6 +131,7 @@ from .const import (
     OPT_MAX_POWER,
     OPT_MAX_TIER,
     OPT_NEED,
+    OPT_NEW_FROM,
     OPT_NORGES_CAP,
     OPT_NORGES_EX,
     OPT_NOTIFY_ACK,
@@ -201,6 +202,7 @@ from .const import (
 )
 from .controller import find_power_sensor
 from .notify import receiver_list, tts_receivers
+from .rates import NEW, NEW_KEYS, shown
 from .tariff import parse_numbers, tier_label
 
 
@@ -901,6 +903,16 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_SPOT_INCL_VAT: selector.BooleanSelector(),
         OPT_SPOT_TOTAL: selector.BooleanSelector(),
     },
+    # Nye satser fra en dato, f.eks. ved nyttår. Tomme felt endres ikke.
+    "new_rates": {
+        vol.Optional(OPT_NEW_FROM): selector.DateSelector(),
+        vol.Optional(NEW[OPT_TIER_PRICES]): _text(),
+        vol.Optional(NEW[OPT_GRID_DAY]): _number(0, 500, "any", "øre/kWh"),
+        vol.Optional(NEW[OPT_GRID_NIGHT]): _number(0, 500, "any", "øre/kWh"),
+        vol.Optional(NEW[OPT_NORGES_EX]): _number(0, 500, "any", "øre/kWh"),
+        vol.Optional(NEW[OPT_CONSUMPTION_TAX]): _number(0, 100, "any", "øre/kWh"),
+        vol.Optional(NEW[OPT_SUPPORT_THRESHOLD]): _number(0, 500, "any", "øre/kWh"),
+    },
     "car": {
         OPT_CAR_MIN: _number(6, 16, 1, "A"),
         OPT_CAR_MAX: _number(6, 32, 1, "A"),
@@ -1056,6 +1068,12 @@ class EffektstyringOptionsFlow(OptionsFlow):
                 for key in fields:
                     if isinstance(key, vol.Optional) and str(key) not in flat:
                         flat[str(key)] = ""
+            # Urørte felt for nye satser lagres ikke: da følger de satsene som er
+            # kjent, også i senere versjoner
+            before = shown(self.config_entry.options)
+            for key in NEW_KEYS:
+                if flat.get(key) == before[key]:
+                    flat.pop(key, None)
             for key in NOTIFY_LISTS:
                 flat[key] = _notify_list(flat.get(key))
             for key, (first, _label) in TIER_FIRST.items():
@@ -1076,7 +1094,8 @@ class EffektstyringOptionsFlow(OptionsFlow):
                     flat[key] = flat[key][:5]
             # Behold verdier som styres fra entiteter (lademodus o.l.)
             return self.async_create_entry(data={**self.config_entry.options, **flat})
-        current = {**DEFAULTS, **self.config_entry.options}
+        options = self.config_entry.options
+        current = {**DEFAULTS, **options, **shown(options)}
         chosen = [n for k in NOTIFY_LISTS for n in _notify_list(current.get(k))]
         choices = sorted({*tts_receivers(self.hass), *chosen})
         schema: dict[Any, Any] = {}

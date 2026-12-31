@@ -115,6 +115,7 @@ from .health import SensorHealth
 from .heaterlist import WARM_ABOVE
 from .notify import Notifier
 from .plan_log import PlanLog
+from .rates import local_day, rate
 from .stats import STRUGGLE_DEVIATION, STRUGGLE_SHARE, WeekStats, summary_text
 from .tariff import (
     TariffStatus,
@@ -240,6 +241,12 @@ def _straight_price(slots: list[Slot], need_kwh: float) -> float | None:
         if energy >= need_kwh:
             break
     return round(cost / energy, 3) if energy > 0 else None
+
+
+def _last_day(month: str) -> date:
+    """Siste dag i måneden («2026-12»)."""
+    first = date.fromisoformat(f"{month}-01")
+    return (first + timedelta(days=31)).replace(day=1) - timedelta(days=1)
 
 
 def _duration(seconds: float) -> str:
@@ -2890,6 +2897,19 @@ class LoadController:
             return self.tuner.step
         return int(float(self.option(OPT_CAR_STEP)))
 
+    def rates_changed(self) -> None:
+        """Nye satser er tatt i bruk: vis det i loggen, uten å vekke noen."""
+        day = local_day()
+        self._send(
+            "💡 Nye priser gjelder",
+            f"Satsene fra {day.day}.{day.month}. er tatt i bruk. "
+            "Du finner dem under Strøm og priser.",
+            priority="info",
+            kind="month",
+            speak=False,
+            quiet=True,
+        )
+
     def _close_month(self, month: str) -> None:
         """Ny måned: ta vare på sluttresultatet for den forrige."""
         older = sorted({d[:7] for d in self.daily_peaks if d[:7] < month})
@@ -2902,7 +2922,7 @@ class LoadController:
             0.0,
             f"{last}-99",
             parse_numbers(self.option(OPT_TIERS)),
-            self.tier_prices(),
+            self.tier_prices(_last_day(last)),  # prisene som gjaldt da
         )
         top = sorted(peaks.items(), key=lambda p: p[1], reverse=True)[:3]
         self.last_month = {
@@ -2994,9 +3014,11 @@ class LoadController:
         top = self.top_peaks
         return round(sum(v for _, v in top) / len(top), 3) if top else None
 
-    def tier_prices(self) -> list[float]:
-        """Pris per kapasitetstrinn i kr/mnd med mva."""
-        prices = parse_numbers(self.option(OPT_TIER_PRICES))
+    def tier_prices(self, day: date | None = None) -> list[float]:
+        """Pris per kapasitetstrinn i kr/mnd med mva, i dag eller på en dato."""
+        prices = parse_numbers(
+            rate(self.entry.options, OPT_TIER_PRICES, day or local_day())
+        )
         if self.option(OPT_GRID_VAT):
             return prices
         vat = 1 + float(self.option(OPT_VAT)) / 100

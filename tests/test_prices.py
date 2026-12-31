@@ -51,11 +51,11 @@ def test_agreements_and_vat():
 
 
 async def test_defaults_with_vat_match_lnett_and_lyse(hass, entry):
-    """Standard (Lyse og L-nett 2027, med mva) gir samme pris som uten mva."""
+    """Standard (Lyse og L-nett 2026, med mva) gir samme pris som uten mva."""
     c = entry.runtime_data
     s = c.price_settings()
     assert s.markup == pytest.approx(0.0472)
-    assert s.grid_day == pytest.approx(0.276)
-    assert s.grid_night == pytest.approx(0.156)
+    assert s.grid_day == pytest.approx(0.256)
+    assert s.grid_night == pytest.approx(0.136)
     assert c.monthly_fees()["supplier"] == 55
-    assert c.load.tier_prices() == [165, 275, 440, 715, 990, 1265]
+    assert c.load.tier_prices() == [150, 250, 400, 650, 900, 1150]
