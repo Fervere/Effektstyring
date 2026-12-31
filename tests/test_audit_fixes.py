@@ -306,3 +306,61 @@ def test_syntax_works_on_python_312():
     root = Path(__file__).parent.parent / "custom_components" / "effektstyring"
     for path in root.rglob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"), str(path), feature_version=(3, 12))
+
+
+async def test_comfort_waits_for_fire_alarm(hass, full_entry, calls, freezer):  # noqa: F811
+    """Komfortplan og nattsenk rører ikke varmepumpen under brann, men tar det igjen."""
+    c = full_entry.runtime_data
+    comfort = c.load.comfort
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "comfort_enabled": True}
+    )
+    c.data["smoke_sensors"] = ["binary_sensor.royk"]
+    hass.states.async_set("binary_sensor.royk", "on", {"device_class": "smoke"})
+    for _ in range(3):
+        await tick(hass, freezer, 30)
+    assert c.fire
+    calls.clear()
+
+    def pump():
+        return [x for x in calls if x[1] == comfort.entity]
+
+    await comfort._apply_point_locked(0)
+    current = comfort._current(comfort.entity)
+    comfort.active = True
+    comfort.base = {comfort.entity: current + 2}
+    comfort.lowered = {comfort.entity: current}
+    await comfort.async_cancel()  # nattsenk slått av under alarmen
+    assert pump() == []
+    assert comfort.lowered  # huskes til etterpå
+    assert comfort.as_dict()["missed"]  # også over en omstart
+    comfort.lowered, comfort.base = {}, {}
+
+    hass.states.async_set("binary_sensor.royk", "off", {"device_class": "smoke"})
+    await c.async_fire_reset()
+    await hass.async_block_till_done()
+    assert [x[0] for x in pump()] == ["turn_on", "set_temperature"]
+    assert comfort._current(comfort.entity) == comfort.scheduled_temp()
+    assert not comfort.as_dict()["missed"]
+
+
+async def test_no_heat_warning_not_during_fire(hass, full_entry, freezer):  # noqa: F811
+    """Pumpen er slått av med vilje: ikke meld at den ikke varmer."""
+    c = full_entry.runtime_data
+    comfort = c.load.comfort
+    hass.config_entries.async_update_entry(
+        full_entry, options={**full_entry.options, "comfort_enabled": True}
+    )
+    hass.states.async_set(
+        comfort.entity, "heat", {"current_temperature": 15.0, "temperature": 22.0}
+    )
+    c.fire = True
+    comfort._check_heating(dt_util.utcnow())
+    freezer.tick(timedelta(hours=1))
+    comfort._check_heating(dt_util.utcnow())
+    assert not comfort._cold_warned
+    c.fire = False
+    comfort._check_heating(dt_util.utcnow())
+    freezer.tick(timedelta(hours=1))
+    comfort._check_heating(dt_util.utcnow())
+    assert comfort._cold_warned

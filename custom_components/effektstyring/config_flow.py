@@ -203,7 +203,7 @@ from .const import (
 from .controller import find_power_sensor
 from .notify import receiver_list, tts_receivers
 from .rates import NEW, NEW_KEYS, shown
-from .tariff import parse_numbers, tier_label
+from .tariff import parse_numbers, prices_fit, tier_label
 
 
 def _entities(domain: str | list[str], **kwargs: Any) -> selector.EntitySelector:
@@ -1015,6 +1015,18 @@ TIER_FIRST = {
 }
 
 
+# Feltene med trinnpriser: må passe med trinngrensene
+TIER_PRICE_KEYS = (OPT_TIER_PRICES, NEW[OPT_TIER_PRICES])
+
+
+def _tier_prices_wrong(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Trinnpriser som ikke passer med grensene, når noe av det er endret."""
+    keys = (OPT_TIERS, *TIER_PRICE_KEYS)
+    if all(before.get(k) == after.get(k) for k in keys):
+        return False
+    return not all(prices_fit(after.get(k), after[OPT_TIERS]) for k in TIER_PRICE_KEYS)
+
+
 def tier_options(tiers_text: Any, key: str = OPT_MAX_TIER) -> list[dict[str, str]]:
     """Valgene for maks trinn: automatisk eller et trinn (lagres som indeks)."""
     tiers = parse_numbers(tiers_text)
@@ -1056,6 +1068,7 @@ class EffektstyringOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Vis innstillinger."""
+        errors: dict[str, str] = {}
         if user_input is not None:
             flat: dict[str, Any] = {}
             for key, value in user_input.items():
@@ -1074,6 +1087,10 @@ class EffektstyringOptionsFlow(OptionsFlow):
             for key in NEW_KEYS:
                 if flat.get(key) == before[key]:
                     flat.pop(key, None)
+            stored = {**DEFAULTS, **self.config_entry.options}
+            if _tier_prices_wrong(stored, {**stored, **flat}):
+                errors["base"] = "tier_prices"
+        if user_input is not None and not errors:
             for key in NOTIFY_LISTS:
                 flat[key] = _notify_list(flat.get(key))
             for key, (first, _label) in TIER_FIRST.items():
@@ -1120,7 +1137,9 @@ class EffektstyringOptionsFlow(OptionsFlow):
             }
         return self.async_show_form(
             step_id="init",
+            # Ved feil: behold det som er skrevet
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(schema), suggested
+                vol.Schema(schema), user_input or suggested
             ),
+            errors=errors,
         )

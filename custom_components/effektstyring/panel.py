@@ -20,6 +20,7 @@ from .config_flow import (
     NOTIFY_LISTS,
     OPTION_SECTIONS,
     TIER_FIRST,
+    TIER_PRICE_KEYS,
     _notify_list,
     tier_options,
 )
@@ -72,7 +73,7 @@ from .prices import as_info
 from .rates import shown as new_rates
 from .setup_panel import apply as apply_setup
 from .setup_panel import describe as describe_setup
-from .tariff import parse_numbers
+from .tariff import parse_numbers, prices_fit
 from .water_plan import profile, profile_days
 
 _LOGGER = logging.getLogger(__name__)
@@ -281,6 +282,15 @@ def _settings(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "tts_soner": tts_available(hass),
         "setup": describe_setup(hass, entry),
     }
+
+
+def _check_tier_prices(value: Any, tiers: str) -> None:
+    """Trinnprisene må passe med trinngrensene."""
+    if not prices_fit(value, tiers):
+        count = len(parse_numbers(tiers)) + 1
+        raise vol.Invalid(
+            f"Trenger {count} priser med komma mellom, én mer enn trinngrensene ({tiers})"
+        )
 
 
 def _validate_option(key: str, value: Any) -> Any:
@@ -1311,6 +1321,8 @@ def ws_set_option(
         return
     try:
         value = _validate_option(msg["key"], msg["value"])
+        if msg["key"] in TIER_PRICE_KEYS:
+            _check_tier_prices(value, entry.options.get(OPT_TIERS, DEFAULTS[OPT_TIERS]))
     except vol.Invalid as err:
         connection.send_error(msg["id"], "invalid_format", str(err))
         return

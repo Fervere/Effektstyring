@@ -26,6 +26,16 @@ def parse_numbers(text: str) -> list[float]:
     return values
 
 
+def prices_fit(prices: str, tiers: str) -> bool:
+    """Gyldige trinnpriser: bare tall, og én mer enn trinngrensene. Tomt er lov."""
+    parts = [p for p in str(prices or "").replace(";", ",").split(",") if p.strip()]
+    values = parse_numbers(str(prices or ""))
+    return not parts or (
+        len(values) == len(parts) == len(parse_numbers(tiers)) + 1
+        and all(math.isfinite(v) and v >= 0 for v in values)
+    )
+
+
 @dataclass
 class TariffStatus:
     """Resultatet av en beregning."""
