@@ -434,7 +434,7 @@ class Vacation:
                 continue
             uid = f"{summary}|{event.get('start')}"
             found[uid] = (summary, *span)
-        changed = False
+        changed = self._follow_renamed(found)
         keep: list[Trip] = []
         for trip in self.trips:
             if trip.source != "calendar" or trip.done:
@@ -463,6 +463,37 @@ class Vacation:
         self.trips = sorted(keep, key=lambda t: t.start)
         if changed:
             self.rotation._save()
+
+    def _follow_renamed(
+        self, found: dict[str, tuple[str, datetime, datetime]]
+    ) -> bool:
+        """Hendelser som har fått nytt navn: samme tur, ikke en ny.
+
+        Navnet er en del av uid-en, så uten dette ga et nytt navn på en
+        pågående hendelse en tur til. Gjenkjennes på starten, og bare når det
+        er én tur og én hendelse å velge mellom.
+        """
+        known = {t.uid for t in self.trips if t.uid}
+        lost = [
+            t
+            for t in self.trips
+            if t.source == "calendar" and t.uid and t.uid not in found
+        ]
+        changed = False
+        for uid in [u for u in found if u not in known]:
+            name = found[uid][0]
+            start = uid.rpartition("|")[2]
+            # Også avsluttede turer: et nytt navn skal ikke senke varmen på nytt
+            same = [t for t in lost if (t.uid or "").rpartition("|")[2] == start]
+            rivals = [
+                u for u in found if u not in known and u.rpartition("|")[2] == start
+            ]
+            if len(same) != 1 or len(rivals) != 1:
+                continue
+            same[0].uid, same[0].name = uid, name
+            lost.remove(same[0])
+            changed = True
+        return changed
 
     def _event_span(self, event: dict[str, Any]) -> tuple[datetime, datetime] | None:
         start_raw, end_raw = str(event.get("start") or ""), str(event.get("end") or "")

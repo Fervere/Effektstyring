@@ -183,6 +183,7 @@ SETTLE_MAX = 90  # s: deretter brukes målingene uansett
 START_SETTLE_MAX = 180  # s: lengste vindu der en ny start regnes med før den måles
 RAMP_DEFAULT = 60.0  # s fra start til bilen trekker det den fikk (før den har lært)
 RAMP_FOLLOW = 0.8  # andel av det forventede før bilen regnes som i gang
+RATIO_MIN_N = 5  # målinger før den lærte andelen brukes
 RATIO_MIN, RATIO_MAX = 0.3, 1.1  # andel av grensen bilen trekker
 # Bilens egen grense (satt i bilen): trekker fast minst CAP_GAP A under det den
 # har fått, i CAP_HOLD s. Over CAP_SOC % kan det være at bilen trapper ned selv.
@@ -2121,7 +2122,7 @@ class LoadController:
                 max(car_w / (amps * (self.voltage or NOMINAL_VOLTAGE)), RATIO_MIN),
                 RATIO_MAX,
             )
-            weight = 0.3 if self.car_ratio_n < 5 else 0.05
+            weight = 0.3 if self.car_ratio_n < RATIO_MIN_N else 0.05
             self.car_ratio += weight * (sample - self.car_ratio)
             self.car_ratio_n += 1
             self.rotation.learn.track(
@@ -2144,7 +2145,7 @@ class LoadController:
         drawn = car_w / (voltage * self.car_ratio)
         soc = self.soc
         limited = (
-            self.car_ratio_n >= 5
+            self.car_ratio_n >= RATIO_MIN_N
             and amps - drawn >= CAP_GAP
             and drawn < CAP_SHARE * amps
             and (soc is None or soc < CAP_SOC)
@@ -2241,6 +2242,17 @@ class LoadController:
             self.charge_stats.hold(now, "settle")
         return base
 
+    def _draw_ratio(self, current: int, voltage: float) -> float:
+        """Andelen av ladestrømmen bilen trekker, til timesregnestykket.
+
+        Lært, men først etter nok målinger. Trekker bilen mer enn det nå,
+        gjelder målingen, så timen aldri anslås for lavt.
+        """
+        ratio = self.car_ratio if self.car_ratio_n >= RATIO_MIN_N else 1.0
+        if current and self.car_w and not self.settling:
+            ratio = max(ratio, min(self.car_w / (current * voltage), RATIO_MAX))
+        return ratio
+
     def _hour_amps(
         self, now: datetime, base: float, voltage: float, reserve: float
     ) -> int | None:
@@ -2262,14 +2274,15 @@ class LoadController:
         if left_h < 1 / 6:
             band /= 2  # siste 10 min: strammere
         house = (self.base_avg_w if self.base_avg_w is not None else base) + reserve
+        current = self.charger_amps or 0
+        per_amp = voltage * self._draw_ratio(current, voltage)  # W bilen trekker per A
 
         def estimate(amps: float) -> float:
-            return used + (house + amps * voltage) * left_h / 1000
+            return used + (house + amps * per_amp) * left_h / 1000
 
         def best(cap: float) -> int:
-            return max(math.floor(((cap - used) * 1000 / left_h - house) / voltage), 0)
+            return max(math.floor(((cap - used) * 1000 / left_h - house) / per_amp), 0)
 
-        current = self.charger_amps or 0
         self.hour_estimate = round(estimate(current), 2)
         if left_h * 3600 < END_HOLD:
             # Siste minuttene hopper regnestykket mye (lite tid igjen å dele

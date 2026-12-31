@@ -125,6 +125,27 @@ async def test_set_normal_from_panel(hass, calls, temps, freezer, hass_ws_client
     assert hass.states.get("climate.stue").attributes["temperature"] == 21.0
 
 
+async def test_temperature_and_settings_in_one_message(
+    hass, calls, temps, freezer, hass_ws_client
+):
+    """Bare temperaturer lagrer ingen innstillinger; kommer det flere felt, lagres de."""
+    entry = await setup_list(hass, calls, list_budget_w=5000)
+    client = await hass_ws_client(hass)
+    base = {
+        "type": "effektstyring/heater_control",
+        "entry_id": entry.entry_id,
+        "entity_id": "climate.kjokken",
+    }
+    options = entry.options
+    await client.send_json_auto_id({**base, "day": 22.0, "normal": 22.0})
+    assert (await client.receive_json())["success"]
+    assert entry.options is options
+    await client.send_json_auto_id({**base, "normal": 22.5, "door": "log"})
+    assert (await client.receive_json())["success"]
+    assert entry.options["heater_control"]["climate.kjokken"]["door"] == "log"
+    await hass.async_block_till_done()
+
+
 async def test_setpoint_kept_when_thermostat_ignores_it_while_off(
     hass, calls, freezer, hass_ws_client
 ):

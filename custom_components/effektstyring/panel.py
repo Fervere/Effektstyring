@@ -1482,18 +1482,16 @@ def ws_heater_control(
             entry.runtime_data.async_set_day(entity_id, msg["day"]),
             f"{DOMAIN} dagtemperatur",
         )
-        if len(msg) <= 5:
-            connection.send_result(msg["id"], {})
-            return
     if "normal" in msg:
         entry.async_create_background_task(
             hass,
             entry.runtime_data.async_set_normal(entity_id, msg["normal"]),
             f"{DOMAIN} settpunkt",
         )
-        if len(msg) <= 5:  # bare temperaturen: ingen endring i styringen
-            connection.send_result(msg["id"], {})
-            return
+    if not msg.keys() - {"id", "type", "entry_id", "entity_id", "day", "normal"}:
+        # Bare temperaturer: ingen endring i styringen
+        connection.send_result(msg["id"], {})
+        return
     sensor = msg.get("sensor", ...)
     if sensor not in (..., None, "") and hass.states.get(sensor) is None:
         connection.send_error(msg["id"], "not_found", "Fant ikke sensoren")

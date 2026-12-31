@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from homeassistant.core import ServiceCall, SupportsResponse
 from homeassistant.util import dt as dt_util
+import pytest
 
 from custom_components.effektstyring.vacation import Vacation
 
@@ -91,6 +92,33 @@ async def test_ongoing_calendar_trip_follows_new_end(hass, calls, setpoints, fre
     await run(hass, freezer, entry, 35)
     (trip,) = vac.trips
     assert dt_util.as_local(trip.end).isoformat().startswith("2026-12-15T12:00")
+
+
+@pytest.mark.parametrize("home", [False, True])
+async def test_renamed_calendar_trip_is_the_same_trip(
+    hass,
+    calls,
+    setpoints,  # noqa: F811
+    freezer,
+    home,
+):
+    """Nytt navn på hendelsen: samme tur, også når den alt er avsluttet."""
+    freezer.move_to("2026-12-11 09:58:00+01:00")
+    event = await calendar(
+        hass, {"start": "2026-12-11", "end": "2026-12-14", "summary": "Ferie"}
+    )
+    entry = await setup_list(hass, calls, data={"vacation_calendar": CAL})
+    vac = entry.runtime_data.vacation
+    await run(hass, freezer, entry, 5)
+    (before,) = vac.trips
+    if home:
+        vac.stop_now()
+        await run(hass, freezer, entry, 2)
+    event["summary"] = "Ferie på hytta"
+    await run(hass, freezer, entry, 35)
+    (trip,) = vac.trips
+    assert trip.id == before.id and trip.name == "Ferie på hytta"
+    assert vac.away_now(dt_util.utcnow()) is not home
 
 
 async def test_unavailable_thermostat_is_restored_later(

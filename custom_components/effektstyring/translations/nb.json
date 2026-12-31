@@ -396,14 +396,14 @@
             },
             "data_description": {
               "grid_name": "Vises på Kostnad-fanen.",
-              "grid_day": "Øre/kWh hverdager kl. 06–22, fra nettselskapets prisliste (L-nett 2026: 32 med mva).",
-              "grid_night": "Øre/kWh kl. 22–06, helg og helligdager (L-nett 2026: 17 med mva).",
+              "grid_day": "Øre/kWh hverdager kl. 06–22, fra nettselskapets prisliste (L-nett 2027: 34,5 med mva).",
+              "grid_night": "Øre/kWh kl. 22–06, helg og helligdager (L-nett 2027: 19,5 med mva).",
               "grid_fixed_fee": "Kr per måned, hvis nettselskapet har fastledd i tillegg til kapasitetsleddet.",
-              "tiers": "Kommaseparert, fra nettselskapet. L-nett 2026: 2,5,10,15,20.",
-              "tier_prices": "Kr per måned, én mer enn grensene. L-nett 2026: 150,250,400,650,900,1150.",
+              "tiers": "Kommaseparert, fra nettselskapet. L-nett 2027: 2,5,10,15,20.",
+              "tier_prices": "Kr per måned, én mer enn grensene. L-nett 2027: 165,275,440,715,990,1265.",
               "grid_incl_vat": "På: energiledd, fastledd og trinnpriser er med mva, slik nettselskapet viser dem."
             },
-            "description": "Energiledd, fastledd og kapasitetsledd. Standard er et eksempel (L-nett 2026, med mva); endre til ditt nettselskap."
+            "description": "Energiledd, fastledd og kapasitetsledd. Standard er et eksempel (L-nett 2027, med mva); endre til ditt nettselskap."
           },
           "car": {
             "name": "Billading",
@@ -526,7 +526,7 @@
           },
           "price": {
             "name": "Staten",
-            "description": "Norgespris, avgifter, mva og strømstøtte. Satsene for 2026; de endres ved nyttår. Øre uten mva, slik Skatteetaten viser dem.",
+            "description": "Norgespris, avgifter, mva og strømstøtte. Satsene for 2027; de endres ved nyttår. Øre uten mva, slik Skatteetaten viser dem.",
             "data": {
               "norgespris_ex": "Norgespris",
               "consumption_tax": "Forbruksavgift",
@@ -540,12 +540,12 @@
               "spot_is_total": "Spotpris-sensoren er totalpris"
             },
             "data_description": {
-              "norgespris_ex": "Øre/kWh uten mva. 40 i 2025–2026 (50 med mva).",
-              "consumption_tax": "Øre/kWh uten mva. 7,13 i 2026 (hele året).",
+              "norgespris_ex": "Øre/kWh uten mva. 45 i 2027 (56,25 med mva).",
+              "consumption_tax": "Øre/kWh uten mva. 7,32 i 2027.",
               "enova_tax": "Øre/kWh uten mva. 1,0.",
               "vat_percent": "25 %, eller 0 % i tiltakssonen i Nord-Troms og Finnmark.",
-              "support_threshold": "Øre/kWh uten mva. Bare for spotpris, per time. 77 i 2026.",
-              "support_share": "Andelen av spotprisen over terskelen staten dekker. 90 % i 2026.",
+              "support_threshold": "Øre/kWh uten mva. Bare for spotpris, per time. 79 i 2027.",
+              "support_share": "Andelen av spotprisen over terskelen staten dekker. 90 % i 2027.",
               "support_cap": "kWh per måned med strømstøtte.",
               "norgespris_cap": "Forbruk over taket koster spotpris uten strømstøtte. 5000 kWh for bolig, 1000 for fritidsbolig.",
               "spot_incl_vat": "Nord Pool fra HACS viser ofte uten mva. Slå på hvis din viser med mva.",
@@ -554,7 +554,7 @@
           },
           "supplier": {
             "name": "Strømselskap",
-            "description": "Avtalen og påslaget. Standard er et eksempel (Lyse, Norgespris 2026); endre til ditt.",
+            "description": "Avtalen og påslaget. Standard er et eksempel (Lyse, Norgespris 2027); endre til ditt.",
             "data": {
               "supplier_name": "Navn",
               "price_agreement": "Strømavtale",

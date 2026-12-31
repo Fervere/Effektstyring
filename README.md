@@ -251,8 +251,8 @@ nettselskap skriver du inn beløpene **med mva**, slik de står på nettsiden (k
 | Seksjon | Innstillinger | Standard (eksempel, endre til ditt) |
 |---|---|---|
 | **Strømselskap** | navn, avtale (Norgespris / Spotpris / Fastpris), påslag, fast beløp per måned, fastpris | Lyse: 5,90 øre/kWh og 55 kr/mnd |
-| **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2026: 32 / 17 øre/kWh, trinn 150 / 250 / 400 / 650 / 900 / 1150 kr |
-| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 40 øre/kWh og 5000 kWh; 7,13 og 1,0 øre/kWh uten mva; 25 %; 90 % over 77 øre/kWh, 5000 kWh |
+| **Nettselskap** | navn, energiledd dag (hverdager 06–22) og natt/helg, fastledd, kapasitetstrinn og pris per trinn | L-nett 2027: 34,5 / 19,5 øre/kWh, trinn 165 / 275 / 440 / 715 / 990 / 1265 kr |
+| **Staten** | Norgespris og tak, forbruksavgift, Enova, mva, strømstøtte (terskel, andel, tak) | 45 øre/kWh og 5000 kWh; 7,32 og 1,0 øre/kWh uten mva; 25 %; 90 % over 79 øre/kWh, 5000 kWh |
 
 Spotpris-sensoren skal være den rå Nord Pool-prisen (velg om den er med mva); er den allerede totalpris, slå på
 **Spotpris-sensoren er totalpris**. En valgfri **Norgespris totalpris**-sensor går foran utregningen. Norgespris over
@@ -271,9 +271,8 @@ riktige. Strøm-fanen viser i dag, denne og forrige måned, hva du har spart (el
 
 | Innstilling (⚙ → Kapasitetsledd) | Standard |
 |---|---|
-| Norgespris | 0,50 kr/kWh med mva (40 øre + mva i 2025–2026) |
+| Norgespris | 0,5625 kr/kWh med mva (45 øre + mva i 2027) |
 | Tak for Norgespris per måned | 5000 kWh. Forbruk over taket koster spotpris i begge regnestykkene |
-| Legg til mva på spotprisen | Av. Slå på hvis sensoren viser pris uten mva |
 
 Med bare spotpris og fast Norgespris sammenlignes selve strømprisen. Vil du ha hele prisen, velg sensorer med alt
 inkludert (nettleiens energiledd, avgifter, påslag og strømstøtte) både for **Spotpris** og **Norgespris (valgfritt)**

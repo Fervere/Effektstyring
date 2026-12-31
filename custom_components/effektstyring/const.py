@@ -288,7 +288,7 @@ DEFAULTS.update(
         OPT_WATER_DAY_END: 15.0,
         OPT_WATER_TEMP_DROP: 10.0,
         OPT_TIERS: "2,5,10,15,20",
-        OPT_TIER_PRICES: "150,250,400,650,900,1150",
+        OPT_TIER_PRICES: "165,275,440,715,990,1265",
         OPT_HOUR_MODE: "off",
         OPT_CHARGE_STABLE: 1.0,
         OPT_BASE_AVG: 2.0,
@@ -354,13 +354,11 @@ METER_MODES = ["hourly", "live"]
 OPT_FIXED_FEE = "grid_fixed_fee"
 OPT_NORGESPRIS = "norgespris"
 OPT_NORGES_CAP = "norgespris_cap"
-OPT_SPOT_VAT = "spot_vat"
 DEFAULTS.update(
     {
         OPT_FIXED_FEE: 0.0,
         OPT_NORGESPRIS: 0.5,
         OPT_NORGES_CAP: 5000.0,
-        OPT_SPOT_VAT: False,
     }
 )
 
@@ -399,21 +397,21 @@ ORE_OPTIONS = (
 DEFAULTS.update(
     {
         OPT_AGREEMENT: "norgespris",
-        OPT_NORGES_EX: 40.0,
+        OPT_NORGES_EX: 45.0,
         OPT_FIXED_PRICE: 0.0,
         OPT_MARKUP: 5.9,
         OPT_SUPPLIER_MONTHLY: 55.0,
-        OPT_GRID_DAY: 32.0,
-        OPT_GRID_NIGHT: 17.0,
-        OPT_CONSUMPTION_TAX: 7.13,
+        OPT_GRID_DAY: 34.5,
+        OPT_GRID_NIGHT: 19.5,
+        OPT_CONSUMPTION_TAX: 7.32,
         OPT_ENOVA: 1.0,
         OPT_VAT: 25.0,
-        OPT_SUPPORT_THRESHOLD: 77.0,
+        OPT_SUPPORT_THRESHOLD: 79.0,
         OPT_SUPPORT_SHARE: 90.0,
         OPT_SUPPORT_CAP: 5000.0,
         OPT_SPOT_INCL_VAT: False,
         OPT_SPOT_TOTAL: False,
-        # Eksempel: Lyse (Norgespris) og L-nett 2026, med mva. Endre til dine selskaper.
+        # Eksempel: Lyse (Norgespris) og L-nett 2027, med mva. Endre til dine selskaper.
         OPT_SUPPLIER_NAME: "Lyse",
         OPT_GRID_NAME: "L-nett",
         OPT_SUPPLIER_VAT: True,
