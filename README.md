@@ -925,6 +925,7 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 |---|---|
 | Grense for listen | Effekt (W) |
 | Effektgrense for ovnene / Antall ovner på | 2000 W / 3 |
+| Boost når ingen er hjemme (alle under Ventilasjon er borte, bilen lader ikke, flere ovner er kalde) | 2400 W, aldri mer enn timen tåler |
 | «Alltid på» teller med i grensen | Av |
 | Kaldt / varmt avvik, forsinkelse | 2,0° / 3,0° / 45 min |
 | Ventetid før utkobling | 10 s |

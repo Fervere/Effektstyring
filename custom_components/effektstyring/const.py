@@ -229,6 +229,7 @@ OPT_LIST_BUDGET_CAR_PCT = "list_budget_car_pct"  # % når bilen trenger plassen
 OPT_LIST_BUDGET_MIN_PCT = "list_budget_min_pct"  # Automatisk: gulv
 OPT_LIST_BUDGET_MAX_PCT = "list_budget_max_pct"  # Automatisk: tak
 OPT_LIST_BOOST = "list_boost_w"  # ekstra W når mange ovner er kalde, 0 = av
+OPT_LIST_BOOST_AWAY = "list_boost_away_w"  # det samme når ingen er hjemme
 OPT_SLEEP_HEATERS = "sleep_heaters"  # ovner som prioriteres når noen sover
 OPT_SLEEP_ENTITIES = "sleep_entities"  # på = noen sover (bryter, sensor)
 OPT_SLEEP_NIGHT = "sleep_night"  # nattvinduet teller også som søvn
@@ -313,6 +314,7 @@ DEFAULTS.update(
         OPT_LIST_BUDGET_MIN_PCT: 30.0,
         OPT_LIST_BUDGET_MAX_PCT: 70.0,
         OPT_LIST_BOOST: 0.0,
+        OPT_LIST_BOOST_AWAY: 2400.0,
         OPT_SLEEP_HEATERS: [],
         OPT_SLEEP_ENTITIES: [],
         OPT_SLEEP_NIGHT: False,
@@ -340,6 +342,8 @@ CONF_PRICE = "price_sensor"
 PANEL_URL = "effektstyring"
 PANEL_COMPONENT = "effektstyring-panel"
 STATIC_URL = "/effektstyring_static"
+
+CAR_CHARGING_W = 1000  # over dette lader bilen
 
 # Styring per ovn
 HEATER_MODES = ("auto", "on", "off")

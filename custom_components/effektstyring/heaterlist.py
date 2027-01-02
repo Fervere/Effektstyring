@@ -46,10 +46,12 @@ from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CAR_CHARGING_W,
     DOMAIN,
     OPT_COLD_LIMIT,
     OPT_HEATER_CONTROL,
     OPT_LIST_BOOST,
+    OPT_LIST_BOOST_AWAY,
     OPT_LIST_BUDGET,
     OPT_LIST_BUDGET_CAR,
     OPT_LIST_BUDGET_CAR_PCT,
@@ -164,9 +166,24 @@ class HeaterList:
         return float(self.rotation.option(OPT_LIST_BUDGET))
 
     @property
+    def away(self) -> bool:
+        """Ingen er hjemme, og bilen lader ikke: ovnene kan få mer."""
+        load = self.rotation.load
+        charging = load is not None and load.car_w > CAR_CHARGING_W
+        return not charging and self.rotation.ventilation.everyone_away()
+
+    @property
+    def boost_max(self) -> float:
+        """Boosten som er valgt (W): en egen når ingen er hjemme."""
+        boost = float(self.rotation.option(OPT_LIST_BOOST) or 0)
+        if self.away:
+            boost = max(boost, float(self.rotation.option(OPT_LIST_BOOST_AWAY) or 0))
+        return boost
+
+    @property
     def boost_w(self) -> float:
         """Ekstra grense nå (W), så langt timen tåler det."""
-        boost = float(self.rotation.option(OPT_LIST_BOOST) or 0)
+        boost = self.boost_max
         room = self.room
         if not self.boosting or boost <= 0 or room is None:
             return 0.0
@@ -303,7 +320,7 @@ class HeaterList:
                     self._auto_w = round(new)
         else:
             self._auto_w = None
-        if float(self.rotation.option(OPT_LIST_BOOST) or 0) <= 0:
+        if self.boost_max <= 0:
             self.boosting = False
             return
         auto = [
