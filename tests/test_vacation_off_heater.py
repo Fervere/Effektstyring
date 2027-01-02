@@ -80,6 +80,24 @@ async def test_off_heater_gets_normal_temperature_back(
     assert target(hass, "climate.bad") == 21.0
 
 
+@pytest.mark.parametrize("away", [19, 23, 16])
+async def test_away_temperature_is_not_mistaken_for_normal(
+    hass, calls, deaf_when_off, freezer, away
+):
+    """Senket like mye som «Senk» (2°): termostaten har likevel ikke tatt imot 21."""
+    freezer.move_to(START)
+    entry = await setup_list(hass, calls, list_budget_w=0)
+    c = entry.runtime_data
+    bad = c.heaters["climate.bad"]
+    set_heater(hass, "climate.bad", "off", current=16.0, target=away)
+    await hass.async_block_till_done()
+    c.expect_setpoint(bad, 21.0)
+    await run(hass, freezer, entry, 3)
+    assert target(hass, "climate.bad") == away  # av: tok ikke imot
+    assert bad.normal == bad.setpoint == 21.0
+    assert bad.pending == 21.0
+
+
 async def test_lowered_again_remembers_normal_temperature(
     hass, calls, deaf_when_off, freezer
 ):
