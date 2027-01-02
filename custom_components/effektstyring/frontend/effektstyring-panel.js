@@ -1637,7 +1637,7 @@ class EffektstyringPanel extends HTMLElement {
       ${this._heatGauge(e)}
       ${this._vacNote(e)}
       <div class="groups"><div class="group active list">
-        <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}${list.boost > 0 && list.mode !== "count" ? ` · økt med ${kw(list.boost)}${list.away ? " (ingen hjemme)" : ""}` : ""}</span></div>
+        <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}${list.boost > 0 && list.mode !== "count" ? ` · økt med ${kw(list.boost)}${list.warming ? " (etter ferie)" : ""}` : ""}</span></div>
         ${rows}
       </div>${floors}</div>
       ${hint}
@@ -1979,9 +1979,9 @@ class EffektstyringPanel extends HTMLElement {
         (["list_budget_w", "list_budget_car_w"].includes(key) && settings.values.list_limit === "count") ||
         (["list_budget_w", "list_budget_car_w"].includes(key) && (settings.values.list_budget_mode || "fixed") !== "fixed") ||
         (["sleep_start", "sleep_end"].includes(key) && !settings.values.sleep_night) ||
-        (key === "list_budget_pct" && (settings.values.list_budget_mode || "fixed") !== "percent") ||
+        (key === "list_budget_pct" && !["percent", "learned"].includes(settings.values.list_budget_mode || "fixed")) ||
         (key === "list_budget_car_pct" && (settings.values.list_budget_mode || "fixed") === "fixed") ||
-        (["list_budget_min_pct", "list_budget_max_pct"].includes(key) && settings.values.list_budget_mode !== "auto") ||
+        (["list_budget_min_pct", "list_budget_max_pct"].includes(key) && !["auto", "learned"].includes(settings.values.list_budget_mode)) ||
         (key === "norgespris_cap" && settings.values.price_agreement !== "norgespris") ||
         (key.startsWith("notify_") && key !== "notify_enabled" && settings.values.notify_enabled === false) ||
         (["notify_auto_ack", "notify_repeat", "notify_max_duration"].includes(key) && !(settings.values.notify_ack || []).length);

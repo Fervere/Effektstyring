@@ -305,7 +305,7 @@
               "list_budget_min_pct": "Automatisk: minst (%)",
               "list_budget_max_pct": "Automatisk: mest (%)",
               "list_boost_pct": "Økning når huset ellers er rolig (%)",
-              "list_boost_away_pct": "Økning når ingen er hjemme (%)",
+              "list_boost_vacation_pct": "Økning ved oppvarming etter ferie (%)",
               "sleep_heaters": "Prioriter når noen sover",
               "sleep_entities": "Noen sover når disse er på",
               "sleep_night": "Nattvinduet teller som søvn",
@@ -330,13 +330,13 @@
               "floor_max_drop": "Faller gulvet mer enn dette under den faste temperaturen mens det venter på tur, får det gå uansett.",
               "floor_peak": "Ser timen ut til å gå over timesgrensen (den samme som laststyringen bruker), venter gulvvarmen som startet sist, med 2 grader lavere settpunkt. Den slipper inn når det er plass i timen (ofte neste time), etter samme lærte ventetid som ved veksling (15–60 min), eller hvis den blir for kald. Gulvet holder på varmen, så det merkes sjelden. Virker også med bare ett gulv.",
               "list_budget_car_w": "Gjelder når «lad nå» er på eller ladeplanen ikke rekker frem, og bilen får mindre enn den vil ha. De varmeste ovnene tas ut først, rolig. Ovner som er under kulde-grensen, slipper inn likevel. Ovnene får plassen tilbake fem minutter etter at bilen har fått nok. 0 slår det av.",
-              "list_budget_mode": "Fast: grensen i W under. Andel: en prosent av summen av lært merkeeffekt, så den følger med når ovner lærer ny effekt eller legges til. Automatisk: det timen tåler minus resten av huset (bereder og annet), mellom minst og mest.",
+              "list_budget_mode": "Fast: grensen i W under. Andel: en prosent av summen av lært merkeeffekt, så den følger med når ovner lærer ny effekt eller legges til. Automatisk: det timen tåler minus resten av huset (bereder og annet), mellom minst og mest. Lært: starter på andelen og står fast. Har mange ovner vært for kalde i mer enn en time de siste 3 timene, går den opp 5 %. Om natten går den ned 5 % hvis det var under et kvarter med mange kalde ovner hele døgnet. Alltid mellom minst og mest. Soverom mens noen sover teller dobbelt.",
               "list_budget_pct": "Andel av summen av lært merkeeffekt. 50 % betyr omtrent halvparten av ovnene på om gangen.",
               "list_budget_car_pct": "Som «Effektgrense for ovnene når bilen trenger plassen», men i prosent av lært merkeeffekt. 0 slår det av.",
               "list_budget_min_pct": "Gulvet for Automatisk, i prosent av lært merkeeffekt.",
               "list_budget_max_pct": "Taket for Automatisk, i prosent av lært merkeeffekt.",
               "list_boost_pct": "Ovnene får så mye mer når minst 2 ovner (eller en firedel av dem) er mer enn 1 grad under settpunktet, og komfyren, berederen og billaderen har vært av i 5 minutter. I prosent av lært merkeeffekt, oppå grensen: 50 % og 25 % blir 75 %. Aldri mer enn timen tåler. 0 slår av.",
-              "list_boost_away_pct": "Det samme når alle personene under Ventilasjon er borte og bilen ikke lader, også mens berederen er på. Den høyeste av de to gjelder. Aldri mer enn timen tåler. 0 slår av.",
+              "list_boost_vacation_pct": "Ovnene får så mye mer mens huset varmes opp til hjemkomst, så varmen kan starte senere og gå fort. Gjelder ikke mens bilen lader. Starttidene regner med den. Den høyeste av de to økningene gjelder. Aldri mer enn timen tåler. 0 slår av.",
               "sleep_heaters": "Ovnene på soverommene. Når noen sover, kommer de først i køen, gir ikke fra seg plassen, og mangler de plass, byttes en vanlig ovn ut uten krav om avviksforskjell.",
               "sleep_entities": "Brytere eller sensorer som betyr at noen sover, f.eks. «Baby sover» eller tilstedeværelse på soverommet.",
               "sleep_night": "På: soverommene prioriteres også i nattvinduet under.",
@@ -753,7 +753,8 @@
       "options": {
         "fixed": "Fast (W)",
         "percent": "Andel av lært effekt (%)",
-        "auto": "Automatisk etter timen"
+        "auto": "Automatisk etter timen",
+        "learned": "Lært (justeres etter kulde)"
       }
     }
   },

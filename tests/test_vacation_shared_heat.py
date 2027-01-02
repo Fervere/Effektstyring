@@ -1,5 +1,7 @@
 """Ovnene deler effektgrensen når huset varmes opp til hjemkomst."""
 
+from datetime import timedelta
+
 from homeassistant.util import dt as dt_util
 import pytest
 
@@ -14,7 +16,7 @@ END = "2026-12-20 12:00:00+01:00"
 async def cold(hass, calls, setpoints, freezer):  # noqa: F811
     """Fire ovner på 1000 W trenger 3 timer hver. Listen har plass til to."""
     freezer.move_to("2026-12-18 08:00:00+01:00")
-    entry = await setup_list(hass, calls)
+    entry = await setup_list(hass, calls, list_boost_vacation_pct=0)
     vac = entry.runtime_data.vacation
     vac.add_trip("Hytta", dt_util.utcnow(), dt_util.parse_datetime(END))
     await run(hass, freezer, entry, 2)
@@ -43,6 +45,16 @@ async def test_start_counts_the_others(hass, cold):
     assert up(vac, H[1]) > "11:00"
 
 
+async def test_higher_limit_starts_later(hass, cold):
+    """Plass til alle fire på en gang: hver starter etter sin egen tid."""
+    hass.config_entries.async_update_entry(
+        cold, options={**cold.options, "list_boost_vacation_pct": 50}
+    )
+    await hass.async_block_till_done()
+    vac = cold.runtime_data.vacation
+    assert {up(vac, h) for h in H} == {"08:30"}
+
+
 async def test_count_limit(hass, cold):
     vac = cold.runtime_data.vacation
     hass.config_entries.async_update_entry(
@@ -65,13 +77,20 @@ async def test_next_starts_when_there_is_room(hass, cold, freezer):
     freezer.move_to(starts[first] - (starts[second] - starts[first]))
     await run(hass, freezer, cold, 1)
     assert set(vac.applied) == set(H)
-    # Den første starter, og nummer to får resten av plassen med en gang
+    # Den første starter. Nummer to venter: det er lenge til den trengs
     freezer.move_to(starts[first])
+    await run(hass, freezer, cold, 4)
+    assert set(vac.applied) == {second, third, last}
+    # En time før egen tid får den resten av plassen
+    freezer.move_to(starts[second] - timedelta(minutes=58))
     await run(hass, freezer, cold, 4)
     assert dt_util.utcnow() < starts[second]
     assert set(vac.applied) == {third, last}
     assert set(cold.runtime_data.heater_list.on) == {first, second}
-    # Nummer to er varm og slås av: den tredje overtar plassen
+    # Begge er på: den tredje får ikke plass før en av dem er varm
+    freezer.move_to(starts[third] - timedelta(minutes=50))
+    await run(hass, freezer, cold, 1)
+    assert third in vac.applied
     set_heater(hass, second, "off", current=21.2, target=21.0)
     await run(hass, freezer, cold, 3)
     assert dt_util.utcnow() < starts[third]

@@ -89,7 +89,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Versjon 1 (to grupper) til 2 (én liste), 2.2: beløp per kWh i øre,
     2.4: varsler med TTS-soner, 2.5: varseltyper for varmepumpen,
-    2.6: ovnenes effektgrense uten «Lært», og boost i prosent."""
+    2.6: økning av ovnenes effektgrense i prosent."""
     if entry.version > 2:
         return False
     if entry.version == 1:
@@ -153,16 +153,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def _list_budget_options(options: dict) -> dict:
-    """«Lært» blir «Automatisk» opp til andelen den startet på. Boost: W -> %."""
-    if options.get("list_budget_mode") == "learned":
-        options["list_budget_mode"] = "auto"
-        options["list_budget_max_pct"] = options.get("list_budget_pct", 50.0)
-    for old, new in (
-        ("list_boost_w", "list_boost_pct"),
-        ("list_boost_away_w", "list_boost_away_pct"),
+    """Økningen av effektgrensen: W -> %."""
+    for old, new, share in (
+        ("list_boost_w", "list_boost_pct", 10.0),
+        ("list_boost_away_w", "list_boost_vacation_pct", 50.0),
     ):
         if old in options:
-            options[new] = 25.0 if float(options.pop(old) or 0) > 0 else 0.0
+            options[new] = share if float(options.pop(old) or 0) > 0 else 0.0
     return options
 
 

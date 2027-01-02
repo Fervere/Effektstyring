@@ -870,44 +870,49 @@ async def test_boost_limited_by_what_the_hour_allows(hass, calls, freezer, monke
     assert hl.boosting and hl.budget == 2300
 
 
-async def test_more_power_when_nobody_is_home(hass, calls, freezer, monkeypatch):
+async def test_more_power_while_heating_up_after_vacation(
+    hass, calls, freezer, monkeypatch
+):
     from types import SimpleNamespace
 
     from custom_components.effektstyring.heaterlist import HeaterList
 
     room = {"w": 9000.0}
     monkeypatch.setattr(HeaterList, "room", property(lambda self: room["w"]))
-    hass.states.async_set("person.a", "not_home")
-    hass.states.async_set("person.b", "home")
     entry = await setup_list(
-        hass,
-        calls,
-        data={"vent_persons": ["person.a", "person.b"]},
-        list_boost_pct=0,
-        list_boost_away_pct=50,
+        hass, calls, list_boost_pct=0, list_boost_vacation_pct=50
     )
     c = entry.runtime_data
     hl = c.heater_list
     set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
     await step(hass, freezer, entry)
-    assert hl.boosting and hl.budget == 2000  # én er hjemme
-    hass.states.async_set("person.b", "not_home")
-    await step(hass, freezer, entry)
+    assert hl.boosting and hl.budget == 2000  # en vanlig kald dag
+    c.vacation._episodes["climate.kjokken"] = {
+        "kind": "heat",
+        "t0": dt_util.utcnow().isoformat(),
+        "temp0": 16.0,
+        "target": 21.0,
+    }
     assert hl.budget == 4000
     room["w"] = 3000.0
     assert hl.budget == 3000  # aldri mer enn timen tåler
     room["w"] = 9000.0
-    # Bilen lader: tilbake til vanlig
-    monkeypatch.setattr(
-        c, "load", SimpleNamespace(
-            car_w=7000.0, heat_yield=False, water=SimpleNamespace(power=0.0)
-        ), raising=False
+    water = SimpleNamespace(power=0.0)
+    load = SimpleNamespace(
+        car_w=7000.0, heat_yield=False, water=water, hour_limit_used=10.0
     )
-    assert hl.budget == 2000
-    c.load.car_w = 0.0
-    assert hl.budget == 4000
-    hass.states.async_set("person.a", "unknown")  # ukjent teller som hjemme
-    assert hl.budget == 2000
+    with monkeypatch.context() as m:
+        m.setattr(c, "load", load, raising=False)
+        assert hl.budget == 2000  # bilen lader
+        load.car_w = 0.0
+        assert hl.budget == 4000
+        assert hl.warm_budget == 4000
+        load.hour_limit_used = 5.0
+        assert hl.warm_budget == 2500  # starttidene regner med timesgrensen
+        load.hour_limit_used = 2.0
+        assert hl.warm_budget == 2000
+    freezer.tick(timedelta(hours=25))
+    assert hl.budget == 2000  # et rom som aldri blir varmt, holder den ikke oppe
     monkeypatch.undo()
 
 
@@ -948,6 +953,59 @@ async def test_sleep_night_window(hass, calls, freezer):
     assert hl.ranked()[0].entity_id == "climate.gang"
 
 
+async def test_learned_budget_rises_after_cold_day(hass, calls, freezer):
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    freezer.move_to("2026-12-13 20:00:00+01:00")
+    entry = await setup_list(
+        hass, calls, list_budget_mode="learned", list_budget_pct=50
+    )
+    hl = entry.runtime_data.heater_list
+    set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
+    assert hl.budget == 2000  # 50 % av 4000 W
+    for _ in range(30):  # 2,5 timer med tre kalde ovner: står fast
+        await step(hass, freezer, entry, seconds=300)
+        assert hl.budget == 2000
+    for _ in range(7):  # 3-timersvinduet er over: opp
+        await step(hass, freezer, entry, seconds=300)
+    assert hl.learned_share == 55 and hl.budget == 2200
+    # Varmt døgn: ned om natten
+    for h in H:
+        set_heater(hass, h, hass.states.get(h).state, current=21.5, target=21.0)
+    freezer.move_to("2026-12-14 00:01:00+01:00")
+    await step(hass, freezer, entry)
+    freezer.move_to("2026-12-15 00:01:00+01:00")
+    await step(hass, freezer, entry)
+    assert hl.learned_share == 50
+
+
+async def test_learned_budget_rests_on_vacation(hass, calls, freezer, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from custom_components.effektstyring.vacation import Trip
+
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    freezer.move_to("2026-12-13 20:00:00+01:00")
+    entry = await setup_list(
+        hass, calls, list_budget_mode="learned", list_budget_pct=50
+    )
+    c = entry.runtime_data
+    hl = c.heater_list
+    for h in H:
+        set_heater(hass, h, "off", current=21.5, target=21.0)
+    now = dt_util.utcnow()
+    c.vacation.trips = [Trip("t", "Hytta", now, now + timedelta(days=9))]
+    monkeypatch.setattr(type(c.vacation), "async_step", AsyncMock())
+    for day in (14, 15, 16):
+        freezer.move_to(f"2026-12-{day} 00:01:00+01:00")
+        await step(hass, freezer, entry)
+    assert hl.learned_share == 50  # senkede rom er ikke et varmt døgn
+    c.vacation.trips = []
+    for day in (17, 18):
+        freezer.move_to(f"2026-12-{day} 00:01:00+01:00")
+        await step(hass, freezer, entry)
+    assert hl.learned_share == 45
+
+
 async def test_more_power_when_the_house_is_quiet(hass, calls, freezer, monkeypatch):
     from types import SimpleNamespace
 
@@ -960,7 +1018,6 @@ async def test_more_power_when_the_house_is_quiet(hass, calls, freezer, monkeypa
         list_budget_mode="percent",
         list_budget_pct=50,
         list_boost_pct=25,
-        list_boost_away_pct=0,
     )
     c = entry.runtime_data
     hl = c.heater_list
@@ -985,7 +1042,7 @@ async def test_more_power_when_the_house_is_quiet(hass, calls, freezer, monkeypa
     monkeypatch.undo()
 
 
-def test_learned_limit_and_watt_boost_are_migrated():
+def test_watt_boost_is_migrated():
     from custom_components.effektstyring import _list_budget_options
 
     assert _list_budget_options(
@@ -997,11 +1054,11 @@ def test_learned_limit_and_watt_boost_are_migrated():
             "list_boost_away_w": 0,
         }
     ) == {
-        "list_budget_mode": "auto",
+        "list_budget_mode": "learned",
         "list_budget_pct": 50,
-        "list_budget_max_pct": 50,
-        "list_boost_pct": 25.0,
-        "list_boost_away_pct": 0.0,
+        "list_budget_max_pct": 70,
+        "list_boost_pct": 10.0,
+        "list_boost_vacation_pct": 0.0,
     }
     assert _list_budget_options({"list_budget_mode": "fixed"}) == {
         "list_budget_mode": "fixed"
