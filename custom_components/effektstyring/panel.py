@@ -971,6 +971,7 @@ def _entry_info(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             "used": round(c.heater_list.used),
             "budget_mode": c.heater_list.budget_mode,
             "boost": round(c.heater_list.boost_w),
+            "warming": c.heater_list.warming,
             "mode": c.heater_list.limit_mode,
             "max_count": c.heater_list.max_count,
             "count": len(

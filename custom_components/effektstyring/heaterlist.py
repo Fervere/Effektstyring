@@ -51,7 +51,7 @@ from .const import (
     OPT_COLD_LIMIT,
     OPT_HEATER_CONTROL,
     OPT_LIST_BOOST,
-    OPT_LIST_BOOST_AWAY,
+    OPT_LIST_BOOST_VACATION,
     OPT_LIST_BUDGET,
     OPT_LIST_BUDGET_CAR,
     OPT_LIST_BUDGET_CAR_PCT,
@@ -94,6 +94,9 @@ LEARN_STEP = 5.0  # %-poeng per justering
 LEARN_WINDOW_S = 3 * 3600  # opp vurderes hver 3. time
 LEARN_UP_S = 3600  # mer enn så lenge med mange kalde ovner i vinduet: opp
 LEARN_DOWN_H = 0.25  # under så mange timer i døgnet: ned om natten
+QUIET_AFTER = 300  # s uten komfyr, bereder og billading før grensen går opp
+WARM_RESERVE_W = 2500  # W til resten av huset når huset varmes opp etter ferie
+WATER_ON_W = 200  # over dette varmer berederen
 
 
 class HeaterList:
@@ -116,6 +119,7 @@ class HeaterList:
         self._learn_at: datetime | None = None
         self.window_s = 0.0  # kalde sekunder i dette 3-timersvinduet
         self._window_start: datetime | None = None
+        self._busy_at: datetime | None = None  # sist noe annet stort var på
 
     # ------------------------------------------------------------------ verdier
 
@@ -166,19 +170,58 @@ class HeaterList:
         return float(self.rotation.option(OPT_LIST_BUDGET))
 
     @property
-    def away(self) -> bool:
-        """Ingen er hjemme, og bilen lader ikke: ovnene kan få mer."""
+    def _car_charging(self) -> bool:
         load = self.rotation.load
-        charging = load is not None and load.car_w > CAR_CHARGING_W
-        return not charging and self.rotation.ventilation.everyone_away()
+        return load is not None and load.car_w > CAR_CHARGING_W
+
+    @property
+    def warming(self) -> bool:
+        """Huset varmes opp etter ferie, og bilen lader ikke: ovnene får mer."""
+        return not self._car_charging and self.rotation.vacation.warming
+
+    @property
+    def warm_budget(self) -> float:
+        """Grensen starttidene til hjemkomst regner med (W).
+
+        Den økte grensen, men ikke mer enn timesgrensen har plass til når resten
+        av huset har fått sitt. Aldri under den vanlige.
+        """
+        base = self.base_budget
+        budget = base + self._pct(OPT_LIST_BOOST_VACATION)
+        load = self.rotation.load
+        limit = load.hour_limit_used if load is not None else None
+        if limit:
+            budget = min(budget, limit * 1000 - WARM_RESERVE_W)
+        return max(budget, base)
+
+    @property
+    def _busy(self) -> bool:
+        """Komfyren, berederen eller billaderen er på."""
+        load = self.rotation.load
+        water = load.water.power if load is not None else None
+        return (
+            self._car_charging
+            or self.rotation.cooking.active
+            or (water or 0.0) > WATER_ON_W
+        )
+
+    @property
+    def quiet(self) -> bool:
+        """Ingenting annet stort er på, og har ikke vært det på litt."""
+        if self._busy:
+            return False
+        last = self._busy_at
+        return (
+            last is None or (dt_util.utcnow() - last).total_seconds() >= QUIET_AFTER
+        )
 
     @property
     def boost_max(self) -> float:
-        """Boosten som er valgt (W): en egen når ingen er hjemme."""
-        boost = float(self.rotation.option(OPT_LIST_BOOST) or 0)
-        if self.away:
-            boost = max(boost, float(self.rotation.option(OPT_LIST_BOOST_AWAY) or 0))
-        return boost
+        """Det grensen kan økes med nå (W), før det timen tåler."""
+        return max(
+            self._pct(OPT_LIST_BOOST) if self.quiet else 0.0,
+            self._pct(OPT_LIST_BOOST_VACATION) if self.warming else 0.0,
+        )
 
     @property
     def boost_w(self) -> float:
@@ -257,6 +300,13 @@ class HeaterList:
             self.cold_s += seconds
             self.window_s += seconds
 
+    def _pause_learn(self, now: datetime) -> None:
+        """Start på nytt etterpå, så pausen ikke teller som et varmt døgn."""
+        if self.rotation.vacation.active(now):
+            self.cold_s = self.window_s = 0.0
+            self._window_start = self._learn_day = None
+        self._learn_at = None
+
     def _close_learn_day(self, now: datetime) -> None:
         """Om natten: ned etter et varmt døgn."""
         hours = self.cold_s / 3600
@@ -303,6 +353,8 @@ class HeaterList:
 
     def _update_budget(self) -> None:
         """Automatisk grense og boost, med litt treghet så det ikke flimrer."""
+        if self._busy:
+            self._busy_at = dt_util.utcnow()
         if self.budget_mode == "auto":
             room = self.room
             if room is None:
@@ -320,9 +372,6 @@ class HeaterList:
                     self._auto_w = round(new)
         else:
             self._auto_w = None
-        if self.boost_max <= 0:
-            self.boosting = False
-            return
         auto = [
             h
             for h in self.rotation.heaters.values()
@@ -614,8 +663,11 @@ class HeaterList:
                 return
         fixed = [h for h in on if h.mode == "on"]
         on = [h for h in on if h.mode == "auto"]
-        if not r.cooking.active:
-            self._learn(now)  # kaldere rom da er ikke for lite effekt
+        # Lager mat eller på ferie: kaldt eller senket da sier ikke noe om grensen
+        if r.cooking.active or r.vacation.active(now):
+            self._pause_learn(now)
+        else:
+            self._learn(now)
         self._update_budget()
 
         candidates = [

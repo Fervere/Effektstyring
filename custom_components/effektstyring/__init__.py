@@ -88,7 +88,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RotationConfigEntry) -> 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Versjon 1 (to grupper) til 2 (én liste), 2.2: beløp per kWh i øre,
-    2.4: varsler med TTS-soner, 2.5: varseltyper for varmepumpen."""
+    2.4: varsler med TTS-soner, 2.5: varseltyper for varmepumpen,
+    2.6: økning av ovnenes effektgrense i prosent."""
     if entry.version > 2:
         return False
     if entry.version == 1:
@@ -145,7 +146,21 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             new = [k for k in ("setpoint", "noheat") if k not in kinds]
             options[OPT_NOTIFY_KINDS] = [*kinds, *new]
         hass.config_entries.async_update_entry(entry, options=options, minor_version=5)
+    if entry.version == 2 and entry.minor_version < 6:
+        options = _list_budget_options(dict(entry.options))
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=6)
     return True
+
+
+def _list_budget_options(options: dict) -> dict:
+    """Økningen av effektgrensen: W -> %."""
+    for old, new, share in (
+        ("list_boost_w", "list_boost_pct", 10.0),
+        ("list_boost_away_w", "list_boost_vacation_pct", 50.0),
+    ):
+        if old in options:
+            options[new] = share if float(options.pop(old) or 0) > 0 else 0.0
+    return options
 
 
 def _tts_options(options: dict) -> dict:

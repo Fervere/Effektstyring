@@ -113,7 +113,7 @@ from .const import (
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
     OPT_LIST_BOOST,
-    OPT_LIST_BOOST_AWAY,
+    OPT_LIST_BOOST_VACATION,
     OPT_LIST_BUDGET,
     OPT_LIST_BUDGET_CAR,
     OPT_LIST_BUDGET_CAR_PCT,
@@ -372,7 +372,7 @@ class EffektstyringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Veiviser: velg ovner, deretter sensorer, sikring, lader og ekstra."""
 
     VERSION = 2
-    MINOR_VERSION = 5
+    MINOR_VERSION = 6
 
     def __init__(self) -> None:
         """Samle data mellom stegene."""
@@ -819,8 +819,8 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_LIST_BUDGET_CAR_PCT: _number(0, 100, 5, "%"),
         OPT_LIST_BUDGET_MIN_PCT: _number(5, 100, 5, "%"),
         OPT_LIST_BUDGET_MAX_PCT: _number(5, 100, 5, "%"),
-        OPT_LIST_BOOST: _number(0, 10000, 100, "W"),
-        OPT_LIST_BOOST_AWAY: _number(0, 10000, 100, "W"),
+        OPT_LIST_BOOST: _number(0, 100, 5, "%"),
+        OPT_LIST_BOOST_VACATION: _number(0, 100, 5, "%"),
         vol.Optional(OPT_SLEEP_HEATERS): _entities("climate", multiple=True),
         vol.Optional(OPT_SLEEP_ENTITIES): _entities(
             ["binary_sensor", "input_boolean", "switch"], multiple=True

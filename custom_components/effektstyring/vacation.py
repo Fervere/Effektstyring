@@ -68,6 +68,8 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_TEMP = {"heater": 16.0, "floor": 20.0, "pump": 17.0}
 DEFAULT_RATE = {"heater": 2.0, "floor": 0.5, "pump": 1.5}  # °C per time før det er lært
 MARGIN_H = 0.5
+EARLY_H = 1.0  # t før egen tid en ovn kan starte når det er ledig effekt
+WARMING_MAX = timedelta(hours=24)  # så lenge får ovnene mer etter oppstart
 COOL_DROP = 1.0  # grader gulvvarmen får falle før avreise
 HOME_END = 600  # s hjemme før ferien avsluttes
 AWAY_FIRST = timedelta(hours=2)  # snur dere før dette, var noe glemt hjemme
@@ -563,6 +565,17 @@ class Vacation:
         rate = self._rate(entity_id)
         return max(target - temp, 0.0) / rate + MARGIN_H
 
+    @property
+    def warming(self) -> bool:
+        """En ovn er på vei opp fra bortetemperaturen etter ferien."""
+        now = dt_util.utcnow()
+        for entity_id in self.rotation.heaters:
+            episode = self._episodes.get(entity_id) or {}
+            start = dt_util.parse_datetime(episode.get("t0") or "")
+            if episode.get("kind") == "heat" and start and now - start < WARMING_MAX:
+                return True
+        return False
+
     def _listed(self, entity_id: str) -> bool:
         """Ovnen slås på av listen, og deler effektgrensen med de andre."""
         heater = self.rotation.heaters.get(entity_id)
@@ -591,7 +604,7 @@ class Vacation:
                 need[other] = hours - MARGIN_H
         queue = 0.0
         mode = heater_list.limit_mode
-        budget = heater_list.base_budget
+        budget = heater_list.warm_budget
         if mode in ("power", "both") and budget > 0:
             heaters = self.rotation.heaters
             queue = sum(heater_list.rated(heaters[e]) * h for e, h in need.items())
@@ -629,6 +642,9 @@ class Vacation:
         if not waiting:
             return None
         entity_id = min(waiting, key=lambda e: self.up_at(e, trip) or now)
+        up = self.up_at(entity_id, trip)
+        if up is not None and up - now > timedelta(hours=EARLY_H):
+            return None  # ikke varmt lenge før dere kommer
         on = [heaters[e] for e in heater_list.on if e != entity_id]
         auto = [h for h in on if h.mode == "auto"]
         fixed = [h for h in on if h.mode != "auto"]

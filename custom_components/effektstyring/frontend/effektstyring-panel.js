@@ -1637,7 +1637,7 @@ class EffektstyringPanel extends HTMLElement {
       ${this._heatGauge(e)}
       ${this._vacNote(e)}
       <div class="groups"><div class="group active list">
-        <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}</span></div>
+        <div class="g-head"><b>Etter avvik</b><span class="muted">størst avvik først</span><span class="spacer"></span><span class="muted">${list.mode === "count" ? `${list.count} av ${list.max_count} ovner` : list.mode === "both" ? `${list.count} av ${list.max_count} ovner · ${kw(list.used)} av ${kw(list.budget)}` : `${kw(list.used)} av ${kw(list.budget)}`}${list.boost > 0 && list.mode !== "count" ? ` · økt med ${kw(list.boost)}${list.warming ? " (etter ferie)" : ""}` : ""}</span></div>
         ${rows}
       </div>${floors}</div>
       ${hint}
