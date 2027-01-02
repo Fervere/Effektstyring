@@ -851,7 +851,7 @@ async def test_boost_when_many_are_cold(hass, calls, freezer, monkeypatch):
     from custom_components.effektstyring.heaterlist import HeaterList
 
     monkeypatch.setattr(HeaterList, "room", property(lambda self: 5000.0))
-    entry = await setup_list(hass, calls, list_boost_w=1000)
+    entry = await setup_list(hass, calls, list_boost_pct=25)
     hl = entry.runtime_data.heater_list
     set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
     for _ in range(3):
@@ -864,7 +864,7 @@ async def test_boost_limited_by_what_the_hour_allows(hass, calls, freezer, monke
     from custom_components.effektstyring.heaterlist import HeaterList
 
     monkeypatch.setattr(HeaterList, "room", property(lambda self: 2300.0))
-    entry = await setup_list(hass, calls, list_boost_w=1000)
+    entry = await setup_list(hass, calls, list_boost_pct=25)
     hl = entry.runtime_data.heater_list
     await step(hass, freezer, entry)
     assert hl.boosting and hl.budget == 2300
@@ -883,14 +883,14 @@ async def test_more_power_when_nobody_is_home(hass, calls, freezer, monkeypatch)
         hass,
         calls,
         data={"vent_persons": ["person.a", "person.b"]},
-        list_boost_w=500,
-        list_boost_away_w=2000,
+        list_boost_pct=0,
+        list_boost_away_pct=50,
     )
     c = entry.runtime_data
     hl = c.heater_list
     set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
     await step(hass, freezer, entry)
-    assert hl.boosting and hl.budget == 2500  # én er hjemme: vanlig boost
+    assert hl.boosting and hl.budget == 2000  # én er hjemme
     hass.states.async_set("person.b", "not_home")
     await step(hass, freezer, entry)
     assert hl.budget == 4000
@@ -899,13 +899,15 @@ async def test_more_power_when_nobody_is_home(hass, calls, freezer, monkeypatch)
     room["w"] = 9000.0
     # Bilen lader: tilbake til vanlig
     monkeypatch.setattr(
-        c, "load", SimpleNamespace(car_w=7000.0, heat_yield=False), raising=False
+        c, "load", SimpleNamespace(
+            car_w=7000.0, heat_yield=False, water=SimpleNamespace(power=0.0)
+        ), raising=False
     )
-    assert hl.budget == 2500
+    assert hl.budget == 2000
     c.load.car_w = 0.0
     assert hl.budget == 4000
     hass.states.async_set("person.a", "unknown")  # ukjent teller som hjemme
-    assert hl.budget == 2500
+    assert hl.budget == 2000
     monkeypatch.undo()
 
 
@@ -946,29 +948,64 @@ async def test_sleep_night_window(hass, calls, freezer):
     assert hl.ranked()[0].entity_id == "climate.gang"
 
 
-async def test_learned_budget_rises_after_cold_day(hass, calls, freezer):
-    await hass.config.async_set_time_zone("Europe/Oslo")
-    freezer.move_to("2026-12-13 20:00:00+01:00")
+async def test_more_power_when_the_house_is_quiet(hass, calls, freezer, monkeypatch):
+    from types import SimpleNamespace
+
+    from custom_components.effektstyring.heaterlist import HeaterList
+
+    monkeypatch.setattr(HeaterList, "room", property(lambda self: 9000.0))
     entry = await setup_list(
-        hass, calls, list_budget_mode="learned", list_budget_pct=50
+        hass,
+        calls,
+        list_budget_mode="percent",
+        list_budget_pct=50,
+        list_boost_pct=25,
+        list_boost_away_pct=0,
     )
-    hl = entry.runtime_data.heater_list
+    c = entry.runtime_data
+    hl = c.heater_list
     set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
-    assert hl.budget == 2000  # 50 % av 4000 W
-    for _ in range(30):  # 2,5 timer med tre kalde ovner: står fast
-        await step(hass, freezer, entry, seconds=300)
-        assert hl.budget == 2000
-    for _ in range(7):  # 3-timersvinduet er over: opp
-        await step(hass, freezer, entry, seconds=300)
-    assert hl.learned_share == 55 and hl.budget == 2200
-    # Varmt døgn: ned om natten
-    for h in H:
-        set_heater(hass, h, hass.states.get(h).state, current=21.5, target=21.0)
-    freezer.move_to("2026-12-14 00:01:00+01:00")
     await step(hass, freezer, entry)
-    freezer.move_to("2026-12-15 00:01:00+01:00")
-    await step(hass, freezer, entry)
-    assert hl.learned_share == 50
+    assert hl.budget == 3000  # 50 % + 25 % av 4000 W
+    water = SimpleNamespace(power=1900.0)
+    load = SimpleNamespace(car_w=0.0, heat_yield=False, water=water)
+    monkeypatch.setattr(c, "load", load, raising=False)
+    hl._update_budget()
+    assert hl.budget == 2000  # berederen varmer
+    water.power = 0.0
+    hl._update_budget()
+    assert hl.budget == 2000  # nettopp av: venter litt, så det ikke flimrer
+    freezer.tick(301)
+    assert hl.budget == 3000
+    load.car_w = 7000.0
+    assert hl.budget == 2000  # bilen lader
+    load.car_w = 0.0
+    monkeypatch.setattr(type(c.cooking), "active", property(lambda self: True))
+    assert hl.budget == 2000  # lager mat
+    monkeypatch.undo()
+
+
+def test_learned_limit_and_watt_boost_are_migrated():
+    from custom_components.effektstyring import _list_budget_options
+
+    assert _list_budget_options(
+        {
+            "list_budget_mode": "learned",
+            "list_budget_pct": 50,
+            "list_budget_max_pct": 70,
+            "list_boost_w": 600,
+            "list_boost_away_w": 0,
+        }
+    ) == {
+        "list_budget_mode": "auto",
+        "list_budget_pct": 50,
+        "list_budget_max_pct": 50,
+        "list_boost_pct": 25.0,
+        "list_boost_away_pct": 0.0,
+    }
+    assert _list_budget_options({"list_budget_mode": "fixed"}) == {
+        "list_budget_mode": "fixed"
+    }
 
 
 async def test_own_sleep_signal_only_for_that_room(

@@ -114,6 +114,18 @@ merkeeffekten deres når **Effektgrense for ovnene** (W). En ovn slås på når 
 | Antall ovner | De N kaldeste står på, satt med **Antall ovner på** (standard 3) |
 | Begge | Den grensen som nås først |
 
+**Type effektgrense** velger hvordan grensen i W settes:
+
+| Type | Virkning |
+|---|---|
+| Fast | En grense i W |
+| Andel | En prosent av ovnenes samlede, lærte merkeeffekt |
+| Automatisk | Det timen tåler minus resten av huset, mellom «minst» og «mest» (%). Ned når komfyr eller bereder tar plassen |
+
+Er flere ovner mer enn 1° for kalde, kan grensen økes med en prosent av merkeeffekten: når komfyr, bereder og
+billader har vært av i 5 minutter, og når ingen er hjemme og bilen ikke lader. Den høyeste gjelder, og aldri mer enn
+timen tåler.
+
 | Bytte i listen | Virkning |
 |---|---|
 | Til settpunktet er nådd | En ovn står på til den er 0,2° over settpunktet, så får den med størst avvik plassen |
@@ -925,7 +937,7 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 |---|---|
 | Grense for listen | Effekt (W) |
 | Effektgrense for ovnene / Antall ovner på | 2000 W / 3 |
-| Boost når ingen er hjemme (alle under Ventilasjon er borte, bilen lader ikke, flere ovner er kalde) | 2400 W, aldri mer enn timen tåler |
+| Økning når huset ellers er rolig / når ingen er hjemme | Av / 25 % |
 | «Alltid på» teller med i grensen | Av |
 | Kaldt / varmt avvik, forsinkelse | 2,0° / 3,0° / 45 min |
 | Ventetid før utkobling | 10 s |

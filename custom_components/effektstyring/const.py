@@ -223,13 +223,14 @@ LIST_LIMITS = ["power", "count", "both"]
 LIST_SWAPS = ["setpoint", "deviation"]
 OPT_LIST_SWAP_DIFF = "list_swap_diff"
 OPT_LIST_BUDGET_MODE = "list_budget_mode"  # "fixed", "percent" eller "auto"
-LIST_BUDGET_MODES = ["fixed", "percent", "auto", "learned"]
+LIST_BUDGET_MODES = ["fixed", "percent", "auto"]
 OPT_LIST_BUDGET_PCT = "list_budget_pct"  # % av lært merkeeffekt
 OPT_LIST_BUDGET_CAR_PCT = "list_budget_car_pct"  # % når bilen trenger plassen
 OPT_LIST_BUDGET_MIN_PCT = "list_budget_min_pct"  # Automatisk: gulv
 OPT_LIST_BUDGET_MAX_PCT = "list_budget_max_pct"  # Automatisk: tak
-OPT_LIST_BOOST = "list_boost_w"  # ekstra W når mange ovner er kalde, 0 = av
-OPT_LIST_BOOST_AWAY = "list_boost_away_w"  # det samme når ingen er hjemme
+# Ekstra når mange ovner er kalde, i % av lært merkeeffekt (0 = av)
+OPT_LIST_BOOST = "list_boost_pct"  # komfyr, bereder og billader er av
+OPT_LIST_BOOST_AWAY = "list_boost_away_pct"  # ingen er hjemme
 OPT_SLEEP_HEATERS = "sleep_heaters"  # ovner som prioriteres når noen sover
 OPT_SLEEP_ENTITIES = "sleep_entities"  # på = noen sover (bryter, sensor)
 OPT_SLEEP_NIGHT = "sleep_night"  # nattvinduet teller også som søvn
@@ -314,7 +315,7 @@ DEFAULTS.update(
         OPT_LIST_BUDGET_MIN_PCT: 30.0,
         OPT_LIST_BUDGET_MAX_PCT: 70.0,
         OPT_LIST_BOOST: 0.0,
-        OPT_LIST_BOOST_AWAY: 2400.0,
+        OPT_LIST_BOOST_AWAY: 25.0,
         OPT_SLEEP_HEATERS: [],
         OPT_SLEEP_ENTITIES: [],
         OPT_SLEEP_NIGHT: False,
