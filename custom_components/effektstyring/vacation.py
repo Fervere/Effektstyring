@@ -563,6 +563,79 @@ class Vacation:
         rate = self._rate(entity_id)
         return max(target - temp, 0.0) / rate + MARGIN_H
 
+    def _listed(self, entity_id: str) -> bool:
+        """Ovnen slås på av listen, og deler effektgrensen med de andre."""
+        heater = self.rotation.heaters.get(entity_id)
+        return (
+            heater is not None
+            and heater.mode == "auto"
+            and self.device(entity_id)["action"] != "keep"
+        )
+
+    def warm_hours(self, entity_id: str) -> float:
+        """Timer før hjemkomst termostaten må starte (med margin).
+
+        Ovnene i listen deler effektgrensen. Den som trenger lengst tid, starter
+        først, og regner med det de andre også skal ha før hjemkomst.
+        """
+        own = self.heat_hours(entity_id)
+        if not self._listed(entity_id):
+            return own
+        heater_list = self.rotation.heater_list
+        need = {}
+        for other in self.devices():
+            if not self._listed(other):
+                continue
+            hours = self.heat_hours(other)
+            if hours <= own:
+                need[other] = hours - MARGIN_H
+        queue = 0.0
+        mode = heater_list.limit_mode
+        budget = heater_list.base_budget
+        if mode in ("power", "both") and budget > 0:
+            heaters = self.rotation.heaters
+            queue = sum(heater_list.rated(heaters[e]) * h for e, h in need.items())
+            queue /= budget
+        if mode in ("count", "both") and heater_list.max_count > 0:
+            queue = max(queue, sum(need.values()) / heater_list.max_count)
+        return max(own, queue + MARGIN_H)
+
+    def _next_in_line(self, trip: Trip, now: datetime) -> str | None:
+        """Neste ovn som kan starte før tiden, fordi det er ledig effekt.
+
+        Gjelder når oppvarmingen til hjemkomst er i gang, og ingen av ovnene som
+        har startet, står i kø. Ovner som får varme fra pumpen, venter på den.
+        """
+        heaters = self.rotation.heaters
+        heater_list = self.rotation.heater_list
+        started = [
+            h for e, h in heaters.items() if self._listed(e) and self._done_for(e, trip)
+        ]
+        if not started or any(
+            not heater_list.is_on(h.entity_id)
+            and h.available
+            and not h.held_off
+            and h.deviation is not None
+            and h.deviation <= -REACHED
+            for h in started
+        ):
+            return None
+        helped = self._helped() if float(self.option(OPT_VAC_PUMP_LEAD)) else []
+        waiting = [
+            e
+            for e in self.applied
+            if self._listed(e) and heaters[e].available and e not in helped
+        ]
+        if not waiting:
+            return None
+        entity_id = min(waiting, key=lambda e: self.up_at(e, trip) or now)
+        on = [heaters[e] for e in heater_list.on if e != entity_id]
+        auto = [h for h in on if h.mode == "auto"]
+        fixed = [h for h in on if h.mode != "auto"]
+        return (
+            entity_id if heater_list.fits([*auto, heaters[entity_id]], fixed) else None
+        )
+
     def _helped(self) -> list[str]:
         """Ovnene varmepumpen skal starte før."""
         return [
@@ -576,7 +649,7 @@ class Vacation:
         end = self._end(trip)
         if end is None:
             return None
-        own = end - timedelta(hours=self.heat_hours(entity_id))
+        own = end - timedelta(hours=self.warm_hours(entity_id))
         lead = float(self.option(OPT_VAC_PUMP_LEAD))
         if (
             self.device(entity_id)["type"] != "pump"
@@ -585,7 +658,8 @@ class Vacation:
         ):
             return own
         starts = [
-            end - timedelta(hours=self.heat_hours(e) + lead) for e in self._helped()
+            end - timedelta(hours=self.warm_hours(e) + lead)
+            for e in self._helped()
         ]
         return min([own, *starts])
 
@@ -681,6 +755,11 @@ class Vacation:
                         await self._confirm(entity_id)
                 elif now >= down and not up_due and not self._done_for(entity_id, trip):
                     await self._apply(entity_id, dev, now)
+            # Én om gangen: listen slår den på før neste vurderes
+            if self._end(trip) is not None and (early := self._next_in_line(trip, now)):
+                await self._restore(
+                    early, now, "varmer opp til hjemkomst (ledig effekt)"
+                )
             self._learn_step(now)
         finally:
             self._busy = False
@@ -1044,7 +1123,15 @@ class Vacation:
                 continue
             hours = (now - t0).total_seconds() / 3600
             if ep["kind"] == "heat":
+                if self._listed(entity_id) and not self.device(entity_id)["pumped"]:
+                    # Bare tiden ovnen var på: resten sto den i kø
+                    last = dt_util.parse_datetime(ep.get("at") or "") or t0
+                    passed = (now - last).total_seconds()
+                    on = self.rotation.heater_list.is_on(entity_id) and passed <= 300
+                    ep["on_s"] = ep.get("on_s", 0.0) + (passed if on else 0.0)
+                    ep["at"] = now.isoformat()
                 if temp >= ep["target"] - REACHED:
+                    hours = ep["on_s"] / 3600 if "on_s" in ep else hours
                     rise = temp - ep["temp0"]
                     if hours >= 0.25 and rise >= 0.5:
                         self._learned(

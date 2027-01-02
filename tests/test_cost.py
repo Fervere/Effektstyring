@@ -189,6 +189,7 @@ async def test_consumers_and_sensors(hass, calls, freezer):
     assert hass.states.get("sensor.effektstyring_spart_norgespris_maned") is None
 
 
+@pytest.mark.freeze_time("2026-12-01 12:00:00+01:00")  # satsene for 2026
 async def test_migrates_prices_to_ore(hass, calls):
     entry = MockConfigEntry(
         domain=DOMAIN,
