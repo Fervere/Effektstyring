@@ -424,7 +424,8 @@ Fanen **Ferie** senker huset mens dere er borte og varmer det opp til dere er hj
   omtrent 1 grad (lært), standard 8 timer.
 - **Opp:** hver termostat starter når (settpunkt − temperatur nå) / oppvarming per time + en halv time er igjen til
   hjemkomst. Oppvarmingen læres per termostat; før det brukes 12 timer for gulvvarme og 3 timer for ovner. Ovnene
-  varmes gjennom listen innenfor effektgrensen, så hjemkomsten ikke gir ny topp.
+  varmes gjennom listen innenfor effektgrensen, så hjemkomsten ikke gir ny topp. Starttidene regner med at de deler på
+  den. Blir det ledig effekt før neste starttid, starter neste ovn med en gang.
 - **Varmepumpen først:** kryss av «Får varme fra pumpen» for ovnene i rommene varmepumpen når. Ved planlagt hjemkomst
   starter pumpen 3 timer (kan endres) før den første av dem. Ovnene starter senere jo varmere rommet er blitt, og tar
   bare resten. Kommer dere hjem før planen, er det ikke noe forsprang.
@@ -924,6 +925,7 @@ Ukjent arbeidsdag regnes som arbeidsdag.
 |---|---|
 | Grense for listen | Effekt (W) |
 | Effektgrense for ovnene / Antall ovner på | 2000 W / 3 |
+| Boost når ingen er hjemme (alle under Ventilasjon er borte, bilen lader ikke, flere ovner er kalde) | 2400 W, aldri mer enn timen tåler |
 | «Alltid på» teller med i grensen | Av |
 | Kaldt / varmt avvik, forsinkelse | 2,0° / 3,0° / 45 min |
 | Ventetid før utkobling | 10 s |

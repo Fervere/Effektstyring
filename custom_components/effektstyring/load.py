@@ -54,6 +54,7 @@ from .car_plan import Slot, choose_slots, merge, plan_level
 from .charge_stats import ChargeStats
 from .comfort import ComfortController
 from .const import (
+    CAR_CHARGING_W,
     CONF_CHARGER,
     CONF_CHARGER_CAP,
     CONF_CHARGER_POWER,
@@ -153,7 +154,6 @@ PLAN_EFFICIENCY = 0.9  # tap i lader og batteri
 PLAN_HYSTERESIS = 2  # A før planen endres
 PLAN_DOWN_HOLD = 1800  # s mellom hver nedtrapping i planen
 PLAN_RESERVE = timedelta(minutes=30)  # planen vil være ferdig så lenge før avreise
-CAR_CHARGING_W = 1000  # over dette lader bilen
 SUMMARY_WEEKDAY = 6  # søndag
 SUMMARY_HOUR = 19
 SOC_RESTART = 2  # % under målet før ladingen starter igjen

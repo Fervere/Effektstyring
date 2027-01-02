@@ -870,6 +870,45 @@ async def test_boost_limited_by_what_the_hour_allows(hass, calls, freezer, monke
     assert hl.boosting and hl.budget == 2300
 
 
+async def test_more_power_when_nobody_is_home(hass, calls, freezer, monkeypatch):
+    from types import SimpleNamespace
+
+    from custom_components.effektstyring.heaterlist import HeaterList
+
+    room = {"w": 9000.0}
+    monkeypatch.setattr(HeaterList, "room", property(lambda self: room["w"]))
+    hass.states.async_set("person.a", "not_home")
+    hass.states.async_set("person.b", "home")
+    entry = await setup_list(
+        hass,
+        calls,
+        data={"vent_persons": ["person.a", "person.b"]},
+        list_boost_w=500,
+        list_boost_away_w=2000,
+    )
+    c = entry.runtime_data
+    hl = c.heater_list
+    set_heater(hass, "climate.kjokken", "off", current=19.5, target=21.0)
+    await step(hass, freezer, entry)
+    assert hl.boosting and hl.budget == 2500  # én er hjemme: vanlig boost
+    hass.states.async_set("person.b", "not_home")
+    await step(hass, freezer, entry)
+    assert hl.budget == 4000
+    room["w"] = 3000.0
+    assert hl.budget == 3000  # aldri mer enn timen tåler
+    room["w"] = 9000.0
+    # Bilen lader: tilbake til vanlig
+    monkeypatch.setattr(
+        c, "load", SimpleNamespace(car_w=7000.0, heat_yield=False), raising=False
+    )
+    assert hl.budget == 2500
+    c.load.car_w = 0.0
+    assert hl.budget == 4000
+    hass.states.async_set("person.a", "unknown")  # ukjent teller som hjemme
+    assert hl.budget == 2500
+    monkeypatch.undo()
+
+
 async def test_bedroom_first_while_someone_sleeps(hass, calls, freezer):
     hass.states.async_set("input_boolean.baby_sover", "off")
     entry = await setup_list(

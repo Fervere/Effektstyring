@@ -50,6 +50,7 @@ def test_agreements_and_vat():
     )
 
 
+@pytest.mark.freeze_time("2026-12-01 12:00:00+01:00")  # satsene for 2026
 async def test_defaults_with_vat_match_lnett_and_lyse(hass, entry):
     """Standard (Lyse og L-nett 2026, med mva) gir samme pris som uten mva."""
     c = entry.runtime_data

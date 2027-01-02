@@ -113,6 +113,7 @@ from .const import (
     OPT_HOUR_LIMIT,
     OPT_HOUR_MODE,
     OPT_LIST_BOOST,
+    OPT_LIST_BOOST_AWAY,
     OPT_LIST_BUDGET,
     OPT_LIST_BUDGET_CAR,
     OPT_LIST_BUDGET_CAR_PCT,
@@ -819,6 +820,7 @@ OPTION_SECTIONS: dict[str, dict[str, Any]] = {
         OPT_LIST_BUDGET_MIN_PCT: _number(5, 100, 5, "%"),
         OPT_LIST_BUDGET_MAX_PCT: _number(5, 100, 5, "%"),
         OPT_LIST_BOOST: _number(0, 10000, 100, "W"),
+        OPT_LIST_BOOST_AWAY: _number(0, 10000, 100, "W"),
         vol.Optional(OPT_SLEEP_HEATERS): _entities("climate", multiple=True),
         vol.Optional(OPT_SLEEP_ENTITIES): _entities(
             ["binary_sensor", "input_boolean", "switch"], multiple=True

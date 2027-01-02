@@ -2364,7 +2364,11 @@ class RotationController:
             heater.pending_tries = 0
             return False
         value = heater.pending
-        ours = (value, value - heater.lower, value + heater.boost)
+        ours = [value]
+        if heater.managed:
+            # Bare da stiller listen termostaten lavere eller høyere. Ellers kan
+            # det være det gamle settpunktet, som bortetemperaturen etter ferien
+            ours += [value - heater.lower, value + heater.boost]
         if any(abs(target - x) < 0.05 for x in ours):
             heater.pending = None  # tatt imot
             heater.pending_tries = 0
